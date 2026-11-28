@@ -264,4 +264,81 @@ class PlayerGeometryTest {
         assertFalse(WallAnchor.shouldAutoRestorePersistedAnchor(null, frontWallPose))
         assertFalse(WallAnchor.shouldAutoRestorePersistedAnchor(headPose, null))
     }
+
+    @Test
+    fun `isValidTrackedDevicePose rejects untracked states, non-finite values, and uninitialized Identity`() {
+        val trackedPose = Pose(Vector3(0.12f, 1.54f, -0.08f), quatFromYawPitchDeg(12f, -3f))
+        assertTrue(isValidTrackedDevicePose(androidx.xr.arcore.TrackingState.TRACKING, trackedPose))
+
+        // Doffed / lost tracking -> reject even with a non-zero stale pose
+        assertFalse(isValidTrackedDevicePose(androidx.xr.arcore.TrackingState.PAUSED, trackedPose))
+        assertFalse(isValidTrackedDevicePose(androidx.xr.arcore.TrackingState.STOPPED, trackedPose))
+
+        // Exact uninitialized Pose.Identity -> reject (Galaxy XR returns Identity on OpenXR pose lookup error)
+        assertFalse(isValidTrackedDevicePose(androidx.xr.arcore.TrackingState.TRACKING, Pose.Identity))
+        assertFalse(
+            isValidTrackedDevicePose(
+                androidx.xr.arcore.TrackingState.TRACKING,
+                Pose(Vector3.Zero, Quaternion(0f, 0f, 0f, -1f)),
+            ),
+        )
+
+        // Non-finite translation -> reject
+        assertFalse(
+            isValidTrackedDevicePose(
+                androidx.xr.arcore.TrackingState.TRACKING,
+                Pose(Vector3(Float.NaN, 1.5f, 0f), Quaternion.Identity),
+            ),
+        )
+    }
+
+    @Test
+    fun `shouldAllowXrScreenMovement allows moving while paused or chrome visible and suspends on active control or lock`() {
+        // Playing or paused with no active pointer on controls/orbiters -> movable!
+        assertTrue(
+            shouldAllowXrScreenMovement(
+                isLocked = false,
+                controlsInputActive = false,
+                orbiterInputActive = false,
+                moveInProgress = false,
+                wallPinActive = false,
+                lcrAnchorLocked = false,
+            ),
+        )
+        // Pointer on bottom panel or orbiter -> suspended unless a drag is already in progress
+        assertFalse(
+            shouldAllowXrScreenMovement(
+                isLocked = false,
+                controlsInputActive = true,
+                orbiterInputActive = false,
+                moveInProgress = false,
+                wallPinActive = false,
+                lcrAnchorLocked = false,
+            ),
+        )
+        assertFalse(
+            shouldAllowXrScreenMovement(
+                isLocked = false,
+                controlsInputActive = false,
+                orbiterInputActive = true,
+                moveInProgress = false,
+                wallPinActive = false,
+                lcrAnchorLocked = false,
+            ),
+        )
+        assertTrue(
+            shouldAllowXrScreenMovement(
+                isLocked = false,
+                controlsInputActive = true,
+                orbiterInputActive = false,
+                moveInProgress = true,
+                wallPinActive = false,
+                lcrAnchorLocked = false,
+            ),
+        )
+        // Locked, wall-pinned, or LCR-anchored -> always suspended
+        assertFalse(shouldAllowXrScreenMovement(true, false, false, false, false, false))
+        assertFalse(shouldAllowXrScreenMovement(false, false, false, false, true, false))
+        assertFalse(shouldAllowXrScreenMovement(false, false, false, false, false, true))
+    }
 }

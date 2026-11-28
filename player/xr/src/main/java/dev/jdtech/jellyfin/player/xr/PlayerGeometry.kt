@@ -13,6 +13,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.xr.arcore.ArDevice
+import androidx.xr.arcore.TrackingState
 import androidx.xr.runtime.Config
 import androidx.xr.runtime.DeviceTrackingMode
 import androidx.xr.runtime.Session
@@ -100,14 +101,66 @@ internal fun ensureHeadTrackingConfigured(session: Session): Boolean = runCatchi
 }
 
 /**
+ * Returns true only when [ArDevice] reports [TrackingState.TRACKING] with a finite,
+ * non-uninitialized HMD pose.
+ *
+ * When a Galaxy XR headset is removed (doffed) or loses OpenXR HMD pose lookup, `ArDevice`
+ * drops out of `TRACKING` and/or reports exact bitwise `Pose.Identity` `(0, 0, 0) / (0, 0, 0, 1)`.
+ * Transforming that uninitialized pose into `activitySpace` via `sceneParentTransform` places
+ * the phantom viewer at the perception origin (often rotated 90-180° off to the side and below
+ * eye level). Rejecting it prevents automatic recovery from flinging the cinema screen away.
+ */
+internal fun isValidTrackedDevicePose(
+    trackingState: TrackingState,
+    devicePose: Pose,
+): Boolean {
+    if (trackingState != TrackingState.TRACKING) return false
+    val t = devicePose.translation
+    val r = devicePose.rotation
+    if (!t.x.isFinite() || !t.y.isFinite() || !t.z.isFinite()) return false
+    if (!r.x.isFinite() || !r.y.isFinite() || !r.z.isFinite() || !r.w.isFinite()) return false
+    val isExactIdentity =
+        t.x == 0f && t.y == 0f && t.z == 0f &&
+            r.x == 0f && r.y == 0f && r.z == 0f && (r.w == 1f || r.w == -1f)
+    return !isExactIdentity
+}
+
+/**
+ * Pure policy for attaching/detaching the XR video surface's `MovableComponent`.
+ *
+ * Keeps the screen freely movable whether playback is playing, paused, or controls are shown,
+ * suspending movement only while the screen is explicitly locked, wall/LCR-anchored, or while
+ * the user's pointer is actively interacting with controls/orbiters (and never cancelling an
+ * already in-progress screen drag).
+ */
+internal fun shouldAllowXrScreenMovement(
+    isLocked: Boolean,
+    controlsInputActive: Boolean,
+    orbiterInputActive: Boolean,
+    moveInProgress: Boolean,
+    wallPinActive: Boolean,
+    lcrAnchorLocked: Boolean,
+): Boolean = !isLocked &&
+    !wallPinActive &&
+    !lcrAnchorLocked &&
+    ((!controlsInputActive && !orbiterInputActive) || moveInProgress)
+
+/**
  * Head-centered pose (in activity space) transformed from [ArDevice.state].
  * Ensures device tracking is configured on [session] before reading the pose.
- * Returns null if the runtime does not expose a valid head pose yet.
+ * Returns null if the runtime is not actively tracking the HMD or reports an uninitialized pose.
  */
 fun computeHeadCenteredPose(session: Session): Pose? = runCatching {
     ensureHeadTrackingConfigured(session)
-    val devicePose = ArDevice.getInstance(session).state.value.devicePose
-    session.scene.perceptionSpace.transformPoseTo(devicePose, session.scene.activitySpace)
+    val deviceState = ArDevice.getInstance(session).state.value
+    if (!isValidTrackedDevicePose(deviceState.trackingState, deviceState.devicePose)) {
+        Timber.d(
+            "XR_VIDEO: ignoring untracked/uninitialized HMD pose trackingState=%s",
+            deviceState.trackingState,
+        )
+        return null
+    }
+    session.scene.perceptionSpace.transformPoseTo(deviceState.devicePose, session.scene.activitySpace)
 }.onFailure { Timber.w(it, "XR_VIDEO: failed to compute head-centered pose") }.getOrNull()
 
 /**
@@ -499,10 +552,12 @@ private fun angleBetweenUnitVectorsDegrees(a: Vector3, b: Vector3): Float {
  * `XrFCastInboundPlayerScreen`:
  *  1. Cancels and rolls back any active drag on `ON_PAUSE` / `ON_STOP` so removing the
  *     headset cannot fling the cinema panel to a random coordinate.
- *  2. Polls `computeHeadCenteredPose(session)` across [SLAM_STABILIZATION_STEP_DELAYS_MS]
- *     (`0, 250, 750, 1500, 3000ms` cumulative) on initial launch, `ON_STOP -> ON_RESUME`,
- *     `ActivitySpace.addOriginChangedListener`, and `Scene.setSpaceChangedListener`
- *     without exiting early at `0ms`.
+ *  2. Suspends automatic recentering while the activity is not `RESUMED` (e.g., while doffed)
+ *     so untracked origin/space events cannot move the screen while the headset is off.
+ *  3. Polls `computeHeadCenteredPose(session)` across [SLAM_STABILIZATION_STEP_DELAYS_MS]
+ *     (`0, 250, 750, 1500, 3000ms` cumulative) on initial launch, `ON_PAUSE`/`ON_STOP -> ON_RESUME`,
+ *     `ArDevice` tracking re-acquisition (doff -> don), `ActivitySpace.addOriginChangedListener`,
+ *     and `Scene.setSpaceChangedListener` without exiting early at `0ms`.
  */
 @Composable
 internal fun SpatialPlayerRecoveryEffect(
@@ -514,9 +569,13 @@ internal fun SpatialPlayerRecoveryEffect(
     onStabilizationTick: (Pose) -> Unit,
 ) {
     var recenterCheckTrigger by remember { mutableIntStateOf(1) }
-    var stoppedOnce by remember { mutableStateOf(false) }
+    var needsResumeRecovery by remember { mutableStateOf(false) }
+    var isResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
     val currentMoveInProgress by rememberUpdatedState(moveInProgress)
     val currentEnabled by rememberUpdatedState(enabled)
+    val currentIsResumed by rememberUpdatedState(isResumed)
     val currentOnCancelMove by rememberUpdatedState(onCancelMove)
     val currentOnStabilizationTick by rememberUpdatedState(onStabilizationTick)
 
@@ -524,19 +583,19 @@ internal fun SpatialPlayerRecoveryEffect(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    isResumed = false
+                    needsResumeRecovery = true
                     if (currentMoveInProgress) {
                         Timber.i("XR_VIDEO: cancelling in-progress move on %s", event.name)
                         currentOnCancelMove()
                     }
-                    if (event == Lifecycle.Event.ON_STOP) {
-                        stoppedOnce = true
-                    }
                 }
                 Lifecycle.Event.ON_RESUME -> {
-                    if (stoppedOnce) {
-                        stoppedOnce = false
+                    isResumed = true
+                    if (needsResumeRecovery) {
+                        needsResumeRecovery = false
                         recenterCheckTrigger++
-                        Timber.i("XR_VIDEO: scheduling post-stop SLAM stabilization pass #%d", recenterCheckTrigger)
+                        Timber.i("XR_VIDEO: scheduling post-resume SLAM stabilization pass #%d", recenterCheckTrigger)
                     }
                 }
                 else -> Unit
@@ -545,12 +604,22 @@ internal fun SpatialPlayerRecoveryEffect(
         lifecycleOwner.lifecycle.addObserver(observer)
 
         val originListener = Runnable {
-            recenterCheckTrigger++
-            Timber.i("XR_VIDEO: ActivitySpace origin changed; scheduling stabilization pass #%d", recenterCheckTrigger)
+            if (currentIsResumed) {
+                recenterCheckTrigger++
+                Timber.i("XR_VIDEO: ActivitySpace origin changed; scheduling stabilization pass #%d", recenterCheckTrigger)
+            } else {
+                needsResumeRecovery = true
+                Timber.d("XR_VIDEO: ActivitySpace origin changed while paused; deferring recovery until resume")
+            }
         }
         val spaceChangeListener = Consumer<SpaceChangeEvent> {
-            recenterCheckTrigger++
-            Timber.i("XR_VIDEO: Scene space changed; scheduling stabilization pass #%d", recenterCheckTrigger)
+            if (currentIsResumed) {
+                recenterCheckTrigger++
+                Timber.i("XR_VIDEO: Scene space changed; scheduling stabilization pass #%d", recenterCheckTrigger)
+            } else {
+                needsResumeRecovery = true
+                Timber.d("XR_VIDEO: Scene space changed while paused; deferring recovery until resume")
+            }
         }
         runCatching { session.scene.activitySpace.addOriginChangedListener(originListener) }
             .onFailure { Timber.d(it, "XR_VIDEO: unable to register ActivitySpace origin listener") }
@@ -564,11 +633,36 @@ internal fun SpatialPlayerRecoveryEffect(
         }
     }
 
-    LaunchedEffect(recenterCheckTrigger, enabled) {
-        if (!enabled || recenterCheckTrigger <= 0) return@LaunchedEffect
+    // Re-trigger SLAM stabilization whenever HMD tracking transitions from lost/paused back to valid TRACKING
+    // (for example, after taking off the Galaxy XR for >3s and putting it back on without hitting ON_STOP).
+    LaunchedEffect(session, enabled, isResumed) {
+        if (!enabled || !isResumed) return@LaunchedEffect
+        ensureHeadTrackingConfigured(session)
+        val deviceStateFlow = runCatching { ArDevice.getInstance(session).state }.getOrNull()
+            ?: return@LaunchedEffect
+        var hadLostTracking = !isValidTrackedDevicePose(
+            deviceStateFlow.value.trackingState,
+            deviceStateFlow.value.devicePose,
+        )
+        deviceStateFlow.collect { state ->
+            val validNow = isValidTrackedDevicePose(state.trackingState, state.devicePose)
+            if (!validNow) {
+                hadLostTracking = true
+            } else if (hadLostTracking) {
+                hadLostTracking = false
+                if (currentEnabled && currentIsResumed) {
+                    recenterCheckTrigger++
+                    Timber.i("XR_VIDEO: HMD tracking reacquired; scheduling stabilization pass #%d", recenterCheckTrigger)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(recenterCheckTrigger, enabled, isResumed) {
+        if (!enabled || !isResumed || recenterCheckTrigger <= 0) return@LaunchedEffect
         for (stepDelayMs in SLAM_STABILIZATION_STEP_DELAYS_MS) {
             if (stepDelayMs > 0L) delay(stepDelayMs)
-            if (!currentEnabled || currentMoveInProgress) continue
+            if (!currentEnabled || !currentIsResumed || currentMoveInProgress) continue
             val headPose = computeHeadCenteredPose(session) ?: continue
             currentOnStabilizationTick(headPose)
         }

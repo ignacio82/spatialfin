@@ -201,12 +201,23 @@ private val PausedMascotPose =
         Quaternion(0f, 0.9914f, 0f, 0.1305f),
     )
 
-private fun videoMoveAffordanceBounds(videoWidth: Float, videoHeight: Float): FloatSize3d =
-    FloatSize3d(
+private fun videoMoveAffordanceBounds(
+    videoWidth: Float,
+    videoHeight: Float,
+    curveRadiusMeters: Float = 0f,
+): FloatSize3d {
+    val sagitta = if (curveRadiusMeters > 0.1f && videoWidth > 0.1f) {
+        val halfAngle = (videoWidth / (2f * curveRadiusMeters)).coerceIn(0f, (Math.PI * 0.49).toFloat())
+        curveRadiusMeters * (1f - kotlin.math.cos(halfAngle))
+    } else {
+        0f
+    }
+    return FloatSize3d(
         width = (videoWidth + VIDEO_MOVE_AFFORDANCE_MARGIN_METERS * 2f).coerceAtLeast(1f),
         height = (videoHeight + VIDEO_MOVE_AFFORDANCE_MARGIN_METERS * 2f).coerceAtLeast(1f),
-        depth = VIDEO_MOVE_AFFORDANCE_DEPTH_METERS,
+        depth = (sagitta + VIDEO_MOVE_AFFORDANCE_DEPTH_METERS).coerceAtLeast(VIDEO_MOVE_AFFORDANCE_DEPTH_METERS),
     )
+}
 
 private fun Cue.debugSummary(): String {
     val preview = text?.toString()?.replace('\n', ' ')?.replace('\r', ' ')?.take(60) ?: "<bitmap>"
@@ -603,6 +614,7 @@ fun SpatialPlayerScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
     var controlsInputActive by remember { mutableStateOf(false) }
+    var orbiterInputActive by remember { mutableStateOf(false) }
     var hideTimestamp by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     // --- Next episode panel state ---
@@ -788,6 +800,7 @@ fun SpatialPlayerScreen(
     fun recenterScreenToViewer(
         manualPitch: Boolean,
         resetScaleAndDepth: Boolean = false,
+        overrideHeadPose: Pose? = null,
     ) {
         if (immersiveProjection) {
             recenterImmersiveSurface()
@@ -816,7 +829,7 @@ fun SpatialPlayerScreen(
             videoDepth = targetDepth
             videoPanelScale = targetScale
         }
-        val headPose = computeHeadCenteredPose(session)
+        val headPose = overrideHeadPose ?: computeHeadCenteredPose(session)
         val headPos = headPose?.translation
         lastAnchorHeadPos.value = headPos ?: Vector3.Zero
         val targetPose = computeViewerCenteredPanelPose(headPose, targetDepth, manualPitch)
@@ -1702,7 +1715,11 @@ fun SpatialPlayerScreen(
                 val currentPose =
                     lastReportedMovePose.value ?: videoRootEntity.value?.let(::safeGetEntityPose)
                 if (currentPose == null || isPanelOutsideComfortableFov(headPose, currentPose)) {
-                    recenterScreenToViewer(manualPitch = false, resetScaleAndDepth = false)
+                    recenterScreenToViewer(
+                        manualPitch = false,
+                        resetScaleAndDepth = false,
+                        overrideHeadPose = headPose,
+                    )
                 }
             }
         },
@@ -1964,7 +1981,11 @@ fun SpatialPlayerScreen(
             // action instead, so we skip attaching the movable entirely.
             if (!immersiveProjection) {
                 surfaceEntity.addComponent(movable)
-                movable.size = videoMoveAffordanceBounds(DEFAULT_VIDEO_WIDTH_METERS, DEFAULT_VIDEO_HEIGHT_METERS)
+                movable.size = videoMoveAffordanceBounds(
+                    DEFAULT_VIDEO_WIDTH_METERS,
+                    DEFAULT_VIDEO_HEIGHT_METERS,
+                    effectiveCurvePreset.radiusMeters,
+                )
 
                 // SceneCore can briefly re-home a movable entity until the first interaction.
                 // Re-apply the intended launch layout after the movable component attaches so the
@@ -2096,8 +2117,17 @@ fun SpatialPlayerScreen(
         val uiRoot = uiRootEntity.value ?: return@LaunchedEffect
         val subtitleRoot = subtitleRootEntity.value ?: return@LaunchedEffect
         while (true) {
-            // While pinned or immersive, the wall AnchorSpace or head-centered sphere drives poses.
-            if (wallPinActive || immersiveProjection) { delay(200L); continue }
+            // While pinned, LCR-anchored, immersive, or actively dragging, skip mirroring so we
+            // never fight AnchorSpace or MovableComponent's live pose updates.
+            if (
+                wallPinActive ||
+                (lcrScreenLockActive && theaterAnchorSpace.value != null) ||
+                immersiveProjection ||
+                moveInProgress
+            ) {
+                delay(200L)
+                continue
+            }
             val poseToMirror = lastReportedMovePose.value ?: safeGetEntityPose(videoRoot)
             poseToMirror?.let { pose ->
                 videoEntity.value?.let { surface ->
@@ -2348,9 +2378,22 @@ fun SpatialPlayerScreen(
             curveRadiusMeters = effectiveCurvePreset.radiusMeters,
         )
         entity.stereoMode = sceneStereoMode
-        entity.setPose(lastReportedMovePose.value ?: savedPlayerPose)
-        entity.setScale(videoPanelScale)
-        movableComponent.value?.size = videoMoveAffordanceBounds(videoWidth, videoHeight)
+        if (!wallPinActive && !(lcrScreenLockActive && theaterAnchorSpace.value != null)) {
+            entity.setPose(lastReportedMovePose.value ?: savedPlayerPose)
+            entity.setScale(videoPanelScale)
+        }
+        movableComponent.value?.size = videoMoveAffordanceBounds(
+            videoWidth,
+            videoHeight,
+            effectiveCurvePreset.radiusMeters,
+        )
+    }
+
+    LaunchedEffect(controlsVisible, isActuallyPaused) {
+        if (!controlsVisible && !isActuallyPaused) {
+            controlsInputActive = false
+            orbiterInputActive = false
+        }
     }
 
     LaunchedEffect(
@@ -2358,12 +2401,14 @@ fun SpatialPlayerScreen(
         movableComponent.value,
         isLocked,
         controlsInputActive,
-        controlsVisible,
-        isActuallyPaused,
+        orbiterInputActive,
         moveInProgress,
         wallPinActive,
         lcrScreenLockActive,
         theaterAnchorSpace.value,
+        videoWidth,
+        videoHeight,
+        effectiveCurvePreset,
     ) {
         val videoSurface = videoEntity.value ?: return@LaunchedEffect
         val movable = movableComponent.value ?: return@LaunchedEffect
@@ -2376,20 +2421,17 @@ fun SpatialPlayerScreen(
                 Timber.d(it, "Unable to inspect XR screen movable component state")
                 false
             }
-        // A control press must not be interpreted as a grab on the video surface
-        // underneath. The floating orbiters overlap the video's move-affordance
-        // region, so while *any* chrome is on screen we detach the movable entirely
-        // — otherwise a tap on the (top) orbiter grabs the screen instead of the
-        // button. An in-progress grab keeps the movable attached so an active move
-        // isn't cancelled when it reveals the controls. With chrome hidden the
-        // movable returns, so the user grabs the picture to reposition it.
-        val chromeShown = controlsVisible || isActuallyPaused
-        // Free-move is suspended while the panel is wall-pinned or world-anchored to a room LCR anchor.
-        val allowMovement = !isLocked &&
-            !controlsInputActive &&
-            (!chromeShown || moveInProgress) &&
-            !wallPinActive &&
-            !(lcrScreenLockActive && theaterAnchorSpace.value != null)
+        // Keep the video surface freely grab-and-movable whether playing, paused, or with controls
+        // visible — only suspend MovableComponent while the pointer is actively interacting with
+        // the control panel or orbiters (or when locked / wall-pinned / LCR-anchored).
+        val allowMovement = shouldAllowXrScreenMovement(
+            isLocked = isLocked,
+            controlsInputActive = controlsInputActive,
+            orbiterInputActive = orbiterInputActive,
+            moveInProgress = moveInProgress,
+            wallPinActive = wallPinActive,
+            lcrAnchorLocked = lcrScreenLockActive && theaterAnchorSpace.value != null,
+        )
 
         runCatching {
             if (!allowMovement && hasMovable) {
@@ -2424,7 +2466,11 @@ fun SpatialPlayerScreen(
                 Timber.i("XR screen movement suspended during control input")
             } else if (allowMovement && !hasMovable) {
                 videoSurface.addComponent(movable)
-                movable.size = videoMoveAffordanceBounds(videoWidth, videoHeight)
+                movable.size = videoMoveAffordanceBounds(
+                    videoWidth,
+                    videoHeight,
+                    effectiveCurvePreset.radiusMeters,
+                )
                 Timber.i("XR screen movement enabled")
             }
         }.onFailure {
@@ -3171,19 +3217,31 @@ fun SpatialPlayerScreen(
                         .resizable(),
                 ) {
                     if (controlsVisible || isActuallyPaused) {
-                        // Pointing at an orbiter keeps the chrome from auto-hiding —
-                        // the orbiters sit outside the bottom panel's own hover area,
-                        // so without this they'd vanish mid-aim.
+                        // Pointing at an orbiter keeps the chrome from auto-hiding AND suspends
+                        // video-surface MovableComponent so orbiter presses never grab the screen.
                         val keepControlsAlive = Modifier.pointerInput(Unit) {
                             awaitPointerEventScope {
-                                while (true) {
-                                    val ev = awaitPointerEvent()
-                                    if (ev.type == PointerEventType.Enter ||
-                                        ev.type == PointerEventType.Move ||
-                                        ev.type == PointerEventType.Press
-                                    ) {
-                                        resetAutoHide()
+                                try {
+                                    while (true) {
+                                        val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                        when (ev.type) {
+                                            PointerEventType.Enter,
+                                            PointerEventType.Move,
+                                            PointerEventType.Press,
+                                            -> {
+                                                orbiterInputActive = true
+                                                resetAutoHide()
+                                            }
+                                            PointerEventType.Exit,
+                                            PointerEventType.Release,
+                                            -> {
+                                                orbiterInputActive = false
+                                            }
+                                            else -> Unit
+                                        }
                                     }
+                                } finally {
+                                    orbiterInputActive = false
                                 }
                             }
                         }

@@ -244,12 +244,16 @@ internal fun XrFCastInboundPlayerScreen(
         ensureHeadTrackingConfigured(session)
     }
 
-    fun recenterScreenToViewer(manualPitch: Boolean, resetScaleAndDepth: Boolean = false) {
+    fun recenterScreenToViewer(
+        manualPitch: Boolean,
+        resetScaleAndDepth: Boolean = false,
+        overrideHeadPose: Pose? = null,
+    ) {
         if (resetScaleAndDepth) {
             panelScale = DEFAULT_VIDEO_PANEL_SCALE
             videoDepth = VIDEO_DEPTH_METERS
         }
-        val headPose = computeHeadCenteredPose(session)
+        val headPose = overrideHeadPose ?: computeHeadCenteredPose(session)
         lastAnchorHeadPos.value = headPose?.translation
         val targetPose = computeViewerCenteredPanelPose(headPose, videoDepth, manualPitch)
         val overlayPose = projectOverlayPoseTowardViewer(targetPose, lastAnchorHeadPos.value, UI_DEPTH_METERS)
@@ -325,7 +329,11 @@ internal fun XrFCastInboundPlayerScreen(
         },
         onStabilizationTick = { headPose ->
             if (isPanelOutsideComfortableFov(headPose, lastPose)) {
-                recenterScreenToViewer(manualPitch = false, resetScaleAndDepth = false)
+                recenterScreenToViewer(
+                    manualPitch = false,
+                    resetScaleAndDepth = false,
+                    overrideHeadPose = headPose,
+                )
             }
         },
     )
