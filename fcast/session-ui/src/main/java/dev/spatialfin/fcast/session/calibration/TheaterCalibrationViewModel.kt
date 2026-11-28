@@ -99,6 +99,11 @@ class TheaterCalibrationViewModel @Inject constructor(
         val lipSyncFlashActive: Boolean = false,
         val lipSyncResult: TheaterLipSyncCalibrator.MeasurementResult? = null,
         val lipSyncPendingDelayMs: Long? = null,
+        val levelMatchSupported: Boolean = false,
+        val levelMatchRunning: Boolean = false,
+        val levelMatchProgressRole: String? = null,
+        val levelMatchResult: TheaterLevelMatcher.LevelMatchResult? = null,
+        val previousTrimsBackup: Map<String, Double> = emptyMap(),
         val activeCalibrationId: String? = null,
         val lastDspGroupDelayUs: Long? = null,
         val statusMessage: String? = null,
@@ -116,6 +121,7 @@ class TheaterCalibrationViewModel @Inject constructor(
         .followSslRedirects(false)
         .build()
     private val lipSyncCalibrator = TheaterLipSyncCalibrator(appContext, lipSyncOkHttpClient)
+    private val levelMatcher = TheaterLevelMatcher(appContext, httpClient)
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _uiState = MutableStateFlow(
@@ -130,6 +136,7 @@ class TheaterCalibrationViewModel @Inject constructor(
     private var splJob: Job? = null
     private var sweepJob: Job? = null
     private var lipSyncJob: Job? = null
+    private var levelMatchJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -140,10 +147,14 @@ class TheaterCalibrationViewModel @Inject constructor(
     }
 
     fun bindRoom(receiver: CastReceiver) {
+        cancelAutoLevelMatch()
         _uiState.update {
             it.copy(
                 receiver = receiver,
                 selectedRoomId = receiver.roomId,
+                levelMatchSupported = false,
+                levelMatchResult = null,
+                previousTrimsBackup = emptyMap(),
                 errorMessage = null,
                 errorCode = null,
                 lastProvisionedPskJson = null,
@@ -155,6 +166,7 @@ class TheaterCalibrationViewModel @Inject constructor(
 
     fun selectRoom(roomId: String) {
         if (_uiState.value.selectedRoomId == roomId) return
+        cancelAutoLevelMatch()
         _uiState.update {
             it.copy(
                 selectedRoomId = roomId,
@@ -162,6 +174,8 @@ class TheaterCalibrationViewModel @Inject constructor(
                 latestBundleResult = null,
                 lipSyncResult = null,
                 lipSyncPendingDelayMs = null,
+                levelMatchResult = null,
+                previousTrimsBackup = emptyMap(),
                 lastProvisionedPskJson = null,
                 statusMessage = null,
                 errorMessage = null,
@@ -483,11 +497,15 @@ class TheaterCalibrationViewModel @Inject constructor(
             val effectiveRoomId = _uiState.value.selectedRoomId
                 ?: (roomsRes as? SendspinAvrHttpClient.HttpResult.Success)?.value?.activeRoomId
             val scopedEndpoint = endpoint.copy(roomId = effectiveRoomId)
+            val infoRes = httpClient.getInfo(scopedEndpoint, token)
             val statusRes = httpClient.getStatus(scopedEndpoint, token)
             val profileRes = httpClient.getRoomProfile(scopedEndpoint, token)
             val speakersRes = httpClient.listSpeakers(scopedEndpoint, token)
             _uiState.update { state ->
                 var next = state.copy(isLoading = false, selectedRoomId = effectiveRoomId)
+                if (infoRes is SendspinAvrHttpClient.HttpResult.Success) {
+                    next = next.copy(levelMatchSupported = infoRes.value.capabilities.levelMatchBandlimited)
+                }
                 if (roomsRes is SendspinAvrHttpClient.HttpResult.Success) {
                     next = next.copy(rooms = roomsRes.value.rooms)
                 }
@@ -1155,6 +1173,219 @@ class TheaterCalibrationViewModel @Inject constructor(
         }
     }
 
+    fun startAutoLevelMatch() {
+        val (endpoint, token) = activeEndpointAndToken() ?: return
+        val profile = _uiState.value.roomProfile ?: return
+        if (!_uiState.value.levelMatchSupported) {
+            _uiState.update {
+                it.copy(errorMessage = "Upgrade spatialfin-avr to enable band-limited Auto Speaker Level-Matching.")
+            }
+            return
+        }
+        stopSplHeadroomMeter()
+        levelMatchJob?.cancel()
+        levelMatchJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    levelMatchRunning = true,
+                    levelMatchProgressRole = null,
+                    levelMatchResult = null,
+                    errorMessage = null,
+                    errorCode = null,
+                    statusMessage = "Starting Auto Speaker Level-Matching…",
+                )
+            }
+            try {
+                when (
+                    val outcome = levelMatcher.runLevelMatch(
+                        endpoint = endpoint,
+                        bearerToken = token,
+                        roomProfile = profile,
+                        selectedGainDbfs = _uiState.value.selectedGainDbfs,
+                        onProgress = { role, msg ->
+                            _uiState.update {
+                                it.copy(
+                                    levelMatchProgressRole = role,
+                                    statusMessage = msg,
+                                )
+                            }
+                        },
+                    )
+                ) {
+                    is TheaterLevelMatcher.RunOutcome.Success -> {
+                        val res = outcome.result
+                        _uiState.update {
+                            it.copy(
+                                levelMatchRunning = false,
+                                levelMatchProgressRole = null,
+                                levelMatchResult = res,
+                                statusMessage = if (res.hasBlockingIssue) {
+                                    "Level-match finished with channel warnings — review below before applying."
+                                } else {
+                                    "Level-match complete. Review proposed trims and tap Apply Trims."
+                                },
+                            )
+                        }
+                    }
+                    is TheaterLevelMatcher.RunOutcome.ValidationFailed -> {
+                        _uiState.update {
+                            it.copy(
+                                levelMatchRunning = false,
+                                levelMatchProgressRole = null,
+                                errorMessage = outcome.message,
+                            )
+                        }
+                    }
+                    is TheaterLevelMatcher.RunOutcome.HttpFailed -> {
+                        _uiState.update {
+                            applyError(
+                                it.copy(
+                                    levelMatchRunning = false,
+                                    levelMatchProgressRole = null,
+                                ),
+                                outcome.error,
+                            )
+                        }
+                    }
+                    is TheaterLevelMatcher.RunOutcome.AudioFailed -> {
+                        _uiState.update {
+                            it.copy(
+                                levelMatchRunning = false,
+                                levelMatchProgressRole = null,
+                                errorMessage = outcome.message,
+                            )
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        levelMatchRunning = false,
+                        levelMatchProgressRole = null,
+                        errorMessage = e.message ?: "Auto level-match failed.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelAutoLevelMatch() {
+        levelMatchJob?.cancel()
+        levelMatchJob = null
+        _uiState.update {
+            if (it.levelMatchRunning) {
+                it.copy(
+                    levelMatchRunning = false,
+                    levelMatchProgressRole = null,
+                    statusMessage = "Auto level-match cancelled.",
+                )
+            } else {
+                it
+            }
+        }
+    }
+
+    fun applyLevelMatchTrims() {
+        val (endpoint, token) = activeEndpointAndToken() ?: return
+        val result = _uiState.value.levelMatchResult ?: return
+        if (result.hasBlockingIssue || result.proposedTrimsByRole.isEmpty()) return
+        val trimsByRole = result.proposedTrimsByRole
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, errorCode = null) }
+            val currentProfile = _uiState.value.roomProfile
+            val priorBackup = currentProfile?.speakers
+                ?.filter { it.role.uppercase(java.util.Locale.US) in trimsByRole }
+                ?.associate { it.role.uppercase(java.util.Locale.US) to it.trimDb }
+                .orEmpty()
+            val saved = saveSpeakerTrimsWithConflictRetry(endpoint, token, trimsByRole)
+            when (saved) {
+                is SendspinAvrHttpClient.HttpResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            roomProfile = saved.value,
+                            roomProfileEtag = saved.etag,
+                            previousTrimsBackup = if (it.previousTrimsBackup.isEmpty()) priorBackup else it.previousTrimsBackup,
+                            statusMessage = "Applied Auto Level-Match trims to ${trimsByRole.size} speaker(s).",
+                        )
+                    }
+                }
+                is SendspinAvrHttpClient.HttpResult.Error -> {
+                    _uiState.update { applyError(it.copy(isLoading = false), saved) }
+                }
+            }
+        }
+    }
+
+    fun revertLevelMatchTrims() {
+        val (endpoint, token) = activeEndpointAndToken() ?: return
+        val backup = _uiState.value.previousTrimsBackup
+        if (backup.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, errorCode = null) }
+            val saved = saveSpeakerTrimsWithConflictRetry(endpoint, token, backup)
+            when (saved) {
+                is SendspinAvrHttpClient.HttpResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            roomProfile = saved.value,
+                            roomProfileEtag = saved.etag,
+                            previousTrimsBackup = emptyMap(),
+                            statusMessage = "Reverted speaker trims to pre-calibration values.",
+                        )
+                    }
+                }
+                is SendspinAvrHttpClient.HttpResult.Error -> {
+                    _uiState.update { applyError(it.copy(isLoading = false), saved) }
+                }
+            }
+        }
+    }
+
+    private suspend fun saveSpeakerTrimsWithConflictRetry(
+        endpoint: SendspinAvrHttpClient.Endpoint,
+        token: String,
+        trimsByUpperRole: Map<String, Double>,
+    ): SendspinAvrHttpClient.HttpResult<RoomProfileResponse> {
+        var profile = _uiState.value.roomProfile
+        var etag = _uiState.value.roomProfileEtag
+        if (profile == null) {
+            when (val fetched = httpClient.getRoomProfile(endpoint, token)) {
+                is SendspinAvrHttpClient.HttpResult.Success -> {
+                    profile = fetched.value
+                    etag = fetched.etag
+                }
+                is SendspinAvrHttpClient.HttpResult.Error -> return fetched
+            }
+        }
+        fun applyTrims(base: RoomProfileResponse): RoomProfileResponse = base.copy(
+            speakers = base.speakers.map { sp ->
+                val key = sp.role.uppercase(java.util.Locale.US)
+                val nextTrim = trimsByUpperRole[key]
+                if (nextTrim != null) sp.copy(trimDb = nextTrim) else sp
+            },
+        )
+        val first = httpClient.putRoomProfile(endpoint, token, etag, applyTrims(profile))
+        if (first is SendspinAvrHttpClient.HttpResult.Error &&
+            (first.httpStatus == 412 || first.httpStatus == 409) &&
+            first.errorCode == "version_conflict"
+        ) {
+            val reloaded = httpClient.getRoomProfile(endpoint, token)
+            if (reloaded is SendspinAvrHttpClient.HttpResult.Success) {
+                return httpClient.putRoomProfile(
+                    endpoint,
+                    token,
+                    reloaded.etag,
+                    applyTrims(reloaded.value),
+                )
+            }
+        }
+        return first
+    }
+
     private fun activeEndpointAndToken(): Pair<SendspinAvrHttpClient.Endpoint, String>? {
         val receiver = _uiState.value.receiver ?: return null
         val stored = tokenStore.getToken(receiver.id)
@@ -1178,6 +1409,8 @@ class TheaterCalibrationViewModel @Inject constructor(
 
     private fun applyError(state: UiState, error: SendspinAvrHttpClient.HttpResult.Error): UiState {
         val guidance = when {
+            error.httpStatus == 409 && error.errorCode == "session_busy" ->
+                "A cinema session is currently playing in this room (409). Stop playback before calibrating."
             error.httpStatus == 409 && error.errorCode == "speaker_busy" ->
                 "Audio output is currently in use by another playing room (409). Stop that room first."
             (error.httpStatus == 409 || error.httpStatus == 412) && error.errorCode == "version_conflict" ->
@@ -1215,6 +1448,7 @@ class TheaterCalibrationViewModel @Inject constructor(
         stopSplHeadroomMeter()
         cancelActiveSweep()
         cancelLipSyncCalibration()
+        cancelAutoLevelMatch()
         super.onCleared()
     }
 

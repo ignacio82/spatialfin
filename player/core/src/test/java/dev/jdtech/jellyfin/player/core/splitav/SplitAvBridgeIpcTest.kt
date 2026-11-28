@@ -184,6 +184,18 @@ class SplitAvBridgeIpcTest {
             ),
         )
         assertEquals(
+            "Atmos JOC · 12 obj",
+            TheaterHudHelpers.formatAtmosBadge(
+                TheaterAudioTelemetry(rendererMode = "eac3_joc", activeOamdObjects = 12),
+            ),
+        )
+        assertEquals(
+            "Atmos JOC",
+            TheaterHudHelpers.formatAtmosBadge(
+                TheaterAudioTelemetry(rendererMode = "eac3_joc", activeOamdObjects = 0),
+            ),
+        )
+        assertEquals(
             "Bed Fallback",
             TheaterHudHelpers.formatAtmosBadge(
                 TheaterAudioTelemetry(rendererMode = "bed", fallbackActive = true, activeOamdObjects = 11),

@@ -22,6 +22,13 @@ object SendspinAvrRequestValidator {
     const val MAX_CALIBRATION_GAIN_DBFS: Double = -12.0
     const val MIN_CHIME_DURATION_MS: Int = 200
     const val MAX_CHIME_DURATION_MS: Int = 5_000
+    const val MAX_CHIME_LEAD_IN_MS: Int = 5_000
+    val VALID_CHIME_SIGNALS: Set<String> = setOf(
+        "chime",
+        "pink_noise",
+        "pink_noise_burst",
+        "pink_noise_bandlimited",
+    )
 
     private val FORBIDDEN_QUERY_CREDENTIAL_KEYS: Set<String> = setOf(
         "apikey",
@@ -119,6 +126,9 @@ object SendspinAvrRequestValidator {
         if (payload.role.isBlank() || payload.signal.isBlank()) {
             return ValidationResult.Invalid("invalid_request", "Blank role or signal")
         }
+        if (payload.signal !in VALID_CHIME_SIGNALS) {
+            return ValidationResult.Invalid("invalid_request", "Unsupported calibration signal: ${payload.signal}")
+        }
         if (!payload.gainDbfs.isFinite() ||
             payload.gainDbfs !in MIN_CHIME_GAIN_DBFS..MAX_CALIBRATION_GAIN_DBFS
         ) {
@@ -129,6 +139,13 @@ object SendspinAvrRequestValidator {
         }
         if (payload.durationMs !in MIN_CHIME_DURATION_MS..MAX_CHIME_DURATION_MS) {
             return ValidationResult.Invalid("invalid_request", "Chime duration out of range")
+        }
+        val leadInMs = payload.leadInMs
+        if (leadInMs != null && leadInMs !in 0..MAX_CHIME_LEAD_IN_MS) {
+            return ValidationResult.Invalid(
+                "invalid_request",
+                "Chime lead_in_ms ($leadInMs) outside safe bounds [0, $MAX_CHIME_LEAD_IN_MS]",
+            )
         }
         return ValidationResult.Valid
     }

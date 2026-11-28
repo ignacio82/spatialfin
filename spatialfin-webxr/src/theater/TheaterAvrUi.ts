@@ -62,6 +62,11 @@ export class TheaterAvrUi {
           state.activeOamdObjects && state.activeOamdObjects > 0
             ? `Atmos VBAP · ${state.activeOamdObjects} obj`
             : 'Atmos VBAP';
+      } else if (state.rendererMode === 'eac3_joc') {
+        badge.textContent =
+          state.activeOamdObjects && state.activeOamdObjects > 0
+            ? `Atmos JOC · ${state.activeOamdObjects} obj`
+            : 'Atmos JOC';
       } else if (state.connected) {
         badge.textContent = state.activeDecodeChain ?? 'Streaming';
       } else {

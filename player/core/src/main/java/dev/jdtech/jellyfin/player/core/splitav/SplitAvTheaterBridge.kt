@@ -67,6 +67,7 @@ data class TheaterSessionSnapshot(
     val serverName: String? = null,
     val sessionId: String? = null,
     val masterVolume: Double = 1.0,
+    val maxSafeVolume: Double = 0.90,
     val muted: Boolean = false,
     val eqBypass: Boolean = false,
     val upmixMode: String = "native",
@@ -86,6 +87,7 @@ data class TheaterSessionSnapshot(
         put("server_name", serverName ?: JSONObject.NULL)
         put("session_id", sessionId ?: JSONObject.NULL)
         put("master_volume", masterVolume)
+        put("max_safe_volume", maxSafeVolume)
         put("muted", muted)
         put("eq_bypass", eqBypass)
         put("upmix_mode", upmixMode)
@@ -145,6 +147,7 @@ data class TheaterSessionSnapshot(
                 serverName = obj.optNullableString("server_name"),
                 sessionId = obj.optNullableString("session_id"),
                 masterVolume = obj.optDouble("master_volume", 1.0),
+                maxSafeVolume = obj.optDouble("max_safe_volume", 0.90),
                 muted = obj.optBoolean("muted", false),
                 eqBypass = obj.optBoolean("eq_bypass", false),
                 upmixMode = obj.optString("upmix_mode", "native"),
@@ -330,6 +333,10 @@ object TheaterHudHelpers {
         telemetry.rendererMode == "truehd_vbap" -> {
             val objs = telemetry.activeOamdObjects
             if (objs != null && objs > 0) "Atmos VBAP · $objs obj" else "Atmos VBAP"
+        }
+        telemetry.rendererMode == "eac3_joc" -> {
+            val objs = telemetry.activeOamdObjects
+            if (objs != null && objs > 0) "Atmos JOC · $objs obj" else "Atmos JOC"
         }
         else -> null
     }

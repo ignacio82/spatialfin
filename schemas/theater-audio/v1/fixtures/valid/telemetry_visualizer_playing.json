@@ -1,0 +1,49 @@
+{
+  "v": 1,
+  "type": "telemetry.visualizer",
+  "id": null,
+  "session_id": "550e8400-e29b-41d4-a716-446655440001",
+  "ts_us": 1764201600100000,
+  "payload": {
+    "renderer_mode": "truehd_vbap",
+    "room_profile_version": 4,
+    "drift_us": 1250,
+    "resampler_ppm": -6.5,
+    "objects": [
+      {
+        "id": 1,
+        "x": -0.4,
+        "y": 0.8,
+        "z": -0.6,
+        "gain_db": -3.5
+      },
+      {
+        "id": 4,
+        "x": 0.65,
+        "y": 0.1,
+        "z": 0.3,
+        "gain_db": -9.0
+      }
+    ],
+    "speakers": [
+      {
+        "role": "FL",
+        "rms_dbfs": -18.4,
+        "peak_dbfs": -8.2,
+        "clipped": false
+      },
+      {
+        "role": "FR",
+        "rms_dbfs": -19.1,
+        "peak_dbfs": -7.9,
+        "clipped": false
+      },
+      {
+        "role": "TFL",
+        "rms_dbfs": -96.0,
+        "peak_dbfs": -96.0,
+        "clipped": false
+      }
+    ]
+  }
+}

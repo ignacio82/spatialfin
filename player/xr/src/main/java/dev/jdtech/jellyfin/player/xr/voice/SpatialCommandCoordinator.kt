@@ -194,6 +194,15 @@ class SpatialCommandCoordinator(
             )
         }
 
+        TheaterVoiceGrammar.match(normalized, playerState)?.let {
+            return VoiceParseResult(
+                action = it,
+                strategy = VoiceParseStrategy.KEYWORD,
+                normalizedTranscript = normalized,
+                debugInfo = "theater audio grammar matched",
+            )
+        }
+
         exactKeywordMatch(normalized, playerState)?.let {
             return VoiceParseResult(
                 action = it,
@@ -1076,38 +1085,77 @@ class SpatialCommandCoordinator(
     }
 
     private fun extractVolumeAdjustment(text: String): XrPlayerAction? {
-        val mentionsVolumeIntent =
-            text.contains("volume") ||
-                text.contains("sound") ||
-                volumeUpPhrases.any(text::contains) ||
-                volumeDownPhrases.any(text::contains)
-        if (mentionsVolumeIntent) {
-            val percentageMatch = Regex("(\\d+)\\s*(?:percent|%)").find(text)
-            if (percentageMatch != null) {
-                val value = percentageMatch.groupValues[1].toFloatOrNull()
-                if (value != null) return XrPlayerAction.AdjustVolume(percentage = value / 100f)
+        val spec = parseVolumeAdjustmentSpec(text) ?: return null
+        return XrPlayerAction.AdjustVolume(percentage = spec.percentage, delta = spec.delta)
+    }
+
+    internal data class VolumeAdjustmentSpec(
+        val percentage: Float? = null,
+        val delta: Float? = null,
+    )
+
+    companion object {
+        private val SHARED_VOLUME_UP_PHRASES = listOf(
+            "volume up",
+            "turn it up",
+            "turn the volume up",
+            "increase volume",
+            "increase the volume",
+            "raise volume",
+            "raise the volume",
+            "make it louder",
+            "get louder",
+            "sound up",
+        )
+        private val SHARED_VOLUME_DOWN_PHRASES = listOf(
+            "volume down",
+            "turn it down",
+            "turn the volume down",
+            "decrease volume",
+            "decrease the volume",
+            "lower volume",
+            "lower the volume",
+            "make it quieter",
+            "make it softer",
+            "sound down",
+        )
+
+        internal fun parseVolumeAdjustmentSpec(text: String): VolumeAdjustmentSpec? {
+            val mentionsVolumeIntent =
+                text.contains("volume") ||
+                    text.contains("sound") ||
+                    SHARED_VOLUME_UP_PHRASES.any(text::contains) ||
+                    SHARED_VOLUME_DOWN_PHRASES.any(text::contains)
+            if (!mentionsVolumeIntent) return null
+
+            val isUp = text.contains("up") ||
+                text.contains("increase") ||
+                text.contains("raise") ||
+                text.contains("louder") ||
+                SHARED_VOLUME_UP_PHRASES.any(text::contains)
+            val isDown = text.contains("down") ||
+                text.contains("decrease") ||
+                text.contains("lower") ||
+                text.contains("quieter") ||
+                text.contains("softer") ||
+                SHARED_VOLUME_DOWN_PHRASES.any(text::contains)
+
+            val numberMatch = Regex("(\\d{1,3})\\s*(?:percent|%)?\\b").find(text)
+            val numVal = numberMatch?.groupValues?.get(1)?.toFloatOrNull()
+
+            if (isUp && !isDown) {
+                val delta = if (numVal != null) (numVal / 100f).coerceIn(0.01f, 1.0f) else 0.10f
+                return VolumeAdjustmentSpec(delta = delta)
             }
-            if (
-                text.contains("up") ||
-                    text.contains("increase") ||
-                    text.contains("raise") ||
-                    text.contains("louder") ||
-                    volumeUpPhrases.any(text::contains)
-            ) {
-                return XrPlayerAction.AdjustVolume(delta = 0.1f)
+            if (isDown && !isUp) {
+                val delta = if (numVal != null) (numVal / 100f).coerceIn(0.01f, 1.0f) else 0.10f
+                return VolumeAdjustmentSpec(delta = -delta)
             }
-            if (
-                text.contains("down") ||
-                    text.contains("decrease") ||
-                    text.contains("lower") ||
-                    text.contains("quieter") ||
-                    text.contains("softer") ||
-                    volumeDownPhrases.any(text::contains)
-            ) {
-                return XrPlayerAction.AdjustVolume(delta = -0.1f)
+            if (numVal != null) {
+                return VolumeAdjustmentSpec(percentage = (numVal / 100f).coerceIn(0f, 1f))
             }
+            return null
         }
-        return null
     }
 
     private val bitrates = listOf(

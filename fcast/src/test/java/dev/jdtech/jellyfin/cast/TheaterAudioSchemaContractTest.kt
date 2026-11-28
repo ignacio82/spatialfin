@@ -81,6 +81,33 @@ class TheaterAudioSchemaContractTest {
         @SerialName("expected_error_code") val expectedErrorCode: String? = null,
     )
 
+    @Serializable
+    private data class VisualizerObjectTelemetryContract(
+        val id: Int,
+        val x: Double,
+        val y: Double,
+        val z: Double,
+        @SerialName("gain_db") val gainDb: Double,
+    )
+
+    @Serializable
+    private data class VisualizerSpeakerTelemetryContract(
+        val role: String,
+        @SerialName("rms_dbfs") val rmsDbfs: Double,
+        @SerialName("peak_dbfs") val peakDbfs: Double,
+        val clipped: Boolean,
+    )
+
+    @Serializable
+    private data class TelemetryVisualizerPayloadContract(
+        @SerialName("renderer_mode") val rendererMode: String,
+        @SerialName("room_profile_version") val roomProfileVersion: Int,
+        @SerialName("drift_us") val driftUs: Long,
+        @SerialName("resampler_ppm") val resamplerPpm: Double,
+        val objects: List<VisualizerObjectTelemetryContract> = emptyList(),
+        val speakers: List<VisualizerSpeakerTelemetryContract> = emptyList(),
+    )
+
     private val json = SendspinAvrJson.codec
 
     private fun schemasRoot(): File {
@@ -98,13 +125,13 @@ class TheaterAudioSchemaContractTest {
     }
 
     @Test
-    fun `manifest covers all 56 golden fixtures with no orphans`() {
+    fun `manifest covers all 59 golden fixtures with no orphans`() {
         val fixturesDir = File(schemasRoot(), "fixtures")
         val manifest = loadManifest(fixturesDir)
 
         assertEquals(TheaterAudioProtocol.VERSION, manifest.protocolVersion)
-        assertEquals(56, manifest.fixtures.size)
-        assertEquals(45, manifest.fixtures.count { it.category == "valid" })
+        assertEquals(59, manifest.fixtures.size)
+        assertEquals(48, manifest.fixtures.count { it.category == "valid" })
         assertEquals(3, manifest.fixtures.count { it.category == "additive-forward-compat" })
         assertEquals(8, manifest.fixtures.count { it.category == "invalid" })
         assertEquals(24, TheaterAudioProtocol.ERROR_CODES.size)
@@ -197,6 +224,10 @@ class TheaterAudioSchemaContractTest {
                     "calibration_apply_req" -> roundTripHttp(entry, raw, CalibrationApplyRequest.serializer())
                     "calibration_revert_ok" -> roundTripHttp(entry, raw, CalibrationRevertResponse.serializer())
                     "telemetry_session" -> roundTripWs(entry, raw, TelemetrySessionPayload.serializer())
+                    "telemetry_visualizer" -> {
+                        val env = roundTripWs(entry, raw, TelemetryVisualizerPayloadContract.serializer())
+                        assertTrue(env.payload.speakers.all { it.rmsDbfs >= -96.0 && it.peakDbfs >= -96.0 })
+                    }
                     "status_idle" -> roundTripHttp(entry, raw, AvrStatusResponse.serializer())
                     "speaker_degraded" -> roundTripWs(entry, raw, SpeakerDegradedPayload.serializer())
                     "speaker_restored" -> roundTripWs(entry, raw, SpeakerRestoredPayload.serializer())

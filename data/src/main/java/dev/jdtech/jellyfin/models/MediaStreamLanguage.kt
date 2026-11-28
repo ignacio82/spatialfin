@@ -34,6 +34,14 @@ object MediaStreamLanguage {
         return ALIASES[raw] ?: ALIASES[base] ?: base.takeIf { it.length >= 2 }
     }
 
+    /** True when [value] matches a known language name or ISO code alias. */
+    fun isKnownLanguage(value: String?): Boolean {
+        val raw = value?.trim()?.lowercase(Locale.US)?.replace('_', '-')?.takeIf { it.isNotBlank() }
+            ?: return false
+        val base = raw.substringBefore('-')
+        return raw in ALIASES || base in ALIASES
+    }
+
     /**
      * True when [stream] is in [preferred].
      *

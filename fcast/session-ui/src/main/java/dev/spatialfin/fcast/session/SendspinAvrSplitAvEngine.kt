@@ -157,6 +157,7 @@ internal class SendspinAvrSplitAvEngine(
             )
             updateSnapshot {
                 it.copy(
+                    maxSafeVolume = helloOk.maxSafeVolume.coerceIn(0.1, 1.0),
                     masterVolume = it.masterVolume.coerceAtMost(helloOk.maxSafeVolume),
                 )
             }

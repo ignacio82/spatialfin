@@ -104,4 +104,64 @@ class PlayerSessionControllerTest {
         val feedback = controller.dispatch(XrPlayerAction.SeekForward(15))
         assertEquals("Skipped forward 15s", feedback)
     }
+
+    @Test
+    fun `Theater Audio actions return fallback when unconfigured and delegate to onTheaterAudioAction`() = runTest {
+        assertEquals(
+            "Theater audio is not active",
+            controller.dispatch(XrPlayerAction.ReturnToHeadsetAudio),
+        )
+        assertEquals(
+            "Theater audio is not active",
+            controller.dispatch(XrPlayerAction.SetTheaterEqBypass(true)),
+        )
+
+        val dispatched = mutableListOf<XrPlayerAction>()
+        val wired = PlayerSessionController(
+            viewModel = viewModel,
+            player = player,
+            onControlsVisibilityChange = {},
+            onNavigateBack = {},
+            onShowVoiceSearch = { _, _, _ -> },
+            onShowSyncPlayDialog = {},
+            onGoHome = { false },
+            onCloseApp = {},
+            onLaunchSearchResult = {},
+            onSearchQuery = { emptyList() },
+            getAvailableSyncPlayGroups = { emptyList() },
+            setPassthroughEnabled = {},
+            getPassthroughEnabled = { false },
+            onTheaterAudioAction = { action ->
+                dispatched.add(action)
+                when (action) {
+                    is XrPlayerAction.SwitchTheaterRoom -> "Switching audio to ${action.roomName}"
+                    is XrPlayerAction.AdjustTheaterVolume -> {
+                        val clamped = ((action.percentage ?: 0.5f).toDouble().coerceIn(0.0, 0.90) * 100.0).toInt()
+                        "Theater volume $clamped%"
+                    }
+                    is XrPlayerAction.SetTheaterUpmixMode -> "Upmix set to ${action.mode}"
+                    else -> null
+                }
+            },
+        )
+
+        assertEquals(
+            "Switching audio to Big Bedroom",
+            wired.dispatch(XrPlayerAction.SwitchTheaterRoom("avr:bedroom", "Big Bedroom")),
+        )
+        assertEquals(
+            "Theater volume 90%",
+            wired.dispatch(XrPlayerAction.AdjustTheaterVolume(percentage = 1.0f, muted = false)),
+        )
+        assertEquals(
+            "Upmix set to native",
+            wired.dispatch(XrPlayerAction.SetTheaterUpmixMode("native")),
+        )
+        // Null return falls back cleanly
+        assertEquals(
+            "Theater audio is not active",
+            wired.dispatch(XrPlayerAction.ReturnToHeadsetAudio),
+        )
+        assertEquals(4, dispatched.size)
+    }
 }

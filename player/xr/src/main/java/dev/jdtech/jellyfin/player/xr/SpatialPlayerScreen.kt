@@ -1,5 +1,7 @@
 package dev.jdtech.jellyfin.player.xr
 import dev.jdtech.jellyfin.player.core.ProjectionModeDetector
+import dev.jdtech.jellyfin.player.core.splitav.SplitAvTheaterBridge
+import dev.jdtech.jellyfin.player.core.splitav.TheaterClientEvent
 import dev.jdtech.jellyfin.player.core.transcode.OnDeviceTranscodeState
 
 import android.Manifest
@@ -757,6 +759,7 @@ fun SpatialPlayerScreen(
             recommendationContext = voice.recommendationContext,
             passthroughEnabled = passthroughEnabled,
             mediaStreams = uiState.currentMediaStreams,
+            theaterSnapshot = SplitAvTheaterBridge.snapshot.value,
         )
 
     // Re-anchor the immersive 180/360 surface onto the viewer's current head
@@ -967,6 +970,83 @@ fun SpatialPlayerScreen(
                             onFailure = { "Stop failed: ${it.message ?: "unknown error"}" },
                         )
                 },
+                onTheaterAudioAction = { action ->
+                    val snap = SplitAvTheaterBridge.snapshot.value
+                    if (snap?.active != true) {
+                        "Theater audio is not active"
+                    } else {
+                        when (action) {
+                            is XrPlayerAction.SwitchTheaterRoom -> {
+                                val target = snap.availableRooms.firstOrNull { it.receiverId == action.receiverId }
+                                if (target?.isCurrent == true) {
+                                    "Already playing in ${action.roomName}"
+                                } else {
+                                    SplitAvTheaterBridge.emitClientEvent(
+                                        TheaterClientEvent.SwitchRoom(action.receiverId),
+                                    )
+                                    "Switching audio to ${action.roomName}"
+                                }
+                            }
+                            is XrPlayerAction.ReturnToHeadsetAudio -> {
+                                onEndSplitAvFromMaster()
+                                "Returning to headset audio"
+                            }
+                            is XrPlayerAction.AdjustTheaterVolume -> {
+                                val ceiling = snap.maxSafeVolume.coerceIn(0.1, 1.0)
+                                val pct = action.percentage
+                                val delta = action.delta
+                                val mutedArg = action.muted
+                                when {
+                                    pct != null -> {
+                                        val nextVol = pct.toDouble().coerceIn(0.0, ceiling)
+                                        SplitAvTheaterBridge.emitClientEvent(
+                                            TheaterClientEvent.SetVolume(volume = nextVol, muted = false),
+                                        )
+                                        "Theater volume ${(nextVol * 100.0).toInt()}%"
+                                    }
+                                    delta != null -> {
+                                        val nextVol = (snap.masterVolume + delta.toDouble())
+                                            .coerceIn(0.0, ceiling)
+                                        SplitAvTheaterBridge.emitClientEvent(
+                                            TheaterClientEvent.SetVolume(volume = nextVol, muted = false),
+                                        )
+                                        "Theater volume ${(nextVol * 100.0).toInt()}%"
+                                    }
+                                    mutedArg != null -> {
+                                        SplitAvTheaterBridge.emitClientEvent(
+                                            TheaterClientEvent.SetVolume(
+                                                volume = snap.masterVolume.coerceIn(0.0, ceiling),
+                                                muted = mutedArg,
+                                            ),
+                                        )
+                                        if (mutedArg) "Theater audio muted" else "Theater audio unmuted"
+                                    }
+                                    else -> "Theater volume unchanged"
+                                }
+                            }
+                            is XrPlayerAction.SetTheaterEqBypass -> {
+                                val nextBypass = action.enabled ?: !snap.eqBypass
+                                SplitAvTheaterBridge.emitClientEvent(
+                                    TheaterClientEvent.SetEqBypass(nextBypass),
+                                )
+                                if (nextBypass) "EQ bypass enabled" else "EQ bypass disabled"
+                            }
+                            is XrPlayerAction.SetTheaterUpmixMode -> {
+                                SplitAvTheaterBridge.emitClientEvent(
+                                    TheaterClientEvent.SetUpmixMode(action.mode),
+                                )
+                                val label = when (action.mode) {
+                                    "all_channel_stereo" -> "All-Channel Stereo"
+                                    "dts_height_upmix" -> "DTS Height Upmix"
+                                    "neural_height" -> "Neural Height"
+                                    else -> "Native"
+                                }
+                                "Upmix set to $label"
+                            }
+                            else -> null
+                        }
+                    }
+                },
             )
         }
 
@@ -1102,6 +1182,7 @@ fun SpatialPlayerScreen(
                 recommendationContext = voice.recommendationContext,
                 passthroughEnabled = passthroughEnabled,
                 mediaStreams = uiState.currentMediaStreams,
+                theaterSnapshot = SplitAvTheaterBridge.snapshot.value,
             ),
             controller = sessionController,
             telemetryStore = telemetryStore,

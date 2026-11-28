@@ -1152,6 +1152,15 @@ fun TheaterCalibrationScreen(
                 }
             }
 
+            // Section 1A: Auto Speaker Level-Matching
+            TheaterLevelMatchCard(
+                state = state,
+                onStart = { runWithMicPermission { viewModel.startAutoLevelMatch() } },
+                onCancel = { viewModel.cancelAutoLevelMatch() },
+                onApplyTrims = { viewModel.applyLevelMatchTrims() },
+                onRevertTrims = { viewModel.revertLevelMatchTrims() },
+            )
+
             // Section 1B: Acoustic Lip-Sync Auto-Calibration (pure room audio hardware delay)
             Surface(
                 shape = RoundedCornerShape(20.dp),

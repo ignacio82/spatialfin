@@ -4,8 +4,10 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import dev.jdtech.jellyfin.models.SpatialFinItem
 import dev.jdtech.jellyfin.models.SpatialFinMediaStream
+import dev.jdtech.jellyfin.player.core.splitav.TheaterSessionSnapshot
 import dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel
 import dev.jdtech.jellyfin.player.session.voice.PlayerStateSnapshot
+import dev.jdtech.jellyfin.player.session.voice.TheaterRoomChoice
 import dev.jdtech.jellyfin.player.session.voice.VoiceScreenContext
 import dev.jdtech.jellyfin.player.xr.voice.RecommendationContext
 import kotlinx.collections.immutable.persistentListOf
@@ -28,6 +30,7 @@ internal fun buildPlayerStateSnapshot(
     recommendationContext: RecommendationContext?,
     passthroughEnabled: Boolean,
     mediaStreams: List<SpatialFinMediaStream> = emptyList(),
+    theaterSnapshot: TheaterSessionSnapshot? = null,
 ): PlayerStateSnapshot =
     PlayerStateSnapshot(
         screenContext = VoiceScreenContext.PLAYER,
@@ -77,4 +80,16 @@ internal fun buildPlayerStateSnapshot(
         lastRecommendationCount = recommendationContext?.items?.size ?: 0,
         lastRecommendationTitles = recommendationContext?.items?.take(6)?.map { it.name }?.toImmutableList() ?: persistentListOf(),
         passthroughEnabled = passthroughEnabled,
+        theaterAudioActive = theaterSnapshot?.active == true,
+        theaterRoomName = theaterSnapshot?.let { snap ->
+            snap.availableRooms.firstOrNull { it.isCurrent }?.roomName
+                ?: snap.roomGeometry?.roomName
+                ?: snap.serverName
+        },
+        theaterAvailableRooms = theaterSnapshot?.availableRooms
+            ?.map { TheaterRoomChoice(receiverId = it.receiverId, roomName = it.roomName) }
+            ?.toImmutableList()
+            ?: persistentListOf(),
+        theaterEqBypass = theaterSnapshot?.eqBypass == true,
+        theaterUpmixMode = theaterSnapshot?.upmixMode ?: "native",
     )

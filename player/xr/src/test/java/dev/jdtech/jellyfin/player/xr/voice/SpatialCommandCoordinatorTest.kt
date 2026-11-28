@@ -3,9 +3,12 @@ package dev.jdtech.jellyfin.player.xr.voice
 import android.content.Context
 import dev.jdtech.jellyfin.core.llm.LlmModelManager
 import dev.jdtech.jellyfin.player.session.voice.PlayerStateSnapshot
+import dev.jdtech.jellyfin.player.session.voice.TheaterRoomChoice
+import dev.jdtech.jellyfin.player.session.voice.VoiceScreenContext
 import dev.jdtech.jellyfin.player.session.voice.XrPlayerAction
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import io.mockk.mockk
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -97,6 +100,47 @@ class SpatialCommandCoordinatorTest {
         assertEquals(
             XrPlayerAction.ResetSyncOffsets,
             coordinator.parse("reset sync").action,
+        )
+    }
+
+    @Test
+    fun `routes Theater Audio voice commands before generic volume and track matchers when active`() = runTest {
+        val theaterState = PlayerStateSnapshot(
+            screenContext = VoiceScreenContext.PLAYER,
+            theaterAudioActive = true,
+            theaterRoomName = "Living Room",
+            theaterAvailableRooms = persistentListOf(
+                TheaterRoomChoice("avr:living", "Living Room"),
+                TheaterRoomChoice("avr:bedroom", "Big Bedroom"),
+            ),
+            audioTrackNames = persistentListOf("English", "Japanese"),
+        )
+
+        assertEquals(
+            XrPlayerAction.SwitchTheaterRoom("avr:bedroom", "Big Bedroom"),
+            coordinator.parse("Switch audio to Big Bedroom", theaterState).action,
+        )
+        assertEquals(
+            XrPlayerAction.AdjustTheaterVolume(delta = -0.10f, muted = false),
+            coordinator.parse("Turn theater volume down 10%", theaterState).action,
+        )
+        assertEquals(
+            XrPlayerAction.SetTheaterEqBypass(null),
+            coordinator.parse("Toggle EQ bypass", theaterState).action,
+        )
+        assertEquals(
+            XrPlayerAction.SetTheaterUpmixMode("neural_height"),
+            coordinator.parse("Set upmix to neural height", theaterState).action,
+        )
+        assertEquals(
+            XrPlayerAction.ReturnToHeadsetAudio,
+            coordinator.parse("Switch back to headset audio", theaterState).action,
+        )
+        // Language audio track still routes to SelectAudioTrack even when Theater Audio is active
+        val trackAction = coordinator.parse("Switch audio to Japanese", theaterState).action
+        org.junit.Assert.assertTrue(
+            "Expected SelectAudioTrack, got $trackAction",
+            trackAction is XrPlayerAction.SelectAudioTrack,
         )
     }
 }

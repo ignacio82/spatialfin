@@ -428,3 +428,133 @@ class LipSyncAutoCalibrationTest {
         assertTrue("Expected failure on high IQR burst", noisyResult.isFailure)
     }
 }
+
+class TheaterLevelMatcherPureTest {
+
+    private fun sinePcm(freqHz: Double, durationSeconds: Double, amplitude: Double, sampleRateHz: Int = 48_000): ShortArray {
+        val n = (sampleRateHz * durationSeconds).toInt()
+        return ShortArray(n) { i ->
+            val v = kotlin.math.sin(2.0 * kotlin.math.PI * freqHz * i / sampleRateHz) * amplitude
+            (v * 32_767.0).toInt().coerceIn(-32_768, 32_767).toShort()
+        }
+    }
+
+    @Test
+    fun `lr4Bandpass500To2000Hz passes 1 kHz and strongly attenuates 100 Hz and 8 kHz`() {
+        val inBand = TheaterLevelMatcher.lr4Bandpass500To2000Hz(sinePcm(1_000.0, 0.5, 0.5))
+        val low = TheaterLevelMatcher.lr4Bandpass500To2000Hz(sinePcm(100.0, 0.5, 0.5))
+        val high = TheaterLevelMatcher.lr4Bandpass500To2000Hz(sinePcm(8_000.0, 0.5, 0.5))
+
+        // Measure steady tail (skip filter transient)
+        val inDbfs = TheaterLevelMatcher.rmsDbfs(inBand, 4_800, inBand.size - 4_800)
+        val lowDbfs = TheaterLevelMatcher.rmsDbfs(low, 4_800, low.size - 4_800)
+        val highDbfs = TheaterLevelMatcher.rmsDbfs(high, 4_800, high.size - 4_800)
+
+        assertTrue("Expected 1 kHz in-band > -15 dBFS, got $inDbfs", inDbfs > -15.0)
+        assertTrue("Expected 100 Hz attenuated by >= 30 dB vs 1 kHz (got ${inDbfs - lowDbfs} dB)", inDbfs - lowDbfs >= 30.0)
+        assertTrue("Expected 8 kHz attenuated by >= 30 dB vs 1 kHz (got ${inDbfs - highDbfs} dB)", inDbfs - highDbfs >= 30.0)
+    }
+
+    @Test
+    fun `detectSteadyWindow isolates onset-gated plateau and flags no-plateau as invalid`() {
+        val fs = 48_000
+        // 1.0 s quiet + 2.0 s loud 1 kHz tone + 1.0 s quiet
+        val total = fs * 4
+        val buf = ShortArray(total) { i ->
+            val quiet = ((i % 7) - 3) * 2
+            if (i in fs until fs * 3) {
+                val tone = kotlin.math.sin(2.0 * kotlin.math.PI * 1_000.0 * i / fs) * 0.25 * 32_767.0
+                tone.toInt().toShort()
+            } else {
+                quiet.toShort()
+            }
+        }
+        val filtered = TheaterLevelMatcher.lr4Bandpass500To2000Hz(buf, fs)
+        val ambientDbfs = TheaterLevelMatcher.rmsDbfs(filtered, 4_800, fs / 2)
+        val steady = TheaterLevelMatcher.detectSteadyWindow(filtered, fs, ambientDbfs)
+        assertTrue("Expected valid steady plateau", steady.valid)
+        assertTrue("Expected >= 6 steady 200 ms windows, got ${steady.windowDbfs.size}", steady.windowDbfs.size >= 6)
+        val med = TheaterLevelMatcher.medianWindowRmsDbfs(steady.windowDbfs)
+        assertTrue("Expected median near -15 dBFS, got $med", kotlin.math.abs(med - (-15.05)) < 1.5)
+
+        // Quiet-only buffer must return valid = false (no plateau -> LOW_SNR)
+        val quietOnly = ShortArray(total) { (((it % 7) - 3) * 2).toShort() }
+        val quietFiltered = TheaterLevelMatcher.lr4Bandpass500To2000Hz(quietOnly, fs)
+        val noPlateau = TheaterLevelMatcher.detectSteadyWindow(quietFiltered, fs, ambientDbfs)
+        assertEquals(false, noPlateau.valid)
+    }
+
+    @Test
+    fun `solveCutOnlyTrims recovers relative gains within 0_5 dB and excludes LowSnr and Clipped`() {
+        val measurements = listOf(
+            TheaterLevelMatcher.ChannelMeasurement("FC", 0.0, -24.0, 30.0, TheaterLevelMatcher.ChannelStatus.OK),
+            TheaterLevelMatcher.ChannelMeasurement("FL", 0.0, -21.0, 33.0, TheaterLevelMatcher.ChannelStatus.OK),
+            TheaterLevelMatcher.ChannelMeasurement("FR", 0.0, -26.0, 28.0, TheaterLevelMatcher.ChannelStatus.OK),
+            TheaterLevelMatcher.ChannelMeasurement("SL", 0.0, -10.0, 44.0, TheaterLevelMatcher.ChannelStatus.OK),
+            TheaterLevelMatcher.ChannelMeasurement("SR", 0.0, -50.0, 6.0, TheaterLevelMatcher.ChannelStatus.LOW_SNR),
+            TheaterLevelMatcher.ChannelMeasurement("BL", 0.0, -1.0, 50.0, TheaterLevelMatcher.ChannelStatus.CLIPPED),
+        )
+        val solved = TheaterLevelMatcher.solveCutOnlyTrims(measurements)
+        assertEquals("FC", solved.referenceRole)
+        val byRole = solved.channels.associateBy { it.role }
+
+        // Loudest valid is SL (-10), quietest valid is FR (-26) -> FR gets 0.0, FC gets -2.0, FL gets -5.0, SL clamps to -12.0
+        assertEquals(0.0, byRole.getValue("FR").proposedTrimDb!!, 0.1)
+        assertEquals(-2.0, byRole.getValue("FC").proposedTrimDb!!, 0.1)
+        assertEquals(-5.0, byRole.getValue("FL").proposedTrimDb!!, 0.1)
+        assertEquals(-12.0, byRole.getValue("SL").proposedTrimDb!!, 0.1)
+        // LowSnr & Clipped excluded -> null proposedTrimDb
+        assertEquals(null, byRole.getValue("SR").proposedTrimDb)
+        assertEquals(null, byRole.getValue("BL").proposedTrimDb)
+        // All proposed trims are cut-only in [-12.0, 0.0]
+        solved.channels.mapNotNull { it.proposedTrimDb }.forEach { trim ->
+            assertTrue("Trim $trim must be in [-12.0, 0.0]", trim in -12.0..0.0)
+        }
+    }
+
+    @Test
+    fun `buildChannelPlan skips LFE roles orders front stage first and flags duplicates`() {
+        val spk = { role: String, cid: String ->
+            dev.jdtech.jellyfin.cast.adapter.sendspinavr.RoomSpeakerConfig(
+                role = role,
+                clientId = cid,
+                channelIndex = 0,
+                transportTier = "wifi",
+                coordM = listOf(0.0, 0.0, -2.5),
+                fixedHwDelayUs = 15_000,
+                roomGeomDelayUs = 0,
+                trimDb = 0.0,
+                polarityInvert = false,
+                crossoverHz = 80,
+                crossoverSlopeDbOct = 24,
+            )
+        }
+        val profile = dev.jdtech.jellyfin.cast.adapter.sendspinavr.RoomProfileResponse(
+            schemaVersion = 1,
+            roomProfileVersion = 1,
+            roomName = "Theater",
+            layout = "5.1",
+            speakers = listOf(
+                spk("SR", "rear-r"),
+                spk("LFE1", "sub-1"),
+                spk("FR", "front-r"),
+                spk("FL", "front-l"),
+                spk("FC", "center"),
+                spk("SL", "rear-l"),
+                spk("FL", "front-l-dup"),
+            ),
+        )
+        val plan = TheaterLevelMatcher.buildChannelPlan(profile)
+        assertEquals(listOf("FC", "FL", "FR", "SR", "SL"), plan.orderedRoles)
+        assertEquals(1, plan.skipped.size)
+        assertEquals("LFE1", plan.skipped[0].role)
+        assertTrue(plan.duplicateRoleWarning?.contains("FL") == true)
+    }
+
+    @Test
+    fun `hasAgcDrift requires at least 6 steady windows and flags drop over 2 dB`() {
+        assertEquals(false, TheaterLevelMatcher.hasAgcDrift(listOf(-20.0, -20.0, -20.0, -25.0, -25.0)))
+        assertEquals(false, TheaterLevelMatcher.hasAgcDrift(listOf(-20.0, -20.1, -20.0, -20.2, -20.3, -20.1)))
+        assertEquals(true, TheaterLevelMatcher.hasAgcDrift(listOf(-18.0, -18.2, -18.1, -21.0, -21.2, -21.5)))
+    }
+}

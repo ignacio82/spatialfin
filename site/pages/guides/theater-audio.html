@@ -16,8 +16,8 @@
   <a href="https://github.com/ignacio82/spatialfin-avr" rel="noopener noreferrer"><strong>spatialfin-avr</strong></a> fetches your movie's lossless audio track directly from Jellyfin while SpatialFin renders video on your headset, phone, TV, or browser. Because the AVR absorbs clock drift silently in DSP, video stays locked at native <code>1.0000×</code> cadence with zero dropped or repeated frames:
 </p>
 <ul>
-  <li><strong>Multi-Room Persistence &amp; Embedded Web UI:</strong> Host multiple independent rooms (for example, a bedroom 2.0 SendSpin pair, a living room HDMI soundbar, and a family room 7.1 array) on one server. Per-room volume, mute, EQ bypass, upmix mode, and LR4 crossover edits persist automatically across container restarts and sync across every paired client. Manage everything from any browser at <code>http://&lt;avr-host&gt;:1986/</code>.</li>
-  <li><strong>TrueHD Atmos OAMD 3D VBAP &amp; Live Upmix:</strong> Decodes TrueHD Atmos Object Audio Metadata (<code>oamd</code>) via 3D VBAP with live object-count / bed-fallback telemetry in the player HUD (<code>&lt; 200 ms</code> automatic bed failover), delay-invariant <strong>EQ Bypass</strong>, and four live upmix modes (<code>Native</code>, <code>All-Channel Stereo</code>, <code>DTS Height Upmix</code>, <code>Neural Height</code>).</li>
+  <li><strong>Multi-Room Persistence &amp; Embedded Web UI:</strong> Host multiple independent rooms (for example, a bedroom 2.0 SendSpin pair, a living room HDMI soundbar, and a family room 7.1 array) on one server. Per-room volume, mute, EQ bypass, upmix mode, and LR4 crossover edits persist automatically across container restarts and sync across every paired client. Manage everything from any browser at <code>http://&lt;avr-host&gt;:1986/</code>—featuring a 3-state <strong>System / Light / Dark</strong> theme toggle and a live <code>10 Hz</code> read-only visualizer (2D SVG Atmos object dots, per-speaker RMS VU bars with pre-limiter clip badges, and a rolling <code>drift_us</code> sparkline + <code>resampler_ppm</code> readout) that auto-connects while playing and drops back to 2 s REST polling when idle or hidden.</li>
+  <li><strong>TrueHD &amp; Dolby Digital Plus (E-AC-3 JOC) Atmos 3D VBAP &amp; Live Upmix:</strong> Decodes both lossless TrueHD Atmos (<code>truehd_vbap</code>) and streaming Dolby Digital Plus Atmos (<code>eac3_joc</code>, clean-room 64-band Complex QMF + Subband-Domain VBAP with zero net algorithmic delay and automatic bypass for non-Atmos E-AC-3) with live object-count / bed-fallback telemetry in the player HUD (<code>&lt; 200 ms</code> automatic bed failover), delay-invariant <strong>EQ Bypass</strong>, and four live upmix modes (<code>Native</code>, <code>All-Channel Stereo</code>, <code>DTS Height Upmix</code>, <code>Neural Height</code>).</li>
   <li><strong>In-Player Multi-Room Quick Switcher:</strong> Switch active playback between any paired room or back to local device audio in two taps without restarting playback or losing XR screen placement.</li>
 </ul>
 
@@ -64,6 +64,10 @@ docker compose up -d --build</code></pre>
       <tr>
         <td><code>SPATIALFIN_AVR_CORS_ORIGINS</code></td>
         <td>Strict comma-separated browser origin allowlist (for example, <code>https://spatialfin.martinez.fyi</code>) with automatic Chromium Private Network Access (PNA) preflight headers and CSWSH <code>Origin</code> checks.</td>
+      </tr>
+      <tr>
+        <td><code>SPATIALFIN_AVR_DISABLE_EAC3_JOC</code></td>
+        <td>Optional kill switch (<code>false</code> by default). When set to <code>true</code>, disables the in-process E-AC-3 JOC Atmos decoder and omits <code>eac3-joc</code> from advertised capabilities while keeping standard E-AC-3 bed playback active.</td>
       </tr>
       <tr>
         <td><code>SPATIALFIN_AVR_MA_URL</code> / <code>SPATIALFIN_AVR_MA_TOKEN</code></td>
@@ -134,6 +138,7 @@ docker compose up -d --build</code></pre>
 
 <h2>Room &amp; Lip-Sync Calibration</h2>
 <ul>
+  <li><strong>Auto Speaker Level-Matching:</strong> From Room Calibration on Phone/Beam or Galaxy XR, tap <strong>Start Auto Level-Match</strong> while seated at your main listening position. SpatialFin measures ambient room noise, plays <code>500 Hz – 2 kHz</code> band-limited LR4 pink noise across each configured non-LFE speaker (skipping <code>LFE*</code> subwoofers explicitly), checks SNR (<code>&ge; 15 dB</code>) and mic headroom, and proposes cut-only <code>trim_db</code> offsets (<code>[-12.0, 0.0] dB</code>) with one-tap <strong>Apply Trims</strong> and <strong>Revert</strong>.</li>
   <li><strong>Acoustic Lip-Sync Auto-Calibration:</strong> From the in-app Room Calibration screen on Android XR or Phone/Beam, tap <strong>Auto-Calibrate Lip-Sync</strong> at your listening position. SpatialFin plays five timed chirp bursts through your speakers (with a 1.5 s HDMI wake lead-in), subtracts acoustic time-of-flight, checks SNR/IQR quality, offers a flash-and-chirp preview with <code>±5 ms</code> trim nudges, and persists the measured <code>fixed_hw_delay_us</code>.</li>
   <li><strong>2D SVG Floorplan &amp; Speaker Trim:</strong> Drag speakers on the Web UI's top-down SVG floorplan (<code>All / Floor / Height</code> filter) with live Euclidean delay preview and conflict-safe <code>If-Match</code> saves.</li>
   <li><strong>REW / CamillaDSP &amp; UMIK-1 Sweeps:</strong> Import REW/CamillaDSP Room EQ bundles in-app or via the Web UI, or connect a USB-C OTG <code>UMIK-1</code> microphone to Beam/Phone to run automated Farina sine-sweep room EQ calibration.</li>

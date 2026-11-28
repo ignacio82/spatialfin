@@ -764,8 +764,11 @@ class XrPlayerActivity : AppCompatActivity() {
                         splitAvVideoRole = splitAvActive,
                         splitAvHoldAtStart = splitAvHoldAtStart,
                         onEndSplitAvFromMaster = {
-                            splitAvIpcClient?.requestEndFromMaster()
-                            SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.FoldBackRequested)
+                            if (SplitAvTheaterBridge.snapshot.value?.active == true) {
+                                SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.FoldBackRequested)
+                            } else {
+                                splitAvIpcClient?.requestEndFromMaster()
+                            }
                         },
                         spatialAudioController = spatialAudioController,
                         ephemeralDekReady = dekReady,

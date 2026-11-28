@@ -156,5 +156,27 @@ sealed interface XrPlayerAction {
     /** Speak what's currently playing on Music Assistant ("what's playing", "what song is this"). */
     data object MusicReportNowPlaying : XrPlayerAction
 
+    // --- Theater Audio (Split A/V AVR) controls -----------------------------
+    data class SwitchTheaterRoom(
+        val receiverId: String,
+        val roomName: String,
+    ) : XrPlayerAction
+
+    data object ReturnToHeadsetAudio : XrPlayerAction
+
+    data class AdjustTheaterVolume(
+        val percentage: Float? = null,
+        val delta: Float? = null,
+        val muted: Boolean? = null,
+    ) : XrPlayerAction
+
+    data class SetTheaterEqBypass(
+        val enabled: Boolean? = null,
+    ) : XrPlayerAction
+
+    data class SetTheaterUpmixMode(
+        val mode: String,
+    ) : XrPlayerAction
+
     data class Unrecognized(val transcript: String) : XrPlayerAction
 }

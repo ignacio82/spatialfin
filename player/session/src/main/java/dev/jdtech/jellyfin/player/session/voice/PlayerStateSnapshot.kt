@@ -10,6 +10,12 @@ enum class VoiceScreenContext {
 }
 
 @Immutable
+data class TheaterRoomChoice(
+    val receiverId: String,
+    val roomName: String,
+)
+
+@Immutable
 data class PlayerStateSnapshot(
     val screenContext: VoiceScreenContext = VoiceScreenContext.PLAYER,
     val isPlaying: Boolean = false,
@@ -66,4 +72,11 @@ data class PlayerStateSnapshot(
     val maCurrentTrack: String? = null,
     val maCurrentArtist: String? = null,
     val maCurrentAlbum: String? = null,
+
+    // Theater Audio (Split A/V) State
+    val theaterAudioActive: Boolean = false,
+    val theaterRoomName: String? = null,
+    val theaterAvailableRooms: ImmutableList<TheaterRoomChoice> = persistentListOf(),
+    val theaterEqBypass: Boolean = false,
+    val theaterUpmixMode: String = "native",
 )

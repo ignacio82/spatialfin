@@ -55,6 +55,7 @@ class PlayerSessionController(
         "Casting is not configured"
     },
     private val onStopFCastCasting: suspend () -> String = { "Not casting" },
+    private val onTheaterAudioAction: ((XrPlayerAction) -> String?)? = null,
 ) {
     private var pendingSelection: PendingSelection? = null
 
@@ -381,6 +382,12 @@ class PlayerSessionController(
             is XrPlayerAction.MusicAdjustVolume,
             is XrPlayerAction.MusicReportNowPlaying,
             -> "Music controls are available from the home screen"
+            is XrPlayerAction.SwitchTheaterRoom,
+            is XrPlayerAction.ReturnToHeadsetAudio,
+            is XrPlayerAction.AdjustTheaterVolume,
+            is XrPlayerAction.SetTheaterEqBypass,
+            is XrPlayerAction.SetTheaterUpmixMode,
+            -> onTheaterAudioAction?.invoke(action) ?: "Theater audio is not active"
             is XrPlayerAction.Unrecognized -> {
                 "Sorry, I didn't understand: ${action.transcript}"
             }

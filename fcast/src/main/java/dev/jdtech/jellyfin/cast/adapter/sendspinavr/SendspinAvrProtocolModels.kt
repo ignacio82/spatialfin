@@ -76,7 +76,9 @@ data class HelloRequestPayload(
 @Serializable
 data class AvrCapabilities(
     @SerialName("truehd_atmos_vbap") val truehdAtmosVbap: Boolean = false,
+    @SerialName("eac3_joc") val eac3Joc: Boolean = false,
     @SerialName("dts_height_upmix") val dtsHeightUpmix: Boolean = false,
+    @SerialName("level_match_bandlimited") val levelMatchBandlimited: Boolean = false,
 )
 
 @Serializable
@@ -309,6 +311,7 @@ data class CalibrationChimeRequest(
     val signal: String,
     @SerialName("gain_dbfs") val gainDbfs: Double,
     @SerialName("duration_ms") val durationMs: Int,
+    @SerialName("lead_in_ms") val leadInMs: Int? = null,
 )
 
 @Serializable
