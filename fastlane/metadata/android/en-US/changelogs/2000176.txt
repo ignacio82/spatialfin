@@ -1,0 +1,2 @@
+SpatialFin for Wear OS 2.7.75:
+- Maintenance and compatibility update aligned with SpatialFin 2.7.75 Theater Audio and Split-A/V improvements.

@@ -1,0 +1,3 @@
+Theater Audio v3 for Android TV:
+- Added D-pad Theater Audio pairing (with 8-character TLS SAS confirmation) and room switching for spatialfin-avr.
+- Added HDMI refresh-rate settling guard, remote Volume/Mute routing to the AVR, acoustic lip-sync support, and live Atmos VBAP / E-AC-3 JOC badges.

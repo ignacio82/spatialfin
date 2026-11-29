@@ -1,34 +1,58 @@
+opt_out_usage
 default_platform(:android)
 
 platform :android do
-  desc "Build and publish SpatialFin to Google Play"
-  lane :publish do
-    keystore = ENV.fetch("SPATIALFIN_KEYSTORE")
-    keystore_password = ENV.fetch("SPATIALFIN_KEYSTORE_PASSWORD")
-    key_alias = ENV.fetch("SPATIALFIN_KEY_ALIAS")
-    key_password = ENV.fetch("SPATIALFIN_KEY_PASSWORD")
-    play_credentials = ENV.fetch("SPATIALFIN_PLAY_API_CREDENTIALS")
-
-    gradle(task: "clean")
-
-    gradle(
-      task: "app:unified:bundle",
-      flavor: "libre",
-      build_type: "release",
-      print_command: false,
-      properties: {
-        "android.injected.signing.store.file" => keystore,
-        "android.injected.signing.store.password" => keystore_password,
-        "android.injected.signing.key.alias" => key_alias,
-        "android.injected.signing.key.password" => key_password,
-      }
+  desc "Upload pre-built libre, tv, and wear release AABs to Google Play"
+  lane :publish_bundles do |options|
+    play_credentials = ENV.fetch(
+      "SPATIALFIN_PLAY_API_CREDENTIALS",
+      File.expand_path("~/.config/spatialfin/play-api.json")
     )
+    track = (options[:track] || "production").to_s
+    release_status = (options[:release_status] || "completed").to_s
 
-    upload_to_play_store(
-      track: "production",
-      json_key: play_credentials,
-      skip_upload_apk: true,
-      skip_upload_images: true
-    )
+    repo_root = File.expand_path("..", __dir__)
+    bundles = [
+      {
+        name: "libre (Phone / XR)",
+        aab: File.join(repo_root, "app/unified/build/outputs/bundle/libreRelease/spatialfin-libre-release.aab"),
+        track: track,
+      },
+      {
+        name: "tv (Android TV)",
+        aab: File.join(repo_root, "app/unified/build/outputs/bundle/tvRelease/spatialfin-tv-release.aab"),
+        track: "tv:#{track}",
+      },
+      {
+        name: "wear (Wear OS)",
+        aab: File.join(repo_root, "companion/wear/build/outputs/bundle/release/wear-release.aab"),
+        track: "wear:#{track}",
+      },
+    ]
+
+    bundles.each do |b|
+      UI.user_error!("Missing release AAB for #{b[:name]}: #{b[:aab]}") unless File.exist?(b[:aab])
+    end
+
+    bundles.each do |b|
+      UI.message("Uploading #{b[:name]} to Google Play track '#{b[:track]}' (#{release_status})...")
+      upload_to_play_store(
+        track: b[:track],
+        release_status: release_status,
+        aab: b[:aab],
+        json_key: play_credentials,
+        skip_upload_apk: true,
+        skip_upload_metadata: true,
+        skip_upload_images: true,
+        skip_upload_screenshots: true,
+        skip_upload_changelogs: false
+      )
+    end
+  end
+
+  desc "Build all three signed release AABs and publish SpatialFin to Google Play"
+  lane :publish do |options|
+    sh("bash", File.expand_path("../.github/scripts/release-bundles.sh", __dir__))
+    publish_bundles(options)
   end
 end

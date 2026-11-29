@@ -1,0 +1,4 @@
+Theater Audio v3 & Galaxy XR cinema fixes:
+- Added guided Auto Speaker Level-Matching, acoustic lip-sync auto-calibration, in-player multi-room switching, SPKI TLS pinning, and E-AC-3 JOC Atmos HUD badges for spatialfin-avr.
+- Added offline XR voice commands for Theater Audio (room switching, AVR volume/mute, EQ bypass, upmix mode, and headset fold-back).
+- Fixed Galaxy XR screen placement drift when removing/putting on the headset and kept the screen freely movable while paused.
