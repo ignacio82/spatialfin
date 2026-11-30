@@ -127,6 +127,7 @@ internal fun createPlaybackDeviceProfile(
     bitrate: Long,
     forceDirectPlay: Boolean = false,
     passthroughMode: AudioPassthroughMode = AudioPassthroughMode.AUTO,
+    ignoreAudioCodecRestrictions: Boolean = false,
 ): DeviceProfile {
     val maxBitrateInt = bitrate.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
@@ -150,12 +151,18 @@ internal fun createPlaybackDeviceProfile(
         val audioCodecSet =
             AndroidCodecDetector.getSupportedAudioCodecs() + softwareCodecs + passthroughCodecs
         val audioCodecs = audioCodecSet.joinToString(",")
-        if (passthroughCodecs.isNotEmpty() || softwareCodecs.isNotEmpty()) {
+        // When Split-A/V Theater Audio is active, local C.TRACK_TYPE_AUDIO is disabled and
+        // spatialfin-avr streams the original audio track directly from Jellyfin (?static=true).
+        // Leave DirectPlayProfile.audioCodec unrestricted (null) on video profiles so Jellyfin
+        // never transcodes audio/video just because the phone/headset lacks a local decoder.
+        val videoDirectPlayAudioCodecs = if (ignoreAudioCodecRestrictions) null else audioCodecs
+        if (passthroughCodecs.isNotEmpty() || softwareCodecs.isNotEmpty() || ignoreAudioCodecRestrictions) {
             Timber.i(
-                "DeviceProfile: audio widened by passthrough(mode=%s)=[%s] software=[%s]",
+                "DeviceProfile: audio widened by passthrough(mode=%s)=[%s] software=[%s] ignoreAudio=%b",
                 passthroughMode,
                 passthroughCodecs.sorted().joinToString(","),
                 softwareCodecs.sorted().joinToString(","),
+                ignoreAudioCodecRestrictions,
             )
         }
 
@@ -164,13 +171,13 @@ internal fun createPlaybackDeviceProfile(
                 container = AndroidCodecDetector.DIRECT_PLAY_VIDEO_CONTAINERS,
                 type = DlnaProfileType.VIDEO,
                 videoCodec = videoCodecs,
-                audioCodec = audioCodecs,
+                audioCodec = videoDirectPlayAudioCodecs,
             ),
             DirectPlayProfile(
                 container = "",
                 type = DlnaProfileType.VIDEO,
                 videoCodec = videoCodecs,
-                audioCodec = audioCodecs,
+                audioCodec = videoDirectPlayAudioCodecs,
             ),
             DirectPlayProfile(
                 container = AndroidCodecDetector.DIRECT_PLAY_AUDIO_CONTAINERS,
@@ -187,13 +194,13 @@ internal fun createPlaybackDeviceProfile(
 
     val transcodingProfiles = listOf(
         // HLS fragmented MP4 (fMP4) video transcoding profile:
-        // Jellyfin 12+ supports fMP4 for spec-compliant Dolby Vision Profile 5 (dvh1), AV1, and E-AC3 HLS streaming.
+        // Jellyfin 12+ supports fMP4 for spec-compliant Dolby Vision Profile 5 (dvh1), AV1, and E-AC3/AC-3 HLS streaming.
         // Media3 (ExoPlayer) natively handles fMP4 HLS segments alongside traditional TS.
         TranscodingProfile(
             container = "mp4",
             type = DlnaProfileType.VIDEO,
             videoCodec = "h264,hevc,av1",
-            audioCodec = "aac,mp3,opus,eac3",
+            audioCodec = "aac,mp3,opus,eac3,ac3",
             protocol = MediaStreamProtocol.HLS,
             estimateContentLength = false,
             enableMpegtsM2TsMode = false,
@@ -278,7 +285,7 @@ internal fun createPlaybackDeviceProfile(
     // Jellyfin treats an unknown value as satisfying a non-required condition.
     val codecProfiles = mutableListOf<CodecProfile>()
     if (!forceDirectPlay) {
-        if (AudioPassthroughDetector.needsDtsExpressGuard(passthroughMode)) {
+        if (!ignoreAudioCodecRestrictions && AudioPassthroughDetector.needsDtsExpressGuard(passthroughMode)) {
             Timber.i("DeviceProfile: excluding DTS Express from direct play (core-only route, no local DTS decoder)")
             codecProfiles.add(
                 CodecProfile(

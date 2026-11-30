@@ -94,6 +94,8 @@ class PlaylistManager @Inject internal constructor(
         startFromBeginning: Boolean = false,
         audioStreamIndex: Int? = null,
         subtitleStreamIndex: Int? = null,
+        ignoreAudioCodecRestrictions: Boolean = false,
+        disableDirectPlay: Boolean = false,
     ): PlayerItem? {
         Timber.d("Retrieving initial player item")
 
@@ -219,6 +221,8 @@ class PlaylistManager @Inject internal constructor(
             playbackPosition = playbackPosition,
             audioStreamIndex = audioStreamIndex,
             subtitleStreamIndex = subtitleStreamIndex,
+            ignoreAudioCodecRestrictions = ignoreAudioCodecRestrictions,
+            disableDirectPlay = disableDirectPlay,
         )
         playerItems.add(playerItem)
 
@@ -458,6 +462,8 @@ class PlaylistManager @Inject internal constructor(
         playbackPosition: Long,
         audioStreamIndex: Int? = null,
         subtitleStreamIndex: Int? = null,
+        ignoreAudioCodecRestrictions: Boolean = false,
+        disableDirectPlay: Boolean = false,
     ): PlayerItem {
         Timber.d("Converting SpatialFinItem ${this.id} to PlayerItem")
 
@@ -473,7 +479,13 @@ class PlaylistManager @Inject internal constructor(
         // Phase 1 — discover the sources. Deliberately no stream indices: Jellyfin
         // needs a MediaSourceId alongside them, and which source we want is exactly
         // what this call is here to find out.
-        val discoveredSources = repository.getMediaSources(id, true, maxBitrate)
+        val discoveredSources = repository.getMediaSources(
+            itemId = id,
+            includePath = true,
+            maxBitrate = maxBitrate,
+            ignoreAudioCodecRestrictions = ignoreAudioCodecRestrictions,
+            disableDirectPlay = disableDirectPlay,
+        )
         val inferredAnime = isAnimeItem(this, resolvedGenres, discoveredSources)
         val preferredAudioLanguage =
             if (inferredAnime) {
@@ -506,10 +518,27 @@ class PlaylistManager @Inject internal constructor(
                     }
             } ?: throw PlaylistConversionException("No media sources available for item $id")
 
+        // When Split-A/V Theater Audio is active and we must remux an unsupported container
+        // (e.g. Blu-ray .m2ts) for the muted video player, prefer an fMP4-copyable audio stream
+        // (aac/eac3/ac3/opus/mp3) if present so Jellyfin copies both video and audio with zero
+        // transcoding while spatialfin-avr streams the original lossless track directly.
+        val remuxCopyableAudioIndex =
+            if (ignoreAudioCodecRestrictions && disableDirectPlay) {
+                discoveredSource.mediaStreams
+                    .filter { it.type == MediaStreamType.AUDIO }
+                    .firstOrNull { stream ->
+                        stream.codec.lowercase() in setOf("aac", "eac3", "ac3", "opus", "mp3")
+                    }
+                    ?.index
+            } else {
+                null
+            }
+
         // An explicit pick wins; otherwise fall back to the preferred language,
         // matched against titles too so a track with no container language tag
         // still counts.
-        val effectiveAudioStreamIndex = audioStreamIndex
+        val effectiveAudioStreamIndex = remuxCopyableAudioIndex
+            ?: audioStreamIndex
             ?: discoveredSource.mediaStreams
                 .filter { it.type == MediaStreamType.AUDIO }
                 .firstOrNull { streamMatchesLanguage(it, preferredAudioLanguage) }
@@ -518,6 +547,7 @@ class PlaylistManager @Inject internal constructor(
         val effectiveMaxBitrate =
             when {
                 maxBitrate != null -> maxBitrate
+                ignoreAudioCodecRestrictions -> null
                 preferredAudioLanguage.isNullOrBlank() -> null
                 sourceHasPreferredLanguageInUnsupportedCodec(discoveredSource, preferredAudioLanguage) -> 8_000_000L
                 else -> null
@@ -542,6 +572,8 @@ class PlaylistManager @Inject internal constructor(
                     audioStreamIndex = effectiveAudioStreamIndex,
                     subtitleStreamIndex = subtitleStreamIndex,
                     mediaSourceId = discoveredSource.id,
+                    ignoreAudioCodecRestrictions = ignoreAudioCodecRestrictions,
+                    disableDirectPlay = disableDirectPlay,
                 )
                 resolvedSources.firstOrNull { it.id == discoveredSource.id }
                     ?: chooseBestMediaSource(

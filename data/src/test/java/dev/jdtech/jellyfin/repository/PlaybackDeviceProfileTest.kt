@@ -184,4 +184,29 @@ class PlaybackDeviceProfileTest {
         assertTrue(baseline.contains("h264"))
         assertTrue(baseline.contains("hevc"))
     }
+
+    @Test
+    fun `ignoreAudioCodecRestrictions leaves video direct-play audio unrestricted for Split-AV Theater Audio`() {
+        val profile = createPlaybackDeviceProfile(
+            bitrate = 1_000_000_000L,
+            forceDirectPlay = false,
+            passthroughMode = AudioPassthroughMode.OFF,
+            ignoreAudioCodecRestrictions = true,
+        )
+        val videoProfiles = profile.directPlayProfiles.filter { it.type == DlnaProfileType.VIDEO }
+        assertFalse(videoProfiles.isEmpty())
+        for (vp in videoProfiles) {
+            assertNotNull("videoCodec must still reflect device video capabilities", vp.videoCodec)
+            assertNull("audioCodec must be unrestricted when Split-A/V AVR owns audio", vp.audioCodec)
+        }
+        assertTrue(
+            "DTS Express audio guard must be skipped when local audio is disabled",
+            profile.codecProfiles.none { it.codec == "dts" },
+        )
+        val hlsMp4 = profile.transcodingProfiles.first {
+            it.type == DlnaProfileType.VIDEO && it.protocol == MediaStreamProtocol.HLS && it.container == "mp4"
+        }
+        assertTrue(hlsMp4.audioCodec?.contains("ac3") == true)
+        assertTrue(hlsMp4.audioCodec?.contains("eac3") == true)
+    }
 }

@@ -980,6 +980,7 @@ constructor(
         audioStreamIndex: Int? = null,
         subtitleStreamIndex: Int? = null,
         subtitlesDisabled: Boolean = false,
+        disableDirectPlay: Boolean = false,
     ) {
         if (isMainProcessLocked() || _forceClosed.value) {
             Timber.i("initializePlayer: blocked (locked or forceClosed)")
@@ -1037,6 +1038,8 @@ constructor(
                         startFromBeginning = startFromBeginning,
                         audioStreamIndex = audioStreamIndex,
                         subtitleStreamIndex = subtitleStreamIndex,
+                        ignoreAudioCodecRestrictions = splitAvAudioDisabled,
+                        disableDirectPlay = disableDirectPlay,
                     )
                 } catch (e: Exception) {
                     Timber.e(e)
@@ -2349,17 +2352,24 @@ constructor(
         if (isAudioTrackError && !AudioPassthroughDetector.isDisabledForSession()) {
             AudioPassthroughDetector.disableForSession()
         }
-        val isDecodeOrFormatError = isAudioTrackError || when (error.errorCode) {
-            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
-            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
-            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
-            PlaybackException.ERROR_CODE_DECODING_FAILED,
+        val isContainerError = when (error.errorCode) {
             PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
             PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED -> true
             else -> false
         }
+        val isDecodeOrFormatError = isAudioTrackError || isContainerError || when (error.errorCode) {
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODING_FAILED -> true
+            else -> false
+        }
         if (isDecodeOrFormatError &&
-            triggerTranscodeFallback("decode/format error code=${error.errorCode} (${error.errorCodeName})", isAudioTrackError)
+            triggerTranscodeFallback(
+                reason = "decode/format error code=${error.errorCode} (${error.errorCodeName})",
+                isAudioTrackError = isAudioTrackError,
+                isContainerError = isContainerError,
+            )
         ) {
             return
         }
@@ -2445,6 +2455,7 @@ constructor(
     private fun triggerTranscodeFallback(
         reason: String,
         isAudioTrackError: Boolean = false,
+        isContainerError: Boolean = false,
     ): Boolean {
         val currentItem = currentPlayerItem()
         val currentItemId = _uiState.value.currentItemId?.let { runCatching { UUID.fromString(it) }.getOrNull() }
@@ -2475,15 +2486,16 @@ constructor(
                 itemId = currentItemId,
                 itemKind = currentItemKind ?: "Movie",
                 startFromBeginning = false,
-                // An audio-track failure says nothing about the video: passthrough is now
-                // latched off, so re-requesting at the *same* quality is enough to get a
-                // stream this device can render. Only genuine decode/format errors — where
-                // the resolution itself may be the problem — drop to 1080p.
-                maxBitrate = if (isAudioTrackError) null else QualityOption.FHD.bps,
+                // An audio-track failure or unsupported container (e.g. Blu-ray .m2ts) says nothing
+                // about video decoder capability: keep full bitrate so Jellyfin remuxes with
+                // `-codec:v:0 copy` instead of downscaling 4K HDR10 to 1080p SDR. Only genuine
+                // video decode/format errors drop to 1080p.
+                maxBitrate = if (isAudioTrackError || isContainerError) null else QualityOption.FHD.bps,
                 startPositionMs = resumePos,
                 audioStreamIndex = requestedAudioStreamIndex,
                 subtitleStreamIndex = requestedSubtitleStreamIndex,
                 subtitlesDisabled = requestedSubtitlesDisabled,
+                disableDirectPlay = isContainerError,
             )
             return true
         }

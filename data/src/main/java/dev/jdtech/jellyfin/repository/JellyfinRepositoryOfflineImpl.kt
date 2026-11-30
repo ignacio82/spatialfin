@@ -380,6 +380,8 @@ class JellyfinRepositoryOfflineImpl(
         audioStreamIndex: Int?,
         subtitleStreamIndex: Int?,
         mediaSourceId: String?,
+        ignoreAudioCodecRestrictions: Boolean,
+        disableDirectPlay: Boolean,
     ): List<SpatialFinSource> =
         withContext(Dispatchers.IO) {
             downloadStorageManager.reconcileItem(itemId, resolveUserId())

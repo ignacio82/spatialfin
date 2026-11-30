@@ -831,11 +831,14 @@ class JellyfinRepositoryImpl(
         audioStreamIndex: Int?,
         subtitleStreamIndex: Int?,
         mediaSourceId: String?,
+        ignoreAudioCodecRestrictions: Boolean,
+        disableDirectPlay: Boolean,
     ): List<SpatialFinSource> =
         withContext(Dispatchers.IO) {
             val activeUserId = requireActiveUserId()
             downloadStorageManager.reconcileItem(itemId, activeUserId)
-            val forceDirectPlay = appPreferences.getValue(appPreferences.playerForceDirectPlay)
+            val forceDirectPlay =
+                !disableDirectPlay && appPreferences.getValue(appPreferences.playerForceDirectPlay)
             val resolvedMaxBitrate =
                 maxBitrate
                     ?: if (!appPreferences.isMainProcess) {
@@ -864,11 +867,13 @@ class JellyfinRepositoryImpl(
                                     passthroughMode = AudioPassthroughMode.fromPreference(
                                         appPreferences.getValue(appPreferences.playerAudioPassthrough),
                                     ),
+                                    ignoreAudioCodecRestrictions = ignoreAudioCodecRestrictions,
                                 ),
                                 maxStreamingBitrate = bitrate.toInt(),
                                 mediaSourceId = mediaSourceId,
                                 audioStreamIndex = audioStreamIndex.takeIf { mediaSourceId != null },
                                 subtitleStreamIndex = subtitleStreamIndex.takeIf { mediaSourceId != null },
+                                enableDirectPlay = if (disableDirectPlay) false else null,
                             ),
                         )
                         .content

@@ -141,6 +141,8 @@ interface JellyfinRepository {
         audioStreamIndex: Int? = null,
         subtitleStreamIndex: Int? = null,
         mediaSourceId: String? = null,
+        ignoreAudioCodecRestrictions: Boolean = false,
+        disableDirectPlay: Boolean = false,
     ): List<SpatialFinSource>
 
     suspend fun getStreamUrl(

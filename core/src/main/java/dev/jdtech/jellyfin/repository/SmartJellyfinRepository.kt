@@ -401,16 +401,32 @@ constructor(
         audioStreamIndex: Int?,
         subtitleStreamIndex: Int?,
         mediaSourceId: String?,
+        ignoreAudioCodecRestrictions: Boolean,
+        disableDirectPlay: Boolean,
     ): List<SpatialFinSource> =
         runWithFallback(
             online = {
                 onlineRepository.getMediaSources(
-                    itemId, includePath, maxBitrate, audioStreamIndex, subtitleStreamIndex, mediaSourceId,
+                    itemId,
+                    includePath,
+                    maxBitrate,
+                    audioStreamIndex,
+                    subtitleStreamIndex,
+                    mediaSourceId,
+                    ignoreAudioCodecRestrictions,
+                    disableDirectPlay,
                 )
             },
             offline = {
                 offlineRepository.getMediaSources(
-                    itemId, includePath, maxBitrate, audioStreamIndex, subtitleStreamIndex, mediaSourceId,
+                    itemId,
+                    includePath,
+                    maxBitrate,
+                    audioStreamIndex,
+                    subtitleStreamIndex,
+                    mediaSourceId,
+                    ignoreAudioCodecRestrictions,
+                    disableDirectPlay,
                 )
             },
         )
