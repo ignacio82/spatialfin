@@ -23,6 +23,8 @@ object TheaterAudioProtocol {
     val SERVER_ID_REGEX: Regex = Regex("^avr-[0-9a-f-]{8,64}$")
     const val VALID_SOURCE_TYPE: String = "jellyfin"
     val VALID_STREAM_LAYOUTS: Set<String> = setOf("multi_stream_container", "single_audio_stream")
+    val VALID_HDMI_OUTPUT_MODES: Set<String> = setOf("auto", "pcm_only", "prefer_bitstream")
+    val VALID_CEC_STEPS: Set<String> = setOf("volume_up", "volume_down", "mute_toggle")
 
     val ERROR_CODES: Set<String> = setOf(
         "auth_required",
@@ -71,6 +73,7 @@ data class HelloRequestPayload(
     @SerialName("app_version") val appVersion: String,
     @SerialName("min_protocol_version") val minProtocolVersion: Int,
     @SerialName("max_protocol_version") val maxProtocolVersion: Int,
+    @SerialName("hdmi_bitstream_aware") val hdmiBitstreamAware: Boolean = false,
 )
 
 @Serializable
@@ -227,8 +230,9 @@ data class PlaybackResyncRequiredPayload(
 
 @Serializable
 data class RoomSetVolumePayload(
-    val volume: Double,
-    val muted: Boolean,
+    val volume: Double = 0.0,
+    val muted: Boolean = false,
+    @SerialName("cec_step") val cecStep: String? = null,
 )
 
 @Serializable
@@ -264,6 +268,7 @@ data class RoomStateChangedPayload(
     val muted: Boolean,
     @SerialName("eq_bypass") val eqBypass: Boolean,
     @SerialName("upmix_mode") val upmixMode: String,
+    @SerialName("hdmi_output_mode") val hdmiOutputMode: String = "auto",
 )
 
 @Serializable
@@ -449,6 +454,9 @@ data class TelemetrySessionPayload(
     @SerialName("active_oamd_objects") val activeOamdObjects: Int? = null,
     @SerialName("fallback_active") val fallbackActive: Boolean,
     @SerialName("fallback_reason") val fallbackReason: String? = null,
+    @SerialName("bitstream_codec") val bitstreamCodec: String? = null,
+    @SerialName("volume_control") val volumeControl: String = "software",
+    @SerialName("hdmi_route_reason") val hdmiRouteReason: String? = null,
     @SerialName("drift_us") val driftUs: Long,
     @SerialName("resampler_ppm") val resamplerPpm: Double,
     @SerialName("dsp_group_delay_us") val dspGroupDelayUs: Long,
@@ -590,6 +598,9 @@ data class LocalAudioOutputDevice(
     @SerialName("supported_channel_counts") val supportedChannelCounts: List<Int> = emptyList(),
     @SerialName("in_use") val inUse: Boolean = false,
     @SerialName("capability_warning") val capabilityWarning: String? = null,
+    @SerialName("eld_monitor_name") val eldMonitorName: String? = null,
+    @SerialName("eld_max_lpcm_channels") val eldMaxLpcmChannels: Int? = null,
+    @SerialName("supported_bitstream_codecs") val supportedBitstreamCodecs: List<String> = emptyList(),
 )
 
 @Serializable
@@ -605,6 +616,9 @@ data class LocalOutputPairRequest(
     val name: String? = null,
     val roles: List<String>,
     @SerialName("fixed_hw_delay_us") val fixedHwDelayUs: Long? = null,
+    @SerialName("bitstream_hw_delay_offset_us") val bitstreamHwDelayOffsetUs: Long? = null,
+    @SerialName("bitstream_preroll_ms") val bitstreamPrerollMs: Int? = null,
+    @SerialName("cec_device") val cecDevice: String? = null,
 )
 
 @Serializable
@@ -650,6 +664,10 @@ data class AvrStatusResponse(
     @SerialName("active_oamd_objects") val activeOamdObjects: Int? = null,
     @SerialName("fallback_active") val fallbackActive: Boolean? = null,
     @SerialName("fallback_reason") val fallbackReason: String? = null,
+    @SerialName("hdmi_output_mode") val hdmiOutputMode: String = "auto",
+    @SerialName("bitstream_codec") val bitstreamCodec: String? = null,
+    @SerialName("volume_control") val volumeControl: String = "software",
+    @SerialName("hdmi_route_reason") val hdmiRouteReason: String? = null,
     @SerialName("drift_us") val driftUs: Long,
     @SerialName("resampler_ppm") val resamplerPpm: Double,
     @SerialName("dsp_group_delay_us") val dspGroupDelayUs: Long,
@@ -668,6 +686,8 @@ data class RoomControlsUpdateRequest(
     val muted: Boolean? = null,
     @SerialName("eq_bypass") val eqBypass: Boolean? = null,
     @SerialName("upmix_mode") val upmixMode: String? = null,
+    @SerialName("hdmi_output_mode") val hdmiOutputMode: String? = null,
+    @SerialName("cec_step") val cecStep: String? = null,
 )
 
 @Serializable

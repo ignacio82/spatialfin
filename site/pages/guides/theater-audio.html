@@ -18,6 +18,7 @@
 <ul>
   <li><strong>Multi-Room Persistence &amp; Embedded Web UI:</strong> Host multiple independent rooms (for example, a bedroom 2.0 SendSpin pair, a living room HDMI soundbar, and a family room 7.1 array) on one server. Per-room volume, mute, EQ bypass, upmix mode, and LR4 crossover edits persist automatically across container restarts and sync across every paired client. Manage everything from any browser at <code>http://&lt;avr-host&gt;:1986/</code>—featuring a 3-state <strong>System / Light / Dark</strong> theme toggle and a live <code>10 Hz</code> read-only visualizer (2D SVG Atmos object dots, per-speaker RMS VU bars with pre-limiter clip badges, and a rolling <code>drift_us</code> sparkline + <code>resampler_ppm</code> readout) that auto-connects while playing and drops back to 2 s REST polling when idle or hidden.</li>
   <li><strong>TrueHD &amp; Dolby Digital Plus (E-AC-3 JOC) Atmos 3D VBAP &amp; Live Upmix:</strong> Decodes both lossless TrueHD Atmos (<code>truehd_vbap</code>) and streaming Dolby Digital Plus Atmos (<code>eac3_joc</code>, clean-room 64-band Complex QMF + Subband-Domain VBAP with zero net algorithmic delay and automatic bypass for non-Atmos E-AC-3) with live object-count / bed-fallback telemetry in the player HUD (<code>&lt; 200 ms</code> automatic bed failover), delay-invariant <strong>EQ Bypass</strong>, and four live upmix modes (<code>Native</code>, <code>All-Channel Stereo</code>, <code>DTS Height Upmix</code>, <code>Neural Height</code>).</li>
+  <li><strong>Automatic HDMI Bitstream + LPCM DSP Routing:</strong> For rooms with a single local HDMI output, flat or bypassed Room EQ, and a bitstream-aware SpatialFin client, <strong>Auto</strong> mode inspects CTA-861 binary ELD sink capabilities and automatically routes object-audio bitstreams (<code>TrueHD Atmos</code>, <code>E-AC-3 JOC</code>, <code>DTS:X</code>) via IEC 61937 passthrough (<code>hdmi_bitstream</code>) while keeping music, non-Atmos PCM, and EQ-active sessions on the 24-bit/48 kHz LPCM DSP engine—or choose <strong>LPCM Only</strong> / <strong>Prefer Bitstream</strong> per room in Room Settings, Web UI, or WebXR.</li>
   <li><strong>In-Player Multi-Room Quick Switcher:</strong> Switch active playback between any paired room or back to local device audio in two taps without restarting playback or losing XR screen placement.</li>
 </ul>
 
@@ -68,6 +69,10 @@ docker compose up -d --build</code></pre>
       <tr>
         <td><code>SPATIALFIN_AVR_DISABLE_EAC3_JOC</code></td>
         <td>Optional kill switch (<code>false</code> by default). When set to <code>true</code>, disables the in-process E-AC-3 JOC Atmos decoder and omits <code>eac3-joc</code> from advertised capabilities while keeping standard E-AC-3 bed playback active.</td>
+      </tr>
+      <tr>
+        <td><code>SPATIALFIN_AVR_CEC_DEVICE</code> / <code>SPATIALFIN_AVR_DISABLE_BITSTREAM_EDITS</code></td>
+        <td>Optional Linux HDMI-CEC device fallback (e.g. <code>/dev/cec0</code> for single-room setups) for soundbar <code>Vol +/-/Mute</code> control in bitstream mode, and optional bool/comma-separated codec opt-out disabling discrete bitstream PAUSE/drop drift edits.</td>
       </tr>
       <tr>
         <td><code>SPATIALFIN_AVR_MA_URL</code> / <code>SPATIALFIN_AVR_MA_TOKEN</code></td>
@@ -122,7 +127,7 @@ docker compose up -d --build</code></pre>
       <tr>
         <td><strong>Direct Host PC HDMI / ALSA</strong></td>
         <td>Soundbars, AV receivers &amp; USB DACs on the Docker host</td>
-        <td><code>2.0</code>–<code>7.1</code> uncompressed PCM over <code>/dev/snd</code> with startup-cached format/channel probing and 2-ch ARC warnings.</td>
+        <td><code>2.0</code>–<code>7.1</code> uncompressed 24-bit LPCM plus automatic IEC 61937 object-audio bitstream passthrough (CTA-861 binary ELD capability badges, <code>Auto / LPCM Only / Prefer Bitstream</code> per room, optional <code>/dev/cec0</code> HDMI-CEC volume buttons, and 2-ch ARC warnings).</td>
       </tr>
       <tr>
         <td><strong>Noise <code>KKpsk2</code> TCP (<code>:8937</code>) — Linux &amp; ESP32-C5/S3</strong></td>
@@ -135,6 +140,24 @@ docker compose up -d --build</code></pre>
 <p>
   Full GPIO pinout tables, DAC wiring notes (<code>PCM5102A</code>, <code>CS42448</code>, <code>PCM1681</code>), and ESP-IDF build commands live in <a href="https://github.com/ignacio82/spatialfin-avr/blob/main/hardware/README.md" rel="noopener noreferrer"><code>spatialfin-avr/hardware/README.md</code></a>.
 </p>
+
+<h2>Automatic HDMI Bitstream Passthrough &amp; CEC</h2>
+<p>
+  When a room has a <strong>single local HDMI output</strong> connected directly to an Atmos/DTS:X soundbar or AV receiver, <code>spatialfin-avr</code> reads Linux ALSA's CTA-861 binary EDID-Like Data (ELD) to detect sink capabilities and choose between IEC 61937 bitstream passthrough and 24-bit/48 kHz LPCM DSP automatically:
+</p>
+<ul>
+  <li><strong>Direct HDMI IN Wiring (Recommended):</strong> Connect the host PC's HDMI output directly to an <strong>HDMI IN</strong> port on your soundbar or AV receiver rather than routing through a TV's ARC port. Standard 2-channel TV ARC ports advertise only <code>2-ch LPCM</code> + <code>AC-3</code> in their ELD, so <code>spatialfin-avr</code> safely stays on LPCM DSP and flags an ARC capability warning in the Web UI.</li>
+  <li><strong>Per-Room Output Modes (<code>Auto</code> / <code>LPCM Only</code> / <code>Prefer Bitstream</code>):</strong> Configure <strong>HDMI Output Mode</strong> per room in SpatialFin Room Settings, WebXR Theater settings, or the AVR Web UI:
+    <ul>
+      <li><code>Auto</code> (default): Routes 48 kHz-family object-based tracks (<code>TrueHD Atmos</code>, <code>E-AC-3 JOC</code>, <code>DTS:X</code>) via IEC 61937 bitstream whenever the room has a single HDMI sink whose ELD advertises that codec, Room EQ is flat or bypassed, the room is unmuted (or HDMI-CEC is active), and the client is bitstream-aware. All other tracks (music, 44.1 kHz sources, non-Atmos PCM/surround beds, or hybrid SendSpin/Noise rooms) stay on the 24-bit/48 kHz LPCM DSP engine.</li>
+      <li><code>LPCM Only</code>: Always decodes and renders inside <code>spatialfin-avr</code>'s 24-bit/48 kHz LPCM DSP pipeline (preserving software volume, EQ, crossovers, and upmix modes for every track).</li>
+      <li><code>Prefer Bitstream</code>: Passes through any supported compressed codec (including <code>AC-3</code>, <code>E-AC-3</code>, <code>TrueHD</code>, <code>DTS</code>, and <code>DTS-HD</code>) whenever the sink ELD permits (or unconditionally if the soundbar lacks valid ELD), bypassing Room EQ while keeping hybrid rooms and 44.1 kHz tracks on LPCM.</li>
+    </ul>
+  </li>
+  <li><strong>Active Room EQ Priority &amp; Delay-Invariant Bypass:</strong> Under <code>Auto</code>, any non-flat Room EQ calibration takes priority and keeps playback in LPCM DSP so your filters stay active. Toggle <strong>EQ Bypass</strong> on to let <code>Auto</code> engage bitstream passthrough—<code>room.set_eq_bypass</code> stays <code>0 µs</code> delay-invariant across LPCM sessions.</li>
+  <li><strong>Linux Host Setup (PipeWire/PulseAudio &amp; Headless KMS/DPMS):</strong> Set the dedicated HDMI card profile to <strong>Off</strong> in PipeWire / PulseAudio (for example, via <code>pavucontrol</code> or <code>wpctl</code>) so <code>spatialfin-avr</code> has exclusive ALSA access to <code>hw:</code>/<code>plughw:</code>. On headless Linux hosts, keep an active KMS video mode of at least <code>720p60</code> with DPMS blanking disabled on that HDMI port—Linux DRM/KMS shuts off the TMDS audio clock when an HDMI output enters sleep, which prevents ELD detection and High-Bitrate (HBR) 192 kHz IEC 61937 packet delivery.</li>
+  <li><strong>Optional Linux HDMI-CEC &amp; Discrete Drift Control:</strong> Because compressed bitstreams cannot be attenuated in software, SpatialFin switches to <strong>Hardware Volume (Soundbar Remote)</strong> automatically—or stepped <strong>HDMI-CEC Volume</strong> (<code>− / + / Mute</code>) when a CEC adapter is passed into Docker. Uncomment <code>- "/dev/cec0:/dev/cec0"</code>, add the host <code>video</code> group GID (typically <code>44</code>) under <code>group_add</code> in <code>docker-compose.yaml</code>, and set <code>SPATIALFIN_AVR_CEC_DEVICE=/dev/cec0</code> (single-room default) or per-output <code>cec_device</code>. If a particular soundbar briefly mutes on discrete IEC 61937 PAUSE/drop drift edits, set <code>SPATIALFIN_AVR_DISABLE_BITSTREAM_EDITS=true</code> (or a comma-separated codec list such as <code>truehd,eac3</code>) to fall back cleanly to the <code>±80 ms</code> resync ceiling.</li>
+</ul>
 
 <h2>Room &amp; Lip-Sync Calibration</h2>
 <ul>

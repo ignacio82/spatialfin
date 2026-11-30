@@ -408,15 +408,26 @@ class SendspinAvrTransport(
         sessionId: String?,
         volume: Double,
         muted: Boolean,
+        cecStep: String? = null,
         timeoutMs: Long = DEFAULT_RPC_TIMEOUT_MS,
-    ): RoomSetVolumeOkPayload = sendRpc(
-        msgType = "room.set_volume",
-        sessionId = sessionId,
-        payload = RoomSetVolumePayload(volume = volume.coerceIn(0.0, 1.0), muted = muted),
-        requestSerializer = RoomSetVolumePayload.serializer(),
-        replySerializer = RoomSetVolumeOkPayload.serializer(),
-        timeoutMs = timeoutMs,
-    )
+    ): RoomSetVolumeOkPayload {
+        val payload = if (cecStep != null) {
+            if (cecStep !in TheaterAudioProtocol.VALID_CEC_STEPS) {
+                throw SendspinAvrRpcException("invalid_request", "Unsupported cec_step '$cecStep'")
+            }
+            RoomSetVolumePayload(cecStep = cecStep)
+        } else {
+            RoomSetVolumePayload(volume = volume.coerceIn(0.0, 1.0), muted = muted)
+        }
+        return sendRpc(
+            msgType = "room.set_volume",
+            sessionId = sessionId,
+            payload = payload,
+            requestSerializer = RoomSetVolumePayload.serializer(),
+            replySerializer = RoomSetVolumeOkPayload.serializer(),
+            timeoutMs = timeoutMs,
+        )
+    }
 
     suspend fun setEqBypass(
         sessionId: String?,

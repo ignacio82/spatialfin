@@ -906,4 +906,127 @@ class SplitAvEngineSendspinAvrTest {
             engine.shutdown()
         }
     }
+
+    @Test
+    fun `hdmi bitstream telemetry emits one-shot loudness toast, syncs hdmiOutputMode, and sends cec_step`() = runBlocking {
+        var serverWs: WebSocket? = null
+        var sawBitstreamAwareHello = false
+        val receivedCecSteps = CopyOnWriteArrayList<String>()
+        val nowUs = 50_000_000L
+
+        server.enqueue(
+            MockResponse.Builder()
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            openedServerSockets += webSocket
+                            serverWs = webSocket
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(code, reason)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val obj = json.parseToJsonElement(text).jsonObject
+                            val type = obj["type"]!!.jsonPrimitive.content
+                            val id = obj["id"]?.jsonPrimitive?.content ?: return
+                            val sessionId = obj["session_id"]?.jsonPrimitive?.content
+                            val payload = obj["payload"]?.jsonObject
+                            when (type) {
+                                "hello" -> {
+                                    sawBitstreamAwareHello =
+                                        payload?.get("hdmi_bitstream_aware")?.jsonPrimitive?.content == "true"
+                                    webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","payload":${helloOkPayload()}}""")
+                                }
+                                "session.start" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"accepted":true,"barrier_seq":1}}""")
+                                "room.set_volume" -> {
+                                    payload?.get("cec_step")?.jsonPrimitive?.content?.let {
+                                        receivedCecSteps += it
+                                    }
+                                    webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"master_volume":0.45,"muted":false}}""")
+                                }
+                                "session.stop" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"stopped":true}}""")
+                            }
+                        }
+                    },
+                )
+                .build(),
+        )
+
+        val master = FakeVideoMaster()
+        val masterFlow = MutableStateFlow<SplitAvVideoMaster?>(master)
+        val engine = SendspinAvrSplitAvEngine(
+            transportFactory = { SendspinAvrTransport(httpClient, clockUs = { nowUs }) },
+            clockUs = { nowUs },
+            masterFlow = masterFlow,
+            heartbeatIntervalMs = 5_000L,
+            videoTimingIntervalMs = 5_000L,
+            initialClockSamples = 0,
+            pingIntervalMs = 0L,
+        )
+        try {
+            engine.start(testConfig().copy(startPaused = true))
+            waitUntil { serverWs != null }
+            assertTrue(sawBitstreamAwareHello)
+            val ws = checkNotNull(serverWs)
+
+            // Legacy telemetry.session & room.state_changed omitting HDMI fields default safely (backward compat)
+            ws.send(
+                """{"v":1,"type":"telemetry.session","session_id":"sess-test-1","payload":{"state":"playing","codec_active":"eac3","renderer_mode":"bed","active_decode_chain":"eac3->bed","active_oamd_objects":null,"fallback_active":false,"drift_us":0,"resampler_ppm":0.0,"dsp_group_delay_us":18500,"master_volume":0.85,"muted":false,"eq_bypass":false,"upmix_mode":"native","ma_zone_state":"paused_for_cinema","speakers":[]}}""",
+            )
+            waitUntil { engine.theaterSnapshot.value?.telemetry?.rendererMode == "bed" }
+            assertEquals("software", engine.theaterSnapshot.value?.telemetry?.volumeControl)
+            assertEquals(null, engine.theaterSnapshot.value?.telemetry?.bitstreamCodec)
+            assertEquals(null, engine.theaterSnapshot.value?.telemetry?.hdmiRouteReason)
+            assertEquals("auto", engine.theaterSnapshot.value?.hdmiOutputMode)
+            assertEquals(null, engine.theaterSnapshot.value?.lastToast)
+
+            ws.send(
+                """{"v":1,"type":"room.state_changed","payload":{"master_volume":0.85,"muted":false,"eq_bypass":false,"upmix_mode":"native"}}""",
+            )
+            waitUntil { engine.theaterSnapshot.value?.masterVolume == 0.85 }
+            assertEquals("auto", engine.theaterSnapshot.value?.hdmiOutputMode)
+
+            // Transition into hdmi_bitstream at master_volume >= 0.70 must NOT fire loudness toast,
+            // and a consecutive hdmi_bitstream push (not an edge transition) must not fire it either.
+            ws.send(
+                """{"v":1,"type":"telemetry.session","session_id":"sess-test-1","payload":{"state":"playing","codec_active":"truehd","renderer_mode":"hdmi_bitstream","active_decode_chain":"truehd-atmos -> iec61937-spdif -> alsa-hdmi","active_oamd_objects":null,"fallback_active":false,"bitstream_codec":"truehd-atmos","volume_control":"hardware_fixed","hdmi_route_reason":"auto_object_audio_bitstream","drift_us":0,"resampler_ppm":0.0,"dsp_group_delay_us":0,"master_volume":0.80,"muted":false,"eq_bypass":false,"upmix_mode":"native","ma_zone_state":"paused_for_cinema","speakers":[]}}""",
+            )
+            waitUntil { engine.theaterSnapshot.value?.telemetry?.rendererMode == "hdmi_bitstream" }
+            assertEquals(null, engine.theaterSnapshot.value?.lastToast)
+            ws.send(
+                """{"v":1,"type":"telemetry.session","session_id":"sess-test-1","payload":{"state":"playing","codec_active":"truehd","renderer_mode":"hdmi_bitstream","active_decode_chain":"truehd-atmos -> iec61937-spdif -> alsa-hdmi","active_oamd_objects":null,"fallback_active":false,"bitstream_codec":"truehd-atmos","volume_control":"hardware_fixed","hdmi_route_reason":"auto_object_audio_bitstream","drift_us":5,"resampler_ppm":0.0,"dsp_group_delay_us":0,"master_volume":0.40,"muted":false,"eq_bypass":false,"upmix_mode":"native","ma_zone_state":"paused_for_cinema","speakers":[]}}""",
+            )
+            waitUntil { engine.theaterSnapshot.value?.telemetry?.driftUs == 5L }
+            assertEquals(null, engine.theaterSnapshot.value?.lastToast)
+
+            // Transition back to LPCM bed, then edge-transition into hdmi_bitstream with master_volume < 0.70 -> fires one-shot toast
+            ws.send(
+                """{"v":1,"type":"telemetry.session","session_id":"sess-test-1","payload":{"state":"playing","codec_active":"ac3","renderer_mode":"bed","active_decode_chain":"ac3->bed","active_oamd_objects":null,"fallback_active":false,"volume_control":"software","drift_us":0,"resampler_ppm":0.0,"dsp_group_delay_us":18500,"master_volume":0.45,"muted":false,"eq_bypass":false,"upmix_mode":"native","ma_zone_state":"paused_for_cinema","speakers":[]}}""",
+            )
+            waitUntil { engine.theaterSnapshot.value?.telemetry?.rendererMode == "bed" }
+            ws.send(
+                """{"v":1,"type":"telemetry.session","session_id":"sess-test-1","payload":{"state":"playing","codec_active":"truehd","renderer_mode":"hdmi_bitstream","active_decode_chain":"truehd-atmos -> iec61937-spdif -> alsa-hdmi","active_oamd_objects":null,"fallback_active":false,"bitstream_codec":"truehd-atmos","volume_control":"hardware_fixed","hdmi_route_reason":"auto_object_audio_bitstream","drift_us":0,"resampler_ppm":0.0,"dsp_group_delay_us":0,"master_volume":0.45,"muted":false,"eq_bypass":false,"upmix_mode":"native","ma_zone_state":"paused_for_cinema","speakers":[]}}""",
+            )
+            waitUntil { engine.theaterSnapshot.value?.telemetry?.rendererMode == "hdmi_bitstream" }
+            assertEquals("Soundbar controls volume in Bitstream mode", engine.theaterSnapshot.value?.lastToast)
+            assertEquals("truehd-atmos", engine.theaterSnapshot.value?.telemetry?.bitstreamCodec)
+            assertEquals("hardware_fixed", engine.theaterSnapshot.value?.telemetry?.volumeControl)
+            assertEquals("auto_object_audio_bitstream", engine.theaterSnapshot.value?.telemetry?.hdmiRouteReason)
+
+            // RoomStateChanged propagates hdmi_output_mode
+            ws.send(
+                """{"v":1,"type":"room.state_changed","payload":{"master_volume":0.45,"muted":false,"eq_bypass":false,"upmix_mode":"native","hdmi_output_mode":"pcm_only"}}""",
+            )
+            waitUntil { engine.theaterSnapshot.value?.hdmiOutputMode == "pcm_only" }
+
+            // CecVolumeStep dispatches room.set_volume { cec_step }
+            engine.handleTheaterClientEvent(TheaterClientEvent.CecVolumeStep("volume_up"))
+            waitUntil { receivedCecSteps.contains("volume_up") }
+        } finally {
+            serverWs?.close(1000, "done")
+            engine.shutdown()
+        }
+    }
 }

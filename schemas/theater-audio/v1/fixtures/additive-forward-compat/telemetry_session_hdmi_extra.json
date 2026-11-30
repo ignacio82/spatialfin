@@ -1,0 +1,27 @@
+{
+  "v": 1,
+  "type": "telemetry.session",
+  "session_id": "550e8400-e29b-41d4-a716-446655440001",
+  "ts_us": 1764201600000000,
+  "payload": {
+    "state": "playing",
+    "codec_active": "dts-hd",
+    "renderer_mode": "hdmi_bitstream",
+    "active_decode_chain": "dtsx -> iec61937-spdif -> alsa-hdmi",
+    "fallback_active": false,
+    "fallback_reason": null,
+    "bitstream_codec": "dtsx",
+    "volume_control": "cec",
+    "hdmi_route_reason": "auto_object_audio_bitstream",
+    "future_hdmi_link_mode": "earc_2_1",
+    "drift_us": 420,
+    "resampler_ppm": 0.0,
+    "dsp_group_delay_us": 0,
+    "master_volume": 0.7,
+    "muted": false,
+    "eq_bypass": true,
+    "upmix_mode": "native",
+    "ma_zone_state": "paused_for_cinema",
+    "speakers": []
+  }
+}

@@ -21,6 +21,9 @@ data class TheaterAudioTelemetry(
     val degradedSpeaker: String? = null,
     val fallbackActive: Boolean = false,
     val fallbackReason: String? = null,
+    val bitstreamCodec: String? = null,
+    val volumeControl: String = "software",
+    val hdmiRouteReason: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("session_id", sessionId ?: JSONObject.NULL)
@@ -38,6 +41,9 @@ data class TheaterAudioTelemetry(
         put("degraded_speaker", degradedSpeaker ?: JSONObject.NULL)
         put("fallback_active", fallbackActive)
         put("fallback_reason", fallbackReason ?: JSONObject.NULL)
+        put("bitstream_codec", bitstreamCodec ?: JSONObject.NULL)
+        put("volume_control", volumeControl)
+        put("hdmi_route_reason", hdmiRouteReason ?: JSONObject.NULL)
     }
 
     companion object {
@@ -57,6 +63,9 @@ data class TheaterAudioTelemetry(
             degradedSpeaker = obj.optNullableString("degraded_speaker"),
             fallbackActive = obj.optBoolean("fallback_active", false),
             fallbackReason = obj.optNullableString("fallback_reason"),
+            bitstreamCodec = obj.optNullableString("bitstream_codec"),
+            volumeControl = obj.optString("volume_control", "software").ifBlank { "software" },
+            hdmiRouteReason = obj.optNullableString("hdmi_route_reason"),
         )
     }
 }

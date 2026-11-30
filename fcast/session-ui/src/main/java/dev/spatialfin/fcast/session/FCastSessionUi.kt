@@ -399,53 +399,104 @@ fun FCastMiniController(
                     )
                 }
             }
-            // Volume row — slider gives the visual feedback the bare ±buttons lacked. The
-            // ±icons stay because they're easier to tap than a 4dp slider thumb on phones.
-            val currentVolume by sessionManager.currentVolume.collectAsState()
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(
-                    onClick = { scope.launch { sessionManager.adjustVolume(-0.1) } },
-                    enabled = controlsEnabled,
-                ) {
-                    Icon(
-                        painter = painterResource(CoreR.drawable.ic_volume_0),
-                        contentDescription = "Volume down",
-                    )
+            // Volume row — slider in software mode, stepped CEC buttons in CEC mode, or passive
+            // hardware-remote note when bitstream output bypasses AVR software gain.
+            val theaterSnapshot by sessionManager.theaterSnapshot.collectAsState()
+            val volumeControl = if (theaterSnapshot?.active == true) {
+                theaterSnapshot?.telemetry?.volumeControl ?: "software"
+            } else {
+                "software"
+            }
+            when (volumeControl) {
+                "hardware_fixed" -> {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "Hardware Volume (Soundbar Remote)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
                 }
-                val volumeSliderState = androidx.compose.material3.rememberSliderState(
-                    value = currentVolume.toFloat().coerceIn(0f, 1f),
-                    trackRange = 0f..1f,
-                )
-                if (!volumeSliderState.isDragging) {
-                    volumeSliderState.value = currentVolume.toFloat().coerceIn(0f, 1f)
+                "cec" -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "HDMI-CEC Volume",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                onClick = { scope.launch { sessionManager.sendTheaterCecStep("volume_down") } },
+                                enabled = controlsEnabled,
+                            ) { Text("Vol \u2212") }
+                            TextButton(
+                                onClick = { scope.launch { sessionManager.sendTheaterCecStep("volume_up") } },
+                                enabled = controlsEnabled,
+                            ) { Text("Vol +") }
+                            TextButton(
+                                onClick = { scope.launch { sessionManager.sendTheaterCecStep("mute_toggle") } },
+                                enabled = controlsEnabled,
+                            ) { Text("Mute") }
+                        }
+                    }
                 }
-                androidx.compose.material3.Slider(
-                    state = volumeSliderState,
-                    onValueChange = { v ->
-                        volumeSliderState.value = v
-                        scope.launch { sessionManager.setVolume(v.toDouble()) }
-                    },
-                    enabled = controlsEnabled,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(
-                    onClick = { scope.launch { sessionManager.adjustVolume(0.1) } },
-                    enabled = controlsEnabled,
-                ) {
-                    Icon(
-                        painter = painterResource(CoreR.drawable.ic_volume),
-                        contentDescription = "Volume up",
-                    )
+                else -> {
+                    val currentVolume by sessionManager.currentVolume.collectAsState()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = { scope.launch { sessionManager.adjustVolume(-0.1) } },
+                            enabled = controlsEnabled,
+                        ) {
+                            Icon(
+                                painter = painterResource(CoreR.drawable.ic_volume_0),
+                                contentDescription = "Volume down",
+                            )
+                        }
+                        val volumeSliderState = androidx.compose.material3.rememberSliderState(
+                            value = currentVolume.toFloat().coerceIn(0f, 1f),
+                            trackRange = 0f..1f,
+                        )
+                        if (!volumeSliderState.isDragging) {
+                            volumeSliderState.value = currentVolume.toFloat().coerceIn(0f, 1f)
+                        }
+                        androidx.compose.material3.Slider(
+                            state = volumeSliderState,
+                            onValueChange = { v ->
+                                volumeSliderState.value = v
+                                scope.launch { sessionManager.setVolume(v.toDouble()) }
+                            },
+                            enabled = controlsEnabled,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = { scope.launch { sessionManager.adjustVolume(0.1) } },
+                            enabled = controlsEnabled,
+                        ) {
+                            Icon(
+                                painter = painterResource(CoreR.drawable.ic_volume),
+                                contentDescription = "Volume up",
+                            )
+                        }
+                        Text(
+                            text = "${(currentVolume * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 6.dp).widthIn(min = 36.dp),
+                        )
+                    }
                 }
-                Text(
-                    text = "${(currentVolume * 100).toInt()}%",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 6.dp).widthIn(min = 36.dp),
-                )
             }
         }
     }

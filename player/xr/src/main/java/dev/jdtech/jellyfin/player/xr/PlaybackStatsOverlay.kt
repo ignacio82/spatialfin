@@ -196,6 +196,14 @@ fun PlaybackStatsOverlay(
                     ?: "—",
             )
             StatsRow(
+                label = "HDMI / Vol",
+                value = buildString {
+                    append(theater.volumeControl)
+                    theater.bitstreamCodec?.takeIf { it.isNotBlank() }?.let { append(" · BS $it") }
+                    theater.hdmiRouteReason?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
+                },
+            )
+            StatsRow(
                 label = "Sync",
                 value = String.format(
                     Locale.US,

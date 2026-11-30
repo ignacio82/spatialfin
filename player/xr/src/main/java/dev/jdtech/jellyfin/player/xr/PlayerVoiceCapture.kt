@@ -318,7 +318,8 @@ internal fun shouldSpeakVoiceFeedback(action: XrPlayerAction): Boolean {
         is XrPlayerAction.ReportRemainingTime,
         is XrPlayerAction.ReportEndTime,
         is XrPlayerAction.ReportCurrentMedia,
-        is XrPlayerAction.ReportPassthroughStatus -> true
+        is XrPlayerAction.ReportPassthroughStatus,
+        is XrPlayerAction.AdjustTheaterVolume -> true
         else -> false
     }
 }

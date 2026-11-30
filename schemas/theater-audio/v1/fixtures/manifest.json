@@ -531,6 +531,39 @@
       "expected_error_code": null
     },
     {
+      "path": "valid/telemetry_session_hdmi_bitstream.json",
+      "category": "valid",
+      "transport": "ws",
+      "message_type": "telemetry.session",
+      "schema_kind": "telemetry_session",
+      "direction": "server_to_client",
+      "expect_valid": true,
+      "enforced_by": "both",
+      "expected_error_code": null
+    },
+    {
+      "path": "valid/telemetry_session_hdmi_cec.json",
+      "category": "valid",
+      "transport": "ws",
+      "message_type": "telemetry.session",
+      "schema_kind": "telemetry_session",
+      "direction": "server_to_client",
+      "expect_valid": true,
+      "enforced_by": "both",
+      "expected_error_code": null
+    },
+    {
+      "path": "valid/local_outputs_discover_eld_ok.json",
+      "category": "valid",
+      "transport": "http",
+      "message_type": null,
+      "schema_kind": "local_outputs_discover_ok",
+      "direction": "server_to_client",
+      "expect_valid": true,
+      "enforced_by": "both",
+      "expected_error_code": null
+    },
+    {
       "path": "additive-forward-compat/hello_ok_unknown_capability.json",
       "category": "additive-forward-compat",
       "transport": "ws",
@@ -543,6 +576,17 @@
     },
     {
       "path": "additive-forward-compat/telemetry_session_extra_fields.json",
+      "category": "additive-forward-compat",
+      "transport": "ws",
+      "message_type": "telemetry.session",
+      "schema_kind": "telemetry_session",
+      "direction": "server_to_client",
+      "expect_valid": true,
+      "enforced_by": "both",
+      "expected_error_code": null
+    },
+    {
+      "path": "additive-forward-compat/telemetry_session_hdmi_extra.json",
       "category": "additive-forward-compat",
       "transport": "ws",
       "message_type": "telemetry.session",

@@ -15,6 +15,7 @@ import dev.jdtech.jellyfin.cast.adapter.sendspinavr.DecoderFallbackPayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.HelloOkPayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.HelloRequestPayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.HttpErrorResponse
+import dev.jdtech.jellyfin.cast.adapter.sendspinavr.LocalOutputsDiscoverResponse
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.MaStateChangedPayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.PairClaimRequest
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.PairClaimResponse
@@ -130,9 +131,9 @@ class TheaterAudioSchemaContractTest {
         val manifest = loadManifest(fixturesDir)
 
         assertEquals(TheaterAudioProtocol.VERSION, manifest.protocolVersion)
-        assertEquals(59, manifest.fixtures.size)
-        assertEquals(48, manifest.fixtures.count { it.category == "valid" })
-        assertEquals(3, manifest.fixtures.count { it.category == "additive-forward-compat" })
+        assertEquals(63, manifest.fixtures.size)
+        assertEquals(51, manifest.fixtures.count { it.category == "valid" })
+        assertEquals(4, manifest.fixtures.count { it.category == "additive-forward-compat" })
         assertEquals(8, manifest.fixtures.count { it.category == "invalid" })
         assertEquals(24, TheaterAudioProtocol.ERROR_CODES.size)
 
@@ -237,6 +238,7 @@ class TheaterAudioSchemaContractTest {
                     "pair_claim_ok" -> roundTripHttp(entry, raw, PairClaimResponse.serializer())
                     "pair_pin_ok" -> roundTripHttp(entry, raw, PairPinResponse.serializer())
                     "room_controls_req" -> roundTripHttp(entry, raw, RoomControlsUpdateRequest.serializer())
+                    "local_outputs_discover_ok" -> roundTripHttp(entry, raw, LocalOutputsDiscoverResponse.serializer())
                     "rpc_error" -> {
                         val env = roundTripWs(entry, raw, RpcErrorPayload.serializer())
                         assertTrue(

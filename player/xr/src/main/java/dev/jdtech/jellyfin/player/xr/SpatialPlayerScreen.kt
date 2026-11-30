@@ -1005,36 +1005,66 @@ fun SpatialPlayerScreen(
                                 "Returning to headset audio"
                             }
                             is XrPlayerAction.AdjustTheaterVolume -> {
-                                val ceiling = snap.maxSafeVolume.coerceIn(0.1, 1.0)
+                                val volumeControl = snap.telemetry.volumeControl
                                 val pct = action.percentage
                                 val delta = action.delta
                                 val mutedArg = action.muted
                                 when {
-                                    pct != null -> {
-                                        val nextVol = pct.toDouble().coerceIn(0.0, ceiling)
-                                        SplitAvTheaterBridge.emitClientEvent(
-                                            TheaterClientEvent.SetVolume(volume = nextVol, muted = false),
-                                        )
-                                        "Theater volume ${(nextVol * 100.0).toInt()}%"
+                                    volumeControl == "hardware_fixed" -> {
+                                        "Volume is controlled by your soundbar remote"
                                     }
-                                    delta != null -> {
-                                        val nextVol = (snap.masterVolume + delta.toDouble())
-                                            .coerceIn(0.0, ceiling)
-                                        SplitAvTheaterBridge.emitClientEvent(
-                                            TheaterClientEvent.SetVolume(volume = nextVol, muted = false),
-                                        )
-                                        "Theater volume ${(nextVol * 100.0).toInt()}%"
+                                    volumeControl == "cec" -> when {
+                                        pct != null -> "Use volume up or volume down in HDMI-CEC mode"
+                                        delta != null && delta > 0f -> {
+                                            SplitAvTheaterBridge.emitClientEvent(
+                                                TheaterClientEvent.CecVolumeStep("volume_up"),
+                                            )
+                                            "Soundbar volume up"
+                                        }
+                                        delta != null && delta < 0f -> {
+                                            SplitAvTheaterBridge.emitClientEvent(
+                                                TheaterClientEvent.CecVolumeStep("volume_down"),
+                                            )
+                                            "Soundbar volume down"
+                                        }
+                                        mutedArg != null -> {
+                                            SplitAvTheaterBridge.emitClientEvent(
+                                                TheaterClientEvent.CecVolumeStep("mute_toggle"),
+                                            )
+                                            "Soundbar mute toggled"
+                                        }
+                                        else -> "Theater volume unchanged"
                                     }
-                                    mutedArg != null -> {
-                                        SplitAvTheaterBridge.emitClientEvent(
-                                            TheaterClientEvent.SetVolume(
-                                                volume = snap.masterVolume.coerceIn(0.0, ceiling),
-                                                muted = mutedArg,
-                                            ),
-                                        )
-                                        if (mutedArg) "Theater audio muted" else "Theater audio unmuted"
+                                    else -> {
+                                        val ceiling = snap.maxSafeVolume.coerceIn(0.1, 1.0)
+                                        when {
+                                            pct != null -> {
+                                                val nextVol = pct.toDouble().coerceIn(0.0, ceiling)
+                                                SplitAvTheaterBridge.emitClientEvent(
+                                                    TheaterClientEvent.SetVolume(volume = nextVol, muted = false),
+                                                )
+                                                "Theater volume ${(nextVol * 100.0).toInt()}%"
+                                            }
+                                            delta != null -> {
+                                                val nextVol = (snap.masterVolume + delta.toDouble())
+                                                    .coerceIn(0.0, ceiling)
+                                                SplitAvTheaterBridge.emitClientEvent(
+                                                    TheaterClientEvent.SetVolume(volume = nextVol, muted = false),
+                                                )
+                                                "Theater volume ${(nextVol * 100.0).toInt()}%"
+                                            }
+                                            mutedArg != null -> {
+                                                SplitAvTheaterBridge.emitClientEvent(
+                                                    TheaterClientEvent.SetVolume(
+                                                        volume = snap.masterVolume.coerceIn(0.0, ceiling),
+                                                        muted = mutedArg,
+                                                    ),
+                                                )
+                                                if (mutedArg) "Theater audio muted" else "Theater audio unmuted"
+                                            }
+                                            else -> "Theater volume unchanged"
+                                        }
                                     }
-                                    else -> "Theater volume unchanged"
                                 }
                             }
                             is XrPlayerAction.SetTheaterEqBypass -> {

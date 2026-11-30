@@ -540,27 +540,53 @@ class TvPlayerActivity : AppCompatActivity() {
         val snapshot = SplitAvTheaterBridge.snapshot.value
         if (snapshot != null && snapshot.active && event.action == AndroidKeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
-                AndroidKeyEvent.KEYCODE_VOLUME_UP -> {
-                    val next = (snapshot.masterVolume + 0.02).coerceIn(0.0, 1.0)
-                    SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.SetVolume(next, muted = false))
-                    _theaterVolumeHud.value = "Theater Vol ${(next * 100).toInt()}%"
-                    return true
-                }
-                AndroidKeyEvent.KEYCODE_VOLUME_DOWN -> {
-                    val next = (snapshot.masterVolume - 0.02).coerceIn(0.0, 1.0)
-                    SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.SetVolume(next, muted = false))
-                    _theaterVolumeHud.value = "Theater Vol ${(next * 100).toInt()}%"
-                    return true
-                }
+                AndroidKeyEvent.KEYCODE_VOLUME_UP,
+                AndroidKeyEvent.KEYCODE_VOLUME_DOWN,
                 AndroidKeyEvent.KEYCODE_VOLUME_MUTE -> {
-                    val nextMuted = !snapshot.muted
-                    SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.SetMuted(nextMuted))
-                    _theaterVolumeHud.value = if (nextMuted) {
-                        "Theater Muted"
-                    } else {
-                        "Theater Vol ${(snapshot.masterVolume * 100).toInt()}%"
+                    when (snapshot.telemetry.volumeControl) {
+                        "hardware_fixed" -> {
+                            _theaterVolumeHud.value = "Soundbar controls volume in Bitstream mode"
+                            return false
+                        }
+                        "cec" -> {
+                            val step = when (event.keyCode) {
+                                AndroidKeyEvent.KEYCODE_VOLUME_UP -> "volume_up"
+                                AndroidKeyEvent.KEYCODE_VOLUME_DOWN -> "volume_down"
+                                else -> "mute_toggle"
+                            }
+                            SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.CecVolumeStep(step))
+                            _theaterVolumeHud.value = when (step) {
+                                "volume_up" -> "HDMI-CEC Volume +"
+                                "volume_down" -> "HDMI-CEC Volume \u2212"
+                                else -> "HDMI-CEC Mute Toggle"
+                            }
+                            return true
+                        }
+                        else -> when (event.keyCode) {
+                            AndroidKeyEvent.KEYCODE_VOLUME_UP -> {
+                                val next = (snapshot.masterVolume + 0.02).coerceIn(0.0, 1.0)
+                                SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.SetVolume(next, muted = false))
+                                _theaterVolumeHud.value = "Theater Vol ${(next * 100).toInt()}%"
+                                return true
+                            }
+                            AndroidKeyEvent.KEYCODE_VOLUME_DOWN -> {
+                                val next = (snapshot.masterVolume - 0.02).coerceIn(0.0, 1.0)
+                                SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.SetVolume(next, muted = false))
+                                _theaterVolumeHud.value = "Theater Vol ${(next * 100).toInt()}%"
+                                return true
+                            }
+                            AndroidKeyEvent.KEYCODE_VOLUME_MUTE -> {
+                                val nextMuted = !snapshot.muted
+                                SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.SetMuted(nextMuted))
+                                _theaterVolumeHud.value = if (nextMuted) {
+                                    "Theater Muted"
+                                } else {
+                                    "Theater Vol ${(snapshot.masterVolume * 100).toInt()}%"
+                                }
+                                return true
+                            }
+                        }
                     }
-                    return true
                 }
             }
         }
@@ -2099,19 +2125,69 @@ private fun TvControllerOverlay(
                                 )
                             },
                         )
-                        TvOverlayTextButton(
-                            label = if (theaterSnapshot.muted) {
-                                "Muted"
-                            } else {
-                                "Vol ${(theaterSnapshot.masterVolume * 100).toInt()}%"
-                            },
-                            onClick = {
-                                onInteraction()
-                                SplitAvTheaterBridge.emitClientEvent(
-                                    TheaterClientEvent.SetMuted(!theaterSnapshot.muted),
+                        when (theaterSnapshot.telemetry.volumeControl) {
+                            "hardware_fixed" -> {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color.White.copy(alpha = 0.08f),
+                                ) {
+                                    Text(
+                                        text = TheaterHudHelpers.formatVolumeControlLabel(
+                                            volumeControl = theaterSnapshot.telemetry.volumeControl,
+                                            masterVolume = theaterSnapshot.masterVolume,
+                                            muted = theaterSnapshot.muted,
+                                        ),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                            "cec" -> {
+                                TvOverlayTextButton(
+                                    label = "Vol \u2212",
+                                    onClick = {
+                                        onInteraction()
+                                        SplitAvTheaterBridge.emitClientEvent(
+                                            TheaterClientEvent.CecVolumeStep("volume_down"),
+                                        )
+                                    },
                                 )
-                            },
-                        )
+                                TvOverlayTextButton(
+                                    label = "Vol +",
+                                    onClick = {
+                                        onInteraction()
+                                        SplitAvTheaterBridge.emitClientEvent(
+                                            TheaterClientEvent.CecVolumeStep("volume_up"),
+                                        )
+                                    },
+                                )
+                                TvOverlayTextButton(
+                                    label = "Mute",
+                                    onClick = {
+                                        onInteraction()
+                                        SplitAvTheaterBridge.emitClientEvent(
+                                            TheaterClientEvent.CecVolumeStep("mute_toggle"),
+                                        )
+                                    },
+                                )
+                            }
+                            else -> {
+                                TvOverlayTextButton(
+                                    label = TheaterHudHelpers.formatVolumeControlLabel(
+                                        volumeControl = theaterSnapshot.telemetry.volumeControl,
+                                        masterVolume = theaterSnapshot.masterVolume,
+                                        muted = theaterSnapshot.muted,
+                                    ),
+                                    onClick = {
+                                        onInteraction()
+                                        SplitAvTheaterBridge.emitClientEvent(
+                                            TheaterClientEvent.SetMuted(!theaterSnapshot.muted),
+                                        )
+                                    },
+                                )
+                            }
+                        }
                         TvOverlayTextButton(
                             label = "TV Audio",
                             onClick = {

@@ -642,19 +642,55 @@ class BeamPlayerActivity : AppCompatActivity() {
                 .build()
     }
 
+    @Volatile
+    private var lastHardwareVolumeToastMs: Long = 0L
+
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val snapshot = SplitAvTheaterBridge.snapshot.value
         if (snapshot != null && snapshot.active && event.action == android.view.KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
-                android.view.KeyEvent.KEYCODE_VOLUME_UP -> {
-                    val next = (snapshot.masterVolume + 0.02).coerceIn(0.0, 1.0)
-                    SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.SetVolume(next, muted = false))
-                    return true
-                }
-                android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                    val next = (snapshot.masterVolume - 0.02).coerceIn(0.0, 1.0)
-                    SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.SetVolume(next, muted = false))
-                    return true
+                android.view.KeyEvent.KEYCODE_VOLUME_UP,
+                android.view.KeyEvent.KEYCODE_VOLUME_DOWN,
+                android.view.KeyEvent.KEYCODE_VOLUME_MUTE -> {
+                    when (snapshot.telemetry.volumeControl) {
+                        "hardware_fixed" -> {
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - lastHardwareVolumeToastMs >= 2_500L) {
+                                lastHardwareVolumeToastMs = now
+                                android.widget.Toast.makeText(
+                                    this,
+                                    "Soundbar controls volume in Bitstream mode",
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                            return false
+                        }
+                        "cec" -> {
+                            val step = when (event.keyCode) {
+                                android.view.KeyEvent.KEYCODE_VOLUME_UP -> "volume_up"
+                                android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> "volume_down"
+                                else -> "mute_toggle"
+                            }
+                            SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.CecVolumeStep(step))
+                            return true
+                        }
+                        else -> when (event.keyCode) {
+                            android.view.KeyEvent.KEYCODE_VOLUME_UP -> {
+                                val next = (snapshot.masterVolume + 0.02).coerceIn(0.0, 1.0)
+                                SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.SetVolume(next, muted = false))
+                                return true
+                            }
+                            android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                                val next = (snapshot.masterVolume - 0.02).coerceIn(0.0, 1.0)
+                                SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.SetVolume(next, muted = false))
+                                return true
+                            }
+                            android.view.KeyEvent.KEYCODE_VOLUME_MUTE -> {
+                                SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.SetMuted(!snapshot.muted))
+                                return true
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2491,21 +2527,65 @@ private fun BeamControllerOverlay(
                         ) {
                             Text(upmixLabel, color = Color.White)
                         }
-                        TextButton(
-                            onClick = {
-                                SplitAvTheaterBridge.emitClientEvent(
-                                    TheaterClientEvent.SetMuted(!theaterSnapshot.muted),
-                                )
-                            },
-                        ) {
-                            Text(
-                                text = if (theaterSnapshot.muted) {
-                                    "Muted"
-                                } else {
-                                    "Vol ${(theaterSnapshot.masterVolume * 100).toInt()}%"
-                                },
-                                color = Color.White,
-                            )
+                        when (theaterSnapshot.telemetry.volumeControl) {
+                            "hardware_fixed" -> {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color.White.copy(alpha = 0.08f),
+                                ) {
+                                    Text(
+                                        text = TheaterHudHelpers.formatVolumeControlLabel(
+                                            volumeControl = theaterSnapshot.telemetry.volumeControl,
+                                            masterVolume = theaterSnapshot.masterVolume,
+                                            muted = theaterSnapshot.muted,
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                            "cec" -> {
+                                TextButton(
+                                    onClick = {
+                                        SplitAvTheaterBridge.emitClientEvent(
+                                            TheaterClientEvent.CecVolumeStep("volume_down"),
+                                        )
+                                    },
+                                ) { Text("Vol \u2212", color = Color.White) }
+                                TextButton(
+                                    onClick = {
+                                        SplitAvTheaterBridge.emitClientEvent(
+                                            TheaterClientEvent.CecVolumeStep("volume_up"),
+                                        )
+                                    },
+                                ) { Text("Vol +", color = Color.White) }
+                                TextButton(
+                                    onClick = {
+                                        SplitAvTheaterBridge.emitClientEvent(
+                                            TheaterClientEvent.CecVolumeStep("mute_toggle"),
+                                        )
+                                    },
+                                ) { Text("Mute", color = Color.White) }
+                            }
+                            else -> {
+                                TextButton(
+                                    onClick = {
+                                        SplitAvTheaterBridge.emitClientEvent(
+                                            TheaterClientEvent.SetMuted(!theaterSnapshot.muted),
+                                        )
+                                    },
+                                ) {
+                                    Text(
+                                        text = TheaterHudHelpers.formatVolumeControlLabel(
+                                            volumeControl = theaterSnapshot.telemetry.volumeControl,
+                                            masterVolume = theaterSnapshot.masterVolume,
+                                            muted = theaterSnapshot.muted,
+                                        ),
+                                        color = Color.White,
+                                    )
+                                }
+                            }
                         }
                         TextButton(onClick = onEndSplitAvFromMaster) {
                             Text("Play on Phone", color = Color(0xFF81C784))

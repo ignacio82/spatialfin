@@ -71,6 +71,7 @@ data class TheaterSessionSnapshot(
     val muted: Boolean = false,
     val eqBypass: Boolean = false,
     val upmixMode: String = "native",
+    val hdmiOutputMode: String = "auto",
     val maZoneState: String = "idle",
     val lcrScreenLockEnabled: Boolean = false,
     val anchorUuid: String? = null,
@@ -91,6 +92,7 @@ data class TheaterSessionSnapshot(
         put("muted", muted)
         put("eq_bypass", eqBypass)
         put("upmix_mode", upmixMode)
+        put("hdmi_output_mode", hdmiOutputMode)
         put("ma_zone_state", maZoneState)
         put("lcr_screen_lock_enabled", lcrScreenLockEnabled)
         put("anchor_uuid", anchorUuid ?: JSONObject.NULL)
@@ -151,6 +153,7 @@ data class TheaterSessionSnapshot(
                 muted = obj.optBoolean("muted", false),
                 eqBypass = obj.optBoolean("eq_bypass", false),
                 upmixMode = obj.optString("upmix_mode", "native"),
+                hdmiOutputMode = obj.optString("hdmi_output_mode", "auto").ifBlank { "auto" },
                 maZoneState = obj.optString("ma_zone_state", "idle"),
                 lcrScreenLockEnabled = obj.optBoolean("lcr_screen_lock_enabled", false),
                 anchorUuid = obj.optNullableString("anchor_uuid"),
@@ -176,6 +179,7 @@ sealed interface TheaterClientEvent {
 
     data class SetVolume(val volume: Double, val muted: Boolean) : TheaterClientEvent
     data class SetMuted(val muted: Boolean) : TheaterClientEvent
+    data class CecVolumeStep(val action: String) : TheaterClientEvent
     data class SetEqBypass(val bypass: Boolean) : TheaterClientEvent
     data class SetUpmixMode(val mode: String) : TheaterClientEvent
     data class SetLcrScreenLockPref(val enabled: Boolean) : TheaterClientEvent
@@ -211,6 +215,10 @@ sealed interface TheaterClientEvent {
             is SetMuted -> {
                 put("type", TYPE_SET_MUTED)
                 put("muted", muted)
+            }
+            is CecVolumeStep -> {
+                put("type", TYPE_CEC_VOLUME_STEP)
+                put("action", action)
             }
             is SetEqBypass -> {
                 put("type", TYPE_SET_EQ_BYPASS)
@@ -250,6 +258,7 @@ sealed interface TheaterClientEvent {
         private const val TYPE_MEDIA_ITEM_CHANGED = "media_item_changed"
         private const val TYPE_SET_VOLUME = "set_volume"
         private const val TYPE_SET_MUTED = "set_muted"
+        private const val TYPE_CEC_VOLUME_STEP = "cec_volume_step"
         private const val TYPE_SET_EQ_BYPASS = "set_eq_bypass"
         private const val TYPE_SET_UPMIX_MODE = "set_upmix_mode"
         private const val TYPE_SET_LCR_SCREEN_LOCK_PREF = "set_lcr_screen_lock_pref"
@@ -280,6 +289,7 @@ sealed interface TheaterClientEvent {
                     muted = obj.optBoolean("muted", false),
                 )
                 TYPE_SET_MUTED -> SetMuted(muted = obj.getBoolean("muted"))
+                TYPE_CEC_VOLUME_STEP -> CecVolumeStep(action = obj.getString("action"))
                 TYPE_SET_EQ_BYPASS -> SetEqBypass(bypass = obj.getBoolean("bypass"))
                 TYPE_SET_UPMIX_MODE -> SetUpmixMode(mode = obj.getString("mode"))
                 TYPE_SET_LCR_SCREEN_LOCK_PREF -> SetLcrScreenLockPref(
@@ -324,11 +334,22 @@ object TheaterHudHelpers {
         else -> "Upmix: Native"
     }
 
-    /** Formats live Atmos/OAMD or bed-fallback status for the player HUD and Stats for Nerds. */
+    /** Formats live Atmos/OAMD, HDMI bitstream, or bed-fallback status for the player HUD and Stats for Nerds. */
     fun formatAtmosBadge(telemetry: TheaterAudioTelemetry): String? = when {
         telemetry.fallbackActive -> {
             val reason = telemetry.fallbackReason?.takeIf { it.isNotBlank() }
             if (reason != null) "Bed Fallback ($reason)" else "Bed Fallback"
+        }
+        telemetry.rendererMode == "hdmi_bitstream" -> when (telemetry.bitstreamCodec) {
+            "truehd-atmos" -> "TrueHD Atmos · Bitstream"
+            "eac3-joc" -> "Dolby Atmos · Bitstream"
+            "dtsx" -> "DTS:X · Bitstream"
+            "truehd" -> "TrueHD · Bitstream"
+            "eac3" -> "E-AC-3 · Bitstream"
+            "ac3" -> "AC-3 · Bitstream"
+            "dts" -> "DTS · Bitstream"
+            "dts-hd" -> "DTS-HD · Bitstream"
+            else -> "HDMI Bitstream"
         }
         telemetry.rendererMode == "truehd_vbap" -> {
             val objs = telemetry.activeOamdObjects
@@ -339,6 +360,17 @@ object TheaterHudHelpers {
             if (objs != null && objs > 0) "Atmos JOC · $objs obj" else "Atmos JOC"
         }
         else -> null
+    }
+
+    /** Formats the shared volume control status pill/label across XR, Beam, and TV HUDs. */
+    fun formatVolumeControlLabel(
+        volumeControl: String,
+        masterVolume: Double,
+        muted: Boolean,
+    ): String = when (volumeControl) {
+        "hardware_fixed" -> "Hardware Volume (Soundbar Remote)"
+        "cec" -> "HDMI-CEC Volume"
+        else -> if (muted) "Muted" else "Vol ${(masterVolume * 100).toInt()}%"
     }
 }
 

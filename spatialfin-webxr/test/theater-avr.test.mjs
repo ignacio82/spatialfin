@@ -189,4 +189,66 @@ describe('WebXR Theater Audio (spatialfin-avr) client', () => {
     assert.equal(globalThis.localStorage.getItem(theater.THEATER_STORAGE_KEY), null);
     assert.equal(reloaded.getState().enabled, false);
   });
+
+  it('tracks hdmi_output_mode, bitstream_codec, volume_control, CEC steps, and fallback resets', async () => {
+    fetchHandler = async (req) => {
+      if (req.url.endsWith('/api/v1/pair/claim')) {
+        return new Response(
+          JSON.stringify({ avr_token: 'savr_tok_bs', server_id: 'avr-11223344' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (req.url.endsWith('/api/v1/rooms')) {
+        return new Response(JSON.stringify({ rooms: [] }), { status: 200 });
+      }
+      if (req.url.endsWith('/api/v1/room/controls')) {
+        const body = JSON.parse(req.bodyText || '{}');
+        return new Response(
+          JSON.stringify({
+            master_volume: 0.5,
+            muted: false,
+            eq_bypass: false,
+            upmix_mode: 'native',
+            hdmi_output_mode: body.hdmi_output_mode || 'prefer_bitstream',
+            renderer_mode: 'hdmi_bitstream',
+            bitstream_codec: 'truehd-atmos',
+            volume_control: 'cec',
+            hdmi_route_reason: 'auto_object_audio_bitstream',
+            fallback_active: false,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const client = new theater.TheaterAvrClient();
+    await client.pairWithPin('https://avr.lan:1987', '123456', 'SpatialFin WebXR', 'https:');
+    await client.updateRoomControls({ hdmi_output_mode: 'prefer_bitstream', cec_step: 'volume_up' });
+    const reqBody = JSON.parse(fetchCalls.find((c) => c.url.endsWith('/api/v1/room/controls')).bodyText);
+    assert.equal(reqBody.hdmi_output_mode, 'prefer_bitstream');
+    assert.equal(reqBody.cec_step, 'volume_up');
+    assert.equal(client.getState().hdmiOutputMode, 'prefer_bitstream');
+    assert.equal(client.getState().bitstreamCodec, 'truehd-atmos');
+    assert.equal(client.getState().volumeControl, 'cec');
+    assert.equal(client.getState().hdmiRouteReason, 'auto_object_audio_bitstream');
+
+    client.handleIncomingFrame(JSON.stringify({
+      v: 1,
+      type: 'decoder.fallback',
+      session_id: 's1',
+      ts_us: 10,
+      payload: {
+        from_chain: 'truehd-atmos -> iec61937-spdif -> alsa-hdmi',
+        to_chain: 'truehd -> truehd+vbap(7.1.4) -> rust-dsp -> sendspin',
+        codec_active: 'truehd',
+        renderer_mode: 'truehd_vbap',
+        reason: 'alsa_bitstream_open_failed',
+      },
+    }));
+    assert.equal(client.getState().rendererMode, 'truehd_vbap');
+    assert.equal(client.getState().bitstreamCodec, null);
+    assert.equal(client.getState().volumeControl, 'software');
+    assert.equal(client.getState().fallbackActive, true);
+  });
 });

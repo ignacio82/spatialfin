@@ -277,4 +277,64 @@ class SplitAvBridgeIpcTest {
         assertEquals(SplitAvTrackSwitchRequest(3, "dts-hd"), withTimeout(1_000L) { trackFuture.await() }.single())
         assertEquals(2, withTimeout(1_000L) { bridgeEventsFuture.await() }.size)
     }
+
+    @Test
+    fun `bitstream telemetry, hdmi_output_mode, CecVolumeStep, and HUD helpers round-trip cleanly`() {
+        val bsTelemetry = TheaterAudioTelemetry(
+            sessionId = "sess-bs",
+            state = "playing",
+            codecActive = "truehd",
+            rendererMode = "hdmi_bitstream",
+            activeDecodeChain = "truehd-atmos -> iec61937-spdif -> alsa-hdmi",
+            bitstreamCodec = "truehd-atmos",
+            volumeControl = "cec",
+            hdmiRouteReason = "auto_object_audio_bitstream",
+        )
+        assertEquals(
+            bsTelemetry,
+            TheaterAudioTelemetry.fromJson(JSONObject(bsTelemetry.toJson().toString())),
+        )
+
+        val snap = TheaterSessionSnapshot(
+            active = true,
+            sessionId = "sess-bs",
+            hdmiOutputMode = "prefer_bitstream",
+            telemetry = bsTelemetry,
+        )
+        assertEquals(snap, TheaterSessionSnapshot.fromJsonString(snap.toJsonString()))
+
+        val cecEvent = TheaterClientEvent.CecVolumeStep("volume_up")
+        assertEquals(cecEvent, TheaterClientEvent.fromJsonString(cecEvent.toJsonString()))
+
+        val expectedBadges = mapOf(
+            "truehd-atmos" to "TrueHD Atmos · Bitstream",
+            "eac3-joc" to "Dolby Atmos · Bitstream",
+            "dtsx" to "DTS:X · Bitstream",
+            "truehd" to "TrueHD · Bitstream",
+            "eac3" to "E-AC-3 · Bitstream",
+            "ac3" to "AC-3 · Bitstream",
+            "dts" to "DTS · Bitstream",
+            "dts-hd" to "DTS-HD · Bitstream",
+        )
+        expectedBadges.forEach { (wire, label) ->
+            assertEquals(
+                label,
+                TheaterHudHelpers.formatAtmosBadge(
+                    TheaterAudioTelemetry(rendererMode = "hdmi_bitstream", bitstreamCodec = wire),
+                ),
+            )
+        }
+        assertEquals(
+            "Hardware Volume (Soundbar Remote)",
+            TheaterHudHelpers.formatVolumeControlLabel("hardware_fixed", 0.5, false),
+        )
+        assertEquals(
+            "HDMI-CEC Volume",
+            TheaterHudHelpers.formatVolumeControlLabel("cec", 0.5, false),
+        )
+        assertEquals(
+            "Muted",
+            TheaterHudHelpers.formatVolumeControlLabel("software", 0.5, true),
+        )
+    }
 }

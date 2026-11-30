@@ -93,6 +93,7 @@ internal class SendspinAvrSplitAvEngine(
     @Volatile private var isMachinePaused: Boolean = false
     @Volatile private var isMachineResumed: Boolean = false
     @Volatile private var suppressNextSeekMs: Long? = null
+    @Volatile private var previousRendererMode: String? = null
 
     private var sessionJob: Job? = null
     private var seekDebounceJob: Job? = null
@@ -115,6 +116,7 @@ internal class SendspinAvrSplitAvEngine(
         isMachinePaused = false
         isMachineResumed = false
         suppressNextSeekMs = null
+        previousRendererMode = null
         synchronized(resyncTimestampsMs) { resyncTimestampsMs.clear() }
         _lastDriftMs.value = null
         _state.value = SplitAvController.State.Connecting
@@ -151,6 +153,7 @@ internal class SendspinAvrSplitAvEngine(
                     appVersion = config.appVersion,
                     minProtocolVersion = TheaterAudioProtocol.VERSION,
                     maxProtocolVersion = TheaterAudioProtocol.VERSION,
+                    hdmiBitstreamAware = true,
                 ),
                 initialClockSamples = initialClockSamples,
                 pingIntervalMs = pingIntervalMs,
@@ -669,6 +672,12 @@ internal class SendspinAvrSplitAvEngine(
                 val t = event.payload
                 _lastDriftMs.value = t.driftUs / 1_000L
                 val degraded = t.speakers.firstOrNull { !it.online || it.degradedCrossfade }?.role
+                val enteredHardwareFixedBitstream =
+                    t.rendererMode == "hdmi_bitstream" &&
+                        previousRendererMode != "hdmi_bitstream" &&
+                        t.volumeControl == "hardware_fixed" &&
+                        t.masterVolume < 0.70
+                previousRendererMode = t.rendererMode
                 updateSnapshot { snap ->
                     snap.copy(
                         masterVolume = t.masterVolume,
@@ -690,7 +699,15 @@ internal class SendspinAvrSplitAvEngine(
                             degradedSpeaker = degraded,
                             fallbackActive = t.fallbackActive,
                             fallbackReason = t.fallbackReason,
+                            bitstreamCodec = t.bitstreamCodec,
+                            volumeControl = t.volumeControl,
+                            hdmiRouteReason = t.hdmiRouteReason,
                         ),
+                        lastToast = if (enteredHardwareFixedBitstream) {
+                            "Soundbar controls volume in Bitstream mode"
+                        } else {
+                            snap.lastToast
+                        },
                     )
                 }
             }
@@ -741,6 +758,7 @@ internal class SendspinAvrSplitAvEngine(
                     muted = event.payload.muted,
                     eqBypass = event.payload.eqBypass,
                     upmixMode = event.payload.upmixMode,
+                    hdmiOutputMode = event.payload.hdmiOutputMode,
                 )
             }
             is SendspinAvrPushEvent.RoomProfileUpdated -> updateSnapshot { snap ->
@@ -763,18 +781,23 @@ internal class SendspinAvrSplitAvEngine(
                     lastToast = "Speaker ${event.payload.role} restored",
                 )
             }
-            is SendspinAvrPushEvent.DecoderFallback -> updateSnapshot {
-                it.copy(
-                    telemetry = it.telemetry.copy(
-                        codecActive = event.payload.codecActive,
-                        rendererMode = event.payload.rendererMode,
-                        activeDecodeChain = event.payload.toChain,
-                        activeOamdObjects = null,
-                        fallbackActive = true,
-                        fallbackReason = event.payload.reason,
-                    ),
-                    lastToast = "Decoder fallback to ${event.payload.rendererMode}",
-                )
+            is SendspinAvrPushEvent.DecoderFallback -> {
+                previousRendererMode = event.payload.rendererMode
+                updateSnapshot {
+                    it.copy(
+                        telemetry = it.telemetry.copy(
+                            codecActive = event.payload.codecActive,
+                            rendererMode = event.payload.rendererMode,
+                            activeDecodeChain = event.payload.toChain,
+                            activeOamdObjects = null,
+                            fallbackActive = true,
+                            fallbackReason = event.payload.reason,
+                            bitstreamCodec = null,
+                            volumeControl = "software",
+                        ),
+                        lastToast = "Decoder fallback to ${event.payload.rendererMode}",
+                    )
+                }
             }
             is SendspinAvrPushEvent.MaStateChanged -> updateSnapshot {
                 it.copy(maZoneState = event.payload.maZoneState)
@@ -893,6 +916,7 @@ internal class SendspinAvrSplitAvEngine(
             _lastDriftMs.value = null
             activeFsmState = "idle"
             hasRemoteSessionStarted = false
+            previousRendererMode = null
             SplitAvSessionRegistry.setActive(null)
             _theaterSnapshot.value = if (preserveBanner) {
                 _theaterSnapshot.value?.copy(
@@ -950,6 +974,9 @@ internal class SendspinAvrSplitAvEngine(
                     val ok = it.setVolume(config.sessionId, vol, event.muted)
                     updateSnapshot { s -> s.copy(masterVolume = ok.masterVolume, muted = ok.muted) }
                 }
+            }
+            is TheaterClientEvent.CecVolumeStep -> transport?.let {
+                runCatching { it.setVolume(config.sessionId, 0.0, false, cecStep = event.action) }
             }
             is TheaterClientEvent.SetEqBypass -> transport?.let {
                 runCatching {

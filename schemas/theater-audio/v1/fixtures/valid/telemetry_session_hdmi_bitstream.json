@@ -1,0 +1,40 @@
+{
+  "v": 1,
+  "type": "telemetry.session",
+  "session_id": "550e8400-e29b-41d4-a716-446655440001",
+  "ts_us": 1764201600000000,
+  "payload": {
+    "state": "playing",
+    "codec_active": "truehd",
+    "renderer_mode": "hdmi_bitstream",
+    "active_decode_chain": "truehd-atmos -> iec61937-spdif -> alsa-hdmi",
+    "fallback_active": false,
+    "fallback_reason": null,
+    "bitstream_codec": "truehd-atmos",
+    "volume_control": "hardware_fixed",
+    "hdmi_route_reason": "auto_object_audio_bitstream",
+    "drift_us": 920,
+    "resampler_ppm": 0.0,
+    "dsp_group_delay_us": 0,
+    "master_volume": 0.65,
+    "muted": false,
+    "eq_bypass": true,
+    "upmix_mode": "native",
+    "ma_zone_state": "paused_for_cinema",
+    "speakers": [
+      {
+        "role": "FL",
+        "client_id": "local-hdmi-0-3",
+        "channel_index": 0,
+        "online": true,
+        "degraded_crossfade": false,
+        "clock_skew_us": 0,
+        "underruns": 0,
+        "wifi_rssi_dbm": null,
+        "codec": "truehd",
+        "bits_per_sample": 16,
+        "sample_rate_hz": 192000
+      }
+    ]
+  }
+}

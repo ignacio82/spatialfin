@@ -189,7 +189,7 @@ Every WebSocket message uses one flat JSON envelope:
 
 #### Static Capability Manifest (`hello` `rpc.ok` & `GET /api/v1/info`)
 
-Clients MUST complete `hello` before issuing `clock.ping` or any session/room RPC. `hello` request payload: `{ client_id, client_name, form_factor, app_version, min_protocol_version, max_protocol_version }`. Both `hello`'s `rpc.ok.payload` and `GET /api/v1/info` return the identical **static** server manifest (mutable runtime state belongs strictly in `GET /api/v1/status` and `telemetry.session`):
+Clients MUST complete `hello` before issuing `clock.ping` or any session/room RPC. `hello` request payload: `{ client_id, client_name, form_factor, app_version, min_protocol_version, max_protocol_version, hdmi_bitstream_aware? }`. Both `hello`'s `rpc.ok.payload` and `GET /api/v1/info` return the identical **static** server manifest (mutable runtime state belongs strictly in `GET /api/v1/status` and `telemetry.session`):
 
 ```json
 {
@@ -295,7 +295,7 @@ SpatialFin (XR / Beam)                                        spatialfin-avr (Ru
 
 | Message `type` | Dir | Reply / Framing | Key Payload Fields |
 | --- | --- | --- | --- |
-| `hello` | C → S | `rpc.ok` (static manifest) | `{ client_id, client_name, form_factor, app_version, min_protocol_version, max_protocol_version }` |
+| `hello` | C → S | `rpc.ok` (static manifest) | `{ client_id, client_name, form_factor, app_version, min_protocol_version, max_protocol_version, hdmi_bitstream_aware? }` |
 | `clock.ping` | C → S | `rpc.ok` | Req: `{ t1_client_us }`; Ok: `{ t1_client_us, t2_avr_rx_us, t3_avr_tx_us }` |
 | `session.start` | C → S | `rpc.ok` | Req: `{ source_type: "jellyfin", stream_url, stream_layout, media_source_id, audio_stream_index, source_codec, target_pts_us, jellyfin_token, force_takeover? }`; Ok: `{ accepted: true, barrier_seq: 1 }` |
 | `session.heartbeat` | C → S | One-way | `{ barrier_seq, state }` (`state` in `"starting" \| "awaiting_go" \| "paused" \| "stalled"`) |
@@ -305,15 +305,15 @@ SpatialFin (XR / Beam)                                        spatialfin-avr (Ru
 | `playback.pause` | C → S | `rpc.ok` | Req: `{ barrier_seq, flush: true }`; Ok: `{ barrier_seq, flushed: true }` |
 | `playback.stall` | C → S | `rpc.ok` | Req: `{ barrier_seq }`; Ok: `{ barrier_seq, flushed: true }` |
 | `playback.video_timing` | C → S | One-way (`2 Hz`) | `{ barrier_seq, media_pts_us, visible_avr_us, clock_uncertainty_us }` |
-| `room.set_volume` | C → S | `rpc.ok` | Req: `{ volume: 0.0..1.0, muted: bool }` (perceptual taper, clamped silently to `max_safe_volume`); Ok: `{ master_volume, muted }` |
+| `room.set_volume` | C → S | `rpc.ok` | Req: `{ volume?: 0.0..1.0, muted?: bool, cec_step?: "volume_up" \| "volume_down" \| "mute_toggle" }`; Ok: `{ master_volume, muted }` |
 | `room.set_eq_bypass` | C → S | `rpc.ok` | Req: `{ bypass: bool }` (delay-invariant during playback: `0 µs` lip-sync delta); Ok: `{ eq_bypass, dsp_group_delay_us }` |
-| `room.set_upmix_mode` | C → S | `rpc.ok` | Req: `{ mode: "native" \| "dts_height_upmix" }`; Ok: `{ upmix_mode }` |
+| `room.set_upmix_mode` | C → S | `rpc.ok` | Req: `{ mode: "native" \| "all_channel_stereo" \| "dts_height_upmix" \| "neural_height" }`; Ok: `{ upmix_mode }` |
 | `calibration.center_snap` | C → S | `rpc.ok` | Req: `{ duration_ms: 200, gain_dbfs: -18.0 }` (`<= -12.0` cap, `FC` only); Ok: `{ scheduled_avr_us }` |
 | `calibration.lip_sync_chirp` | C → S | `rpc.ok` | Req: `{ roles: ["FL"], mode: "midband" \| "subwoofer", start_avr_us, repeat_count: 1..10, interval_ms: 500..3000, gain_dbfs: -24.0 }` (`<= -12.0`); Ok: `{ scheduled_avr_us: [...] }` |
-| `telemetry.session` | S → C | Push (`1 Hz`) | Live playback, drift, DSP, room control, MA state, and per-speaker health (see §7). |
+| `telemetry.session` | S → C | Push (`1 Hz`) | Live playback, drift, DSP, room control, HDMI bitstream/volume mode, MA state, and per-speaker health (see §7). |
 | `playback.resync_required` | S → C | Push | `{ barrier_seq, drift_us }` |
 | `session.released` | S → C | Push | `{ reason }` (`"pause_timeout" \| "heartbeat_timeout" \| "preempted" \| "server_shutdown" \| "fatal_decode_error"`) |
-| `room.state_changed` | S → C | Push | `{ master_volume, muted, eq_bypass, upmix_mode }` |
+| `room.state_changed` | S → C | Push | `{ master_volume, muted, eq_bypass, upmix_mode, hdmi_output_mode? }` |
 | `room.profile_updated` | S → C | Push | `{ room_profile_version, layout }` |
 | `speaker.degraded` / `speaker.restored` | S → C | Push | Degraded: `{ role, client_id, rerouted_to_roles, reason }`; Restored: `{ role, client_id }` |
 | `decoder.fallback` | S → C | Push | `{ from_chain, to_chain, codec_active, renderer_mode, reason }` |
@@ -325,7 +325,10 @@ SpatialFin (XR / Beam)                                        spatialfin-avr (Ru
 | --- | --- | --- | --- |
 | `GET /health` | None | JSON | Liveness probe: `{ status: "ok", uptime_s }`. |
 | `GET /api/v1/info` | Bearer | JSON | Identical static capability manifest as `hello` `rpc.ok`. |
-| `GET /api/v1/status` | Bearer | JSON | Live state (`session_id: string \| null`, `state`, room controls, `ma_zone_state`, `speakers`, plus `connected_endpoints: [{ client_id, name, channel_count, transport_tier, online }]` for speaker mapping). |
+| `GET /api/v1/status` | Bearer | JSON | Live state (`session_id: string \| null`, `state`, room controls including `hdmi_output_mode`, `bitstream_codec`, `volume_control`, `hdmi_route_reason`, `ma_zone_state`, `speakers`, plus `connected_endpoints`). |
+| `POST /api/v1/room/controls` | Bearer | JSON | Live room controls update: `{ master_volume?, muted?, eq_bypass?, upmix_mode?, hdmi_output_mode?, cec_step? }`, returning updated `AvrStatusResponse`. |
+| `GET /api/v1/outputs/local` | Bearer | JSON | Enumerates local ALSA/HDMI playback devices with channel/format capabilities plus parsed CTA-861 binary ELD metadata (`eld_monitor_name`, `eld_max_lpcm_channels`, `supported_bitstream_codecs`). |
+| `POST /api/v1/outputs/local/pair` | Bearer | JSON | Pairs a local ALSA/HDMI output (`{ device_id, roles, fixed_hw_delay_us?, bitstream_hw_delay_offset_us?, bitstream_preroll_ms?, cec_device? }`, preserving omitted optional fields). |
 | `POST /api/v1/pair/pin` | Bearer | JSON | Arms a new `120 s` single-use 6-digit PIN for pairing an additional device: `{ pin, qr_uri, expires_at_s }`. |
 | `POST /api/v1/pair/claim` | PIN | JSON | Req: `{ pin, client_id, client_name }`; Res: `{ avr_token, server_id, client_id, protocol_version: 1 }`. |
 | `DELETE /api/v1/clients/{client_id}` | Bearer | JSON | Revokes a paired client's Bearer token hash: `{ revoked: true }`. |
@@ -379,8 +382,10 @@ Coordinates use a right-handed metric frame rooted at the **main listening posit
     *   `form_factor`: `"xr_full_space" | "beam_phone" | "capture_cli"`
     *   `capture_platform`: `"android_otg" | "linux_alsa" | "macos_coreaudio" | "windows_wasapi"`
     *   `transport_tier`: `"wired_front_multich" | "poe_stereo" | "wifi_mono" | "wifi_stereo"`
-    *   `renderer_mode`: `"bed" | "truehd_vbap" | "eac3_joc" | "dts_height_upmix"`
+    *   `renderer_mode`: `"bed" | "truehd_vbap" | "eac3_joc" | "dts_height_upmix" | "hdmi_bitstream"`
     *   `state`: `"idle" | "starting" | "awaiting_go" | "playing" | "paused" | "stalled"`
+    *   `hdmi_output_mode`: `"auto" | "pcm_only" | "prefer_bitstream"`
+    *   `volume_control`: `"software" | "cec" | "hardware_fixed"`
 
 ### 7. Live Telemetry & Canonical Error Registry
 
@@ -394,6 +399,9 @@ Coordinates use a right-handed metric frame rooted at the **main listening posit
   "active_decode_chain": "truehd-atmos -> truehd+vbap(7.1.4) -> rust-dsp -> sendspin",
   "fallback_active": false,
   "fallback_reason": null,
+  "bitstream_codec": null,
+  "volume_control": "software",
+  "hdmi_route_reason": "active_room_eq_priority",
   "drift_us": 2100,
   "resampler_ppm": -18.4,
   "dsp_group_delay_us": 18500,
@@ -420,7 +428,7 @@ Coordinates use a right-handed metric frame rooted at the **main listening posit
 }
 ```
 
-When `state == "idle"`, `GET /api/v1/status` sets `session_id: null`, `codec_active: null`, `renderer_mode: null`, `active_decode_chain: null`, `drift_us: 0`, and `resampler_ppm: 0.0`, while keeping live room controls, `ma_zone_state`, `speakers`, and `connected_endpoints` populated. Client-owned clock metrics (`clock_offset_us`, `clock_uncertainty_us`, `t_play_launch_error_us`) are recorded directly by the client rather than echoed by the server.
+When `state == "idle"`, `GET /api/v1/status` sets `session_id: null`, `codec_active: null`, `renderer_mode: null`, `active_decode_chain: null`, `bitstream_codec: null`, `hdmi_route_reason: null`, `drift_us: 0`, and `resampler_ppm: 0.0`, while keeping live room controls (including `hdmi_output_mode`, `volume_control: "software"`), `ma_zone_state`, `speakers`, and `connected_endpoints` populated. Client-owned clock metrics (`clock_offset_us`, `clock_uncertainty_us`, `t_play_launch_error_us`) are recorded directly by the client rather than echoed by the server.
 
 #### Canonical Error Code Registry (`rpc.error.payload.code` & HTTP `error_code`)
 

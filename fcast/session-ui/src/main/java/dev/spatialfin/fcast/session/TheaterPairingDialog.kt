@@ -2,6 +2,8 @@ package dev.spatialfin.fcast.session
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -25,6 +28,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,9 +40,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.jdtech.jellyfin.cast.CastReceiver
+import dev.jdtech.jellyfin.cast.adapter.sendspinavr.LocalAudioOutputDevice
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.PairPinResponse
+import dev.jdtech.jellyfin.cast.adapter.sendspinavr.RoomControlsUpdateRequest
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.SendspinAvrDiscoveryBrowser
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.SendspinAvrHttpClient
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 /**
@@ -277,6 +284,7 @@ fun TheaterPairingDialog(
  * (`POST /api/v1/pair/pin`), launches room calibration, or revokes this client's token
  * (`DELETE /api/v1/clients/{client_id}`).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TheaterRoomManageDialog(
     receiver: CastReceiver,
@@ -288,6 +296,33 @@ fun TheaterRoomManageDialog(
     var armedPin by remember(receiver.id) { mutableStateOf<PairPinResponse?>(null) }
     var busy by remember(receiver.id) { mutableStateOf(false) }
     var statusText by remember(receiver.id) { mutableStateOf<String?>(null) }
+    var hdmiOutputMode by remember(receiver.id) { mutableStateOf("auto") }
+    var eldDevice by remember(receiver.id) { mutableStateOf<LocalAudioOutputDevice?>(null) }
+
+    LaunchedEffect(receiver.id) {
+        val statusDeferred = async { sessionManager.fetchTheaterStatus(receiver) }
+        val outputsDeferred = async { sessionManager.discoverTheaterLocalOutputs(receiver) }
+        val stRes = statusDeferred.await()
+        if (stRes is SendspinAvrHttpClient.HttpResult.Success) {
+            hdmiOutputMode = stRes.value.hdmiOutputMode
+        }
+        val outRes = outputsDeferred.await()
+        if (outRes is SendspinAvrHttpClient.HttpResult.Success) {
+            val roomIdHint = receiver.roomId?.takeIf { it.isNotBlank() }
+                ?: receiver.id.substringAfter("::", "").takeIf { it.isNotBlank() }
+            eldDevice = outRes.value.devices.firstOrNull { dev ->
+                dev.assignedRoomId == roomIdHint &&
+                    (dev.eldMonitorName != null ||
+                        dev.eldMaxLpcmChannels != null ||
+                        dev.supportedBitstreamCodecs.isNotEmpty())
+            } ?: outRes.value.devices.firstOrNull { dev ->
+                dev.kind == "hdmi" &&
+                    (dev.eldMonitorName != null ||
+                        dev.eldMaxLpcmChannels != null ||
+                        dev.supportedBitstreamCodecs.isNotEmpty())
+            }
+        }
+    }
 
     androidx.xr.compose.spatial.SpatialDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -298,7 +333,11 @@ fun TheaterRoomManageDialog(
                 .widthIn(max = 520.dp),
             shape = RoundedCornerShape(28.dp),
         ) {
-            Column(modifier = Modifier.padding(24.dp)) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(24.dp),
+            ) {
                 Text(
                     text = receiver.name,
                     style = MaterialTheme.typography.headlineSmall,
@@ -310,6 +349,104 @@ fun TheaterRoomManageDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Spacer(Modifier.height(14.dp))
+
+                Text(
+                    text = "HDMI Output Mode",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf(
+                        "auto" to "Auto",
+                        "pcm_only" to "LPCM Only",
+                        "prefer_bitstream" to "Prefer Bitstream",
+                    ).forEach { (modeKey, label) ->
+                        FilterChip(
+                            selected = hdmiOutputMode == modeKey,
+                            enabled = !busy,
+                            onClick = {
+                                if (hdmiOutputMode == modeKey) return@FilterChip
+                                busy = true
+                                statusText = null
+                                scope.launch {
+                                    when (
+                                        val res = sessionManager.updateTheaterRoomControls(
+                                            receiver,
+                                            RoomControlsUpdateRequest(hdmiOutputMode = modeKey),
+                                        )
+                                    ) {
+                                        is SendspinAvrHttpClient.HttpResult.Success -> {
+                                            hdmiOutputMode = res.value.hdmiOutputMode
+                                            statusText = "HDMI output mode set to $label."
+                                        }
+                                        is SendspinAvrHttpClient.HttpResult.Error -> {
+                                            statusText = "Failed updating HDMI mode: ${res.message}"
+                                        }
+                                    }
+                                    busy = false
+                                }
+                            },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+
+                eldDevice?.let { dev ->
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            val sinkTitle = buildString {
+                                append("HDMI Sink: ")
+                                append(dev.eldMonitorName?.takeIf { it.isNotBlank() } ?: dev.name)
+                                dev.eldMaxLpcmChannels?.let { append(" · ${it}ch LPCM") }
+                            }
+                            Text(
+                                text = sinkTitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            if (dev.supportedBitstreamCodecs.isNotEmpty()) {
+                                Spacer(Modifier.height(6.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    dev.supportedBitstreamCodecs.forEach { codec ->
+                                        val pillLabel = when (codec.lowercase()) {
+                                            "ac3" -> "AC-3"
+                                            "eac3" -> "E-AC-3"
+                                            "truehd" -> "TrueHD"
+                                            "dts" -> "DTS"
+                                            "dts-hd" -> "DTS-HD"
+                                            else -> codec.uppercase()
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                        ) {
+                                            Text(
+                                                text = pillLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(16.dp))
 
                 if (onOpenCalibration != null) {

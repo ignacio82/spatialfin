@@ -14,8 +14,11 @@ import dev.jdtech.jellyfin.cast.ProtocolAdapter
 import dev.jdtech.jellyfin.cast.SubtitleFidelity
 import dev.jdtech.jellyfin.cast.adapter.airplay.AirPlayDiscovery
 import dev.jdtech.jellyfin.cast.adapter.googlecast.GoogleCastDiscovery
+import dev.jdtech.jellyfin.cast.adapter.sendspinavr.AvrStatusResponse
+import dev.jdtech.jellyfin.cast.adapter.sendspinavr.LocalOutputsDiscoverResponse
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.PairClaimRequest
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.PairPinResponse
+import dev.jdtech.jellyfin.cast.adapter.sendspinavr.RoomControlsUpdateRequest
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.SendspinAvrDiscoveryBrowser
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.SendspinAvrHttpClient
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.SendspinAvrRequestValidator
@@ -631,20 +634,71 @@ class CastSessionManager @Inject constructor(
         }
     }
 
+    private fun theaterEndpointAndToken(
+        receiver: CastReceiver,
+    ): Pair<SendspinAvrHttpClient.Endpoint, String>? {
+        val stored = theaterAvrTokenStore.getToken(receiver.id) ?: return null
+        val roomId = receiver.roomId?.takeIf { it.isNotBlank() }
+            ?: receiver.id.substringAfter("::", "").takeIf { it.isNotBlank() }
+        val endpoint = SendspinAvrHttpClient.Endpoint(
+            host = receiver.host,
+            port = receiver.port,
+            useTls = receiver.useTls || stored.requireTls,
+            roomId = roomId,
+            tlsSpkiSha256 = stored.tlsSpkiSha256,
+        )
+        return endpoint to stored.avrToken
+    }
+
     suspend fun armTheaterPairPin(receiver: CastReceiver): SendspinAvrHttpClient.HttpResult<PairPinResponse> {
-        val stored = theaterAvrTokenStore.getToken(receiver.id)
+        val (endpoint, token) = theaterEndpointAndToken(receiver)
             ?: return SendspinAvrHttpClient.HttpResult.Error(
                 httpStatus = 401,
                 errorCode = "auth_invalid",
                 message = "Room is not paired on this device.",
             )
-        val endpoint = SendspinAvrHttpClient.Endpoint(
-            host = receiver.host,
-            port = receiver.port,
-            useTls = receiver.useTls || stored.requireTls,
-            tlsSpkiSha256 = stored.tlsSpkiSha256,
-        )
-        return sendspinAvrHttpClient.armPairPin(endpoint, stored.avrToken)
+        return sendspinAvrHttpClient.armPairPin(endpoint, token)
+    }
+
+    suspend fun fetchTheaterStatus(receiver: CastReceiver): SendspinAvrHttpClient.HttpResult<AvrStatusResponse> {
+        val (endpoint, token) = theaterEndpointAndToken(receiver)
+            ?: return SendspinAvrHttpClient.HttpResult.Error(
+                httpStatus = 401,
+                errorCode = "auth_invalid",
+                message = "Room is not paired on this device.",
+            )
+        return sendspinAvrHttpClient.getStatus(endpoint, token)
+    }
+
+    suspend fun discoverTheaterLocalOutputs(
+        receiver: CastReceiver,
+    ): SendspinAvrHttpClient.HttpResult<LocalOutputsDiscoverResponse> {
+        val (endpoint, token) = theaterEndpointAndToken(receiver)
+            ?: return SendspinAvrHttpClient.HttpResult.Error(
+                httpStatus = 401,
+                errorCode = "auth_invalid",
+                message = "Room is not paired on this device.",
+            )
+        return sendspinAvrHttpClient.discoverLocalOutputs(endpoint, token)
+    }
+
+    suspend fun updateTheaterRoomControls(
+        receiver: CastReceiver,
+        request: RoomControlsUpdateRequest,
+    ): SendspinAvrHttpClient.HttpResult<AvrStatusResponse> {
+        val (endpoint, token) = theaterEndpointAndToken(receiver)
+            ?: return SendspinAvrHttpClient.HttpResult.Error(
+                httpStatus = 401,
+                errorCode = "auth_invalid",
+                message = "Room is not paired on this device.",
+            )
+        return sendspinAvrHttpClient.updateRoomControls(endpoint, token, request)
+    }
+
+    suspend fun sendTheaterCecStep(action: String) {
+        if (_pickedTarget.value?.protocol == CastProtocol.SendspinAvr) {
+            splitAvController.handleTheaterClientEvent(TheaterClientEvent.CecVolumeStep(action))
+        }
     }
 
     suspend fun unpairTheaterRoom(receiver: CastReceiver) = withContext(Dispatchers.IO) {

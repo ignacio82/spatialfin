@@ -54,7 +54,11 @@ export interface TheaterAvrState {
   muted: boolean;
   eqBypass: boolean;
   upmixMode: string;
+  hdmiOutputMode: string;
   rendererMode: string | null;
+  bitstreamCodec: string | null;
+  volumeControl: string;
+  hdmiRouteReason: string | null;
   activeOamdObjects: number | null;
   fallbackActive: boolean;
   activeDecodeChain: string | null;
@@ -314,7 +318,11 @@ export class TheaterAvrClient {
       muted: false,
       eqBypass: false,
       upmixMode: 'native',
+      hdmiOutputMode: 'auto',
       rendererMode: null,
+      bitstreamCodec: null,
+      volumeControl: 'software',
+      hdmiRouteReason: null,
       activeOamdObjects: null,
       fallbackActive: false,
       activeDecodeChain: null,
@@ -480,7 +488,11 @@ export class TheaterAvrClient {
         enabled: false,
         connected: false,
         activeSessionId: null,
+        hdmiOutputMode: 'auto',
         rendererMode: null,
+        bitstreamCodec: null,
+        volumeControl: 'software',
+        hdmiRouteReason: null,
         activeOamdObjects: null,
         fallbackActive: false,
         activeDecodeChain: null,
@@ -495,6 +507,8 @@ export class TheaterAvrClient {
     muted?: boolean;
     eq_bypass?: boolean;
     upmix_mode?: string;
+    hdmi_output_mode?: string;
+    cec_step?: string;
   }): Promise<void> {
     if (!this.state.baseUrl || !this.state.token) return;
     const res = await fetch(`${this.state.baseUrl}/api/v1/room/controls`, {
@@ -513,7 +527,11 @@ export class TheaterAvrClient {
       muted?: boolean;
       eq_bypass?: boolean;
       upmix_mode?: string;
+      hdmi_output_mode?: string;
       renderer_mode?: string | null;
+      bitstream_codec?: string | null;
+      volume_control?: string;
+      hdmi_route_reason?: string | null;
       active_oamd_objects?: number | null;
       fallback_active?: boolean | null;
     };
@@ -522,7 +540,11 @@ export class TheaterAvrClient {
       muted: typeof status.muted === 'boolean' ? status.muted : this.state.muted,
       eqBypass: typeof status.eq_bypass === 'boolean' ? status.eq_bypass : this.state.eqBypass,
       upmixMode: typeof status.upmix_mode === 'string' ? status.upmix_mode : this.state.upmixMode,
+      hdmiOutputMode: typeof status.hdmi_output_mode === 'string' ? status.hdmi_output_mode : this.state.hdmiOutputMode,
       rendererMode: status.renderer_mode ?? this.state.rendererMode,
+      bitstreamCodec: status.bitstream_codec !== undefined ? status.bitstream_codec : this.state.bitstreamCodec,
+      volumeControl: typeof status.volume_control === 'string' ? status.volume_control : this.state.volumeControl,
+      hdmiRouteReason: status.hdmi_route_reason !== undefined ? status.hdmi_route_reason : this.state.hdmiRouteReason,
       activeOamdObjects: status.active_oamd_objects ?? this.state.activeOamdObjects,
       fallbackActive: Boolean(status.fallback_active ?? this.state.fallbackActive),
       lastError: null,
@@ -570,9 +592,10 @@ export class TheaterAvrClient {
         client_id: this.state.clientId,
         client_name: params.formFactor === 'webxr' ? 'SpatialFin WebXR' : 'SpatialFin Browser',
         form_factor: params.formFactor,
-        app_version: '2.7.74',
+        app_version: '2.7.75',
         min_protocol_version: 1,
         max_protocol_version: 1,
+        hdmi_bitstream_aware: true,
       });
       await this.syncClock(3);
 
@@ -923,6 +946,12 @@ export class TheaterAvrClient {
     if (env.type === 'telemetry.session' && env.payload) {
       this.emitState({
         rendererMode: typeof env.payload.renderer_mode === 'string' ? env.payload.renderer_mode : this.state.rendererMode,
+        bitstreamCodec:
+          typeof env.payload.bitstream_codec === 'string' ? env.payload.bitstream_codec : null,
+        volumeControl:
+          typeof env.payload.volume_control === 'string' ? env.payload.volume_control : 'software',
+        hdmiRouteReason:
+          typeof env.payload.hdmi_route_reason === 'string' ? env.payload.hdmi_route_reason : null,
         activeDecodeChain:
           typeof env.payload.active_decode_chain === 'string'
             ? env.payload.active_decode_chain
@@ -949,10 +978,16 @@ export class TheaterAvrClient {
         muted: typeof env.payload.muted === 'boolean' ? env.payload.muted : this.state.muted,
         eqBypass: typeof env.payload.eq_bypass === 'boolean' ? env.payload.eq_bypass : this.state.eqBypass,
         upmixMode: typeof env.payload.upmix_mode === 'string' ? env.payload.upmix_mode : this.state.upmixMode,
+        hdmiOutputMode:
+          typeof env.payload.hdmi_output_mode === 'string'
+            ? env.payload.hdmi_output_mode
+            : this.state.hdmiOutputMode,
       });
     } else if (env.type === 'decoder.fallback' && env.payload) {
       this.emitState({
         rendererMode: typeof env.payload.renderer_mode === 'string' ? env.payload.renderer_mode : 'bed',
+        bitstreamCodec: null,
+        volumeControl: 'software',
         activeDecodeChain:
           typeof env.payload.to_chain === 'string' ? env.payload.to_chain : this.state.activeDecodeChain,
         activeOamdObjects: null,

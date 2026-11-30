@@ -274,23 +274,81 @@ internal fun ControlPanelUI(
                                         color = Color.White,
                                     )
                                 }
-                                TextButton(
-                                    onClick = {
-                                        SplitAvTheaterBridge.emitClientEvent(
-                                            TheaterClientEvent.SetMuted(!theaterSnapshot.muted),
+                                when (theaterSnapshot.telemetry.volumeControl) {
+                                    "hardware_fixed" -> {
+                                        Surface(
+                                            color = Color.White.copy(alpha = 0.08f),
+                                            shape = RoundedCornerShape(10.dp),
+                                        ) {
+                                            Text(
+                                                text = TheaterHudHelpers.formatVolumeControlLabel(
+                                                    volumeControl = theaterSnapshot.telemetry.volumeControl,
+                                                    masterVolume = theaterSnapshot.masterVolume,
+                                                    muted = theaterSnapshot.muted,
+                                                ),
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                color = Color.White.copy(alpha = 0.85f),
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                            )
+                                        }
+                                    }
+                                    "cec" -> {
+                                        Text(
+                                            text = "HDMI-CEC Volume",
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            color = Color.White.copy(alpha = 0.8f),
                                         )
-                                        resetAutoHide()
-                                    },
-                                ) {
-                                    Text(
-                                        text = if (theaterSnapshot.muted) {
-                                            "Muted"
-                                        } else {
-                                            "Vol ${(theaterSnapshot.masterVolume * 100).toInt()}%"
-                                        },
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        color = Color.White,
-                                    )
+                                        TextButton(
+                                            onClick = {
+                                                SplitAvTheaterBridge.emitClientEvent(
+                                                    TheaterClientEvent.CecVolumeStep("volume_down"),
+                                                )
+                                                resetAutoHide()
+                                            },
+                                        ) {
+                                            Text("Vol \u2212", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                SplitAvTheaterBridge.emitClientEvent(
+                                                    TheaterClientEvent.CecVolumeStep("volume_up"),
+                                                )
+                                                resetAutoHide()
+                                            },
+                                        ) {
+                                            Text("Vol +", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                SplitAvTheaterBridge.emitClientEvent(
+                                                    TheaterClientEvent.CecVolumeStep("mute_toggle"),
+                                                )
+                                                resetAutoHide()
+                                            },
+                                        ) {
+                                            Text("Mute", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                                        }
+                                    }
+                                    else -> {
+                                        TextButton(
+                                            onClick = {
+                                                SplitAvTheaterBridge.emitClientEvent(
+                                                    TheaterClientEvent.SetMuted(!theaterSnapshot.muted),
+                                                )
+                                                resetAutoHide()
+                                            },
+                                        ) {
+                                            Text(
+                                                text = TheaterHudHelpers.formatVolumeControlLabel(
+                                                    volumeControl = theaterSnapshot.telemetry.volumeControl,
+                                                    masterVolume = theaterSnapshot.masterVolume,
+                                                    muted = theaterSnapshot.muted,
+                                                ),
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                color = Color.White,
+                                            )
+                                        }
+                                    }
                                 }
                                 if (XrLcrScreenLockPolicy.hasLcrStage(theaterSnapshot.roomGeometry)) {
                                     TextButton(

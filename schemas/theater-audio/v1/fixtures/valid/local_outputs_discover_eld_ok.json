@@ -1,0 +1,46 @@
+{
+  "alsa_supported": true,
+  "devices": [
+    {
+      "device_id": "plughw:0,3",
+      "name": "HDA NVidia · HDMI 0",
+      "card_index": 0,
+      "device_index": 3,
+      "min_channels": 2,
+      "max_channels": 8,
+      "kind": "hdmi",
+      "assigned_room_id": "default",
+      "assigned_roles": [
+        "FL",
+        "FR",
+        "FC",
+        "LFE1",
+        "SL",
+        "SR",
+        "BL",
+        "BR"
+      ],
+      "supported_formats": [
+        "S16_LE",
+        "S24_LE",
+        "S32_LE"
+      ],
+      "supported_channel_counts": [
+        2,
+        6,
+        8
+      ],
+      "in_use": false,
+      "capability_warning": null,
+      "eld_monitor_name": "Shockwafe 7.1.4",
+      "eld_max_lpcm_channels": 8,
+      "supported_bitstream_codecs": [
+        "ac3",
+        "eac3",
+        "truehd",
+        "dts",
+        "dts-hd"
+      ]
+    }
+  ]
+}

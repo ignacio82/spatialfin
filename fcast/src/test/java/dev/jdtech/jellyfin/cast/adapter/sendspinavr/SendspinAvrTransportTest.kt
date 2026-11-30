@@ -19,6 +19,7 @@ import kotlinx.serialization.json.long
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
+import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.junit.After
@@ -49,9 +50,10 @@ class SendspinAvrTransportTest {
         clientId = "client-test-1",
         clientName = "Test XR",
         formFactor = "xr_full_space",
-        appVersion = "2.7.74",
+        appVersion = "2.7.75",
         minProtocolVersion = 1,
         maxProtocolVersion = 1,
+        hdmiBitstreamAware = true,
     )
 
     private fun helloOkJsonString(): String {
@@ -321,6 +323,68 @@ class SendspinAvrTransportTest {
             assertEquals(SendspinAvrTransport.WS_CLOSE_MESSAGE_TOO_BIG, disconnect.code)
         } finally {
             serverWs?.close(1000, "test done")
+            transport.disconnect()
+        }
+    }
+
+    @Test
+    fun `setVolume dispatches cec_step and hello carries hdmi_bitstream_aware`() = runBlocking {
+        var serverWs: WebSocket? = null
+        var sawBitstreamHello = false
+        var sawCecStep: String? = null
+        server.enqueue(
+            MockResponse.Builder()
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            serverWs = webSocket
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val obj = json.parseToJsonElement(text).jsonObject
+                            val type = obj["type"]!!.jsonPrimitive.content
+                            val id = obj["id"]?.jsonPrimitive?.content ?: return
+                            val sessionId = obj["session_id"]?.jsonPrimitive?.content
+                            val payload = obj["payload"]?.jsonObject
+                            when (type) {
+                                "hello" -> {
+                                    sawBitstreamHello =
+                                        payload?.get("hdmi_bitstream_aware")?.jsonPrimitive?.content == "true"
+                                    webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","payload":${helloOkJsonString()}}""")
+                                }
+                                "room.set_volume" -> {
+                                    sawCecStep = payload?.get("cec_step")?.jsonPrimitive?.content
+                                    webSocket.send(
+                                        """{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"master_volume":0.5,"muted":false}}""",
+                                    )
+                                }
+                            }
+                        }
+                    },
+                )
+                .build(),
+        )
+        val transport = SendspinAvrTransport(OkHttpClient(), clockUs = { 10_000_000L })
+        val endpoint = SendspinAvrHttpClient.Endpoint(host = server.hostName, port = server.port, useTls = false)
+        try {
+            transport.connect(
+                endpoint = endpoint,
+                bearerToken = "savr_tok_abc123",
+                hello = helloReq(),
+                initialClockSamples = 0,
+                pingIntervalMs = 0L,
+            )
+            assertTrue(sawBitstreamHello)
+            transport.setVolume(sessionId = "sess-1", volume = 0.0, muted = false, cecStep = "volume_up")
+            assertEquals("volume_up", sawCecStep)
+            try {
+                transport.setVolume(sessionId = "sess-1", volume = 0.0, muted = false, cecStep = "bad_step")
+                fail("Expected invalid_request on unsupported cec_step")
+            } catch (e: SendspinAvrRpcException) {
+                assertEquals("invalid_request", e.code)
+            }
+        } finally {
+            serverWs?.close(1000, "done")
             transport.disconnect()
         }
     }
