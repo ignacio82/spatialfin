@@ -1,0 +1,3 @@
+Theater Audio HDMI Auto Bitstream & Split-A/V playback fixes:
+- Added HDMI Output Mode (Auto / LPCM / Bitstream), sink ELD codec badges, and HDMI-CEC / hardware-fixed volume controls in Theater Audio Room Settings and playback HUD.
+- Avoided unnecessary video and audio transcoding during Split-A/V Theater Audio playback (including lossless TrueHD / `.m2ts` sources).

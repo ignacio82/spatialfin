@@ -1,0 +1,3 @@
+Theater Audio HDMI Auto Bitstream for Android TV:
+- Added HDMI Output Mode (Auto / LPCM / Bitstream), sink ELD badges, and HDMI-CEC / hardware-fixed volume handling for spatialfin-avr.
+- Avoided unnecessary transcoding during Split-A/V Theater Audio playback.

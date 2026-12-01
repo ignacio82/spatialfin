@@ -1,0 +1,2 @@
+SpatialFin for Wear OS 2.7.76:
+- Maintenance and compatibility update aligned with SpatialFin 2.7.76 Theater Audio HDMI bitstream and playback improvements.
