@@ -1,0 +1,3 @@
+Offline download & playback permission fixes:
+- Fixed ERROR_CODE_IO_NO_PERMISSION playback errors when a file in Download/SpatialFin is owned by a prior install or sibling build under Android Scoped Storage.
+- Added collision-free filename allocation during download preparation, finalization, and integrity repair, plus automatic fallback to streaming if a local download is unreadable.

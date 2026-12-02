@@ -1,0 +1,2 @@
+SpatialFin for Wear OS 2.7.77:
+- Maintenance and compatibility update aligned with SpatialFin 2.7.77 offline download and Scoped Storage playback fixes.

@@ -1,0 +1,3 @@
+Offline download & playback permission fixes for Android TV:
+- Fixed ERROR_CODE_IO_NO_PERMISSION when playing items with an unreadable file in Download/SpatialFin under Android Scoped Storage.
+- Added collision-free download target reallocation and automatic fallback to remote streaming when a local file cannot be read.
