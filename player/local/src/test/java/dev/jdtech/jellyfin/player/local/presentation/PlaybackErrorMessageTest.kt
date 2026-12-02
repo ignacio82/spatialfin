@@ -41,6 +41,10 @@ class PlaybackErrorMessageTest {
             R.string.player_error_source,
             playbackErrorMessageRes(PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED),
         )
+        assertEquals(
+            R.string.player_error_no_permission,
+            playbackErrorMessageRes(PlaybackException.ERROR_CODE_IO_NO_PERMISSION),
+        )
     }
 
     @Test

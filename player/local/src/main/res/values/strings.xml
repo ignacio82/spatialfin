@@ -36,6 +36,7 @@
     <string name="player_error_decode_capabilities">This video is higher than this device can decode (for example an 8K stream on a 4K decoder). Try a lower quality setting, or play it on a more capable device.</string>
     <string name="player_error_decode_unsupported">This device can\'t decode this video\'s format or codec.</string>
     <string name="player_error_source">This video couldn\'t be loaded from the server.</string>
+    <string name="player_error_no_permission">SpatialFin doesn\'t have permission to read this local video file. Try re-downloading it or playing from the server.</string>
     <string name="player_error_generic">Playback failed (%1$s).</string>
     <string name="player_error_transcoding_fallback">Unsupported format — switching to transcoding…</string>
     <string name="player_error_passthrough_fallback">Audio passthrough failed — decoding on this device instead…</string>

@@ -265,4 +265,75 @@ class DownloadStorageManagerTest {
         verify { database.deleteSource("src-deleted-1") }
         verify(exactly = 0) { database.upsertEpisode(any()) }
     }
+
+    @Test
+    fun reconcileDoesNotHealTempSourcePathWhenExistingCompletedFileIsUnreadable() = runTest {
+        val itemId = UUID.randomUUID()
+        val userId = UUID.randomUUID()
+        val unreadableFile = tempFolder.newFile("Venom_${itemId}_1080p_original.mkv").apply {
+            writeBytes(ByteArray(1024))
+            setReadable(false, false)
+        }
+        try {
+            if (unreadableFile.canRead()) return@runTest
+            val tempPath = "${unreadableFile.absolutePath}.download"
+            val source = SpatialFinSourceDto(
+                id = "src-unreadable",
+                itemId = itemId,
+                name = "1080p",
+                type = SpatialFinSourceType.LOCAL,
+                path = tempPath,
+            )
+            val failedTask = DownloadTaskDto(
+                id = "task-unreadable",
+                itemId = itemId,
+                sourceId = "src-unreadable",
+                kind = DownloadTaskKind.PRIMARY,
+                mediaStreamId = null,
+                downloadId = null,
+                requestUrl = "https://example.com/Videos/$itemId/stream",
+                accessToken = null,
+                tempPath = tempPath,
+                finalPath = unreadableFile.absolutePath,
+                bytesDownloaded = 1024L,
+                totalBytes = 1024L,
+                eTag = null,
+                lastModified = null,
+                status = DownloadManager.STATUS_FAILED,
+                progress = 0,
+                errorMessage = "Failed to finalize download",
+                updatedAt = 0L,
+            )
+
+            every { database.getAllSources() } returns listOf(source)
+            every { database.getDownloadTaskServerId(itemId) } returns "srv-1"
+            every { database.getDownloadTasksBySourceId("src-unreadable") } returns listOf(failedTask)
+            every { database.getMovieOrNull(itemId) } returns null
+            every { database.getEpisodeOrNull(itemId) } returns mockk(relaxed = true)
+            every { database.getMoviesByServerId("srv-1") } returns emptyList()
+            every { database.getEpisodesByServerId("srv-1") } returns emptyList()
+            every { database.getShowsByServerId("srv-1") } returns emptyList()
+
+            val manager = DownloadStorageManager(context, database)
+            manager.reconcileCurrentServerDownloads("srv-1", userId)
+
+            verify(exactly = 0) { database.setSourcePath("src-unreadable", any()) }
+            verify(exactly = 0) {
+                database.updateDownloadTask(
+                    id = "task-unreadable",
+                    downloadId = any(),
+                    bytesDownloaded = any(),
+                    totalBytes = any(),
+                    eTag = any(),
+                    lastModified = any(),
+                    status = DownloadManager.STATUS_SUCCESSFUL,
+                    progress = any(),
+                    errorMessage = any(),
+                    updatedAt = any(),
+                )
+            }
+        } finally {
+            unreadableFile.setReadable(true, false)
+        }
+    }
 }

@@ -78,13 +78,20 @@ constructor(
         val safeTitle = sanitizeFileName(item.name)
         val safeSource = sanitizeFileName(source.name).ifBlank { "source" }
         val baseName = "${safeTitle}_${item.id}_${safeSource}_${modeSuffix}.$extension"
+        val root = ensureDownloadsRoot()
+        val resolvedFinal =
+            DownloadFileAccess.resolveAvailableFinalFile(
+                preferredFinalFile = File(root, baseName),
+                tempSuffix = DOWNLOAD_TEMP_SUFFIX,
+            )
         if (inProgress) {
-            clearDeletedTombstone(item.id, listOf(baseName))
+            clearDeletedTombstone(item.id, listOf(baseName, resolvedFinal.name))
         }
-        return File(
-            ensureDownloadsRoot(),
-            if (inProgress) "$baseName$DOWNLOAD_TEMP_SUFFIX" else baseName,
-        )
+        return if (inProgress) {
+            File("${resolvedFinal.path}$DOWNLOAD_TEMP_SUFFIX")
+        } else {
+            resolvedFinal
+        }
     }
 
     fun markDownloadDeleted(itemId: UUID, paths: Collection<String> = emptyList()) {
@@ -308,7 +315,11 @@ constructor(
         if (hasInFlightTaskOrStaging) return
 
         val completedFile = File(completedPathFor(source.path))
-        if (completedFile.exists() && completedFile.length() > 0L && !File(source.path).exists()) {
+        if (
+            DownloadFileAccess.isReadableFile(completedFile) &&
+                completedFile.length() > 0L &&
+                !File(source.path).exists()
+        ) {
             database.setSourcePath(source.id, completedFile.absolutePath)
             val fileLength = completedFile.length()
             primaryTasks.forEach { task ->
@@ -376,7 +387,8 @@ constructor(
                         !file.name.endsWith(".enc.tmp") &&
                         !file.name.contains("_subtitle_") &&
                         file.length() > 0L &&
-                        file.absolutePath !in knownPaths
+                        file.absolutePath !in knownPaths &&
+                        DownloadFileAccess.isReadableFile(file)
                 }
                 ?.forEach { file ->
                     val match = TARGET_FILE_REGEX.matchEntire(file.name) ?: return@forEach
@@ -440,7 +452,7 @@ constructor(
 
         for (source in orphanedSources) {
             val finalFile = File(completedPathFor(source.path))
-            if (!finalFile.exists() || finalFile.length() <= 0L) continue
+            if (!DownloadFileAccess.isReadableFile(finalFile) || finalFile.length() <= 0L) continue
             if (source.path != finalFile.absolutePath) {
                 database.setSourcePath(source.id, finalFile.absolutePath)
             }
@@ -616,8 +628,15 @@ constructor(
         item.sources
             .filter { it.type == SpatialFinSourceType.LOCAL }
             .forEach { source ->
-                if (!File(source.path).exists() || isDownloadMarkedDeleted(item.id, source.path)) {
-                    val statuses = database.getDownloadTasksBySourceId(source.id).map { it.status }
+                val sourceFile = File(source.path)
+                val isCompletedPath = !source.path.endsWith(DOWNLOAD_TEMP_SUFFIX)
+                val tasks = database.getDownloadTasksBySourceId(source.id)
+                val isOrphanedUnreadable =
+                    isCompletedPath &&
+                        tasks.isEmpty() &&
+                        !DownloadFileAccess.isReadableFile(sourceFile)
+                if (!sourceFile.exists() || isDownloadMarkedDeleted(item.id, source.path) || isOrphanedUnreadable) {
+                    val statuses = tasks.map { it.status }
                     if (
                         isDownloadMarkedDeleted(item.id, source.path) ||
                             DownloadReconciliationPolicy.shouldDeleteMissingSource(statuses)
@@ -626,8 +645,12 @@ constructor(
                     }
                 } else {
                     database.getMediaStreamsBySourceId(source.id).forEach { mediaStream ->
-                        if (mediaStream.path.isNotBlank() && !File(mediaStream.path).exists()) {
-                            database.deleteMediaStream(mediaStream.id)
+                        if (mediaStream.path.isNotBlank()) {
+                            val streamFile = File(mediaStream.path)
+                            val streamCompleted = !mediaStream.path.endsWith(DOWNLOAD_TEMP_SUFFIX)
+                            if (!streamFile.exists() || (streamCompleted && !DownloadFileAccess.isReadableFile(streamFile))) {
+                                database.deleteMediaStream(mediaStream.id)
+                            }
                         }
                     }
                 }

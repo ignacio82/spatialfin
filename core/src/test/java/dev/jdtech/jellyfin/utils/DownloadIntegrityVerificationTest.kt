@@ -199,6 +199,64 @@ class DownloadIntegrityVerificationTest {
     }
 
     @Test
+    fun verifyDownloadIntegrityReallocatesPathWhenExistingFileIsUnreadable() = runTest {
+        val itemId = UUID.randomUUID()
+        val blockedFile = tempFolder.newFile("Venom_${itemId}_1080p_original.mkv").apply {
+            writeBytes(ByteArray(500))
+            setReadable(false, false)
+            setWritable(false, false)
+        }
+        try {
+            if (blockedFile.canRead() || blockedFile.canWrite()) return@runTest
+            val expectedNewFinal = File(tempFolder.root, "Venom_${itemId}_1080p_2_original.mkv").absolutePath
+            val expectedNewTemp = "$expectedNewFinal.download"
+            val task = DownloadTaskDto(
+                id = "task-unreadable",
+                itemId = itemId,
+                sourceId = "source-unreadable",
+                kind = DownloadTaskKind.PRIMARY,
+                mediaStreamId = null,
+                downloadId = null,
+                requestUrl = "https://example.com/video",
+                accessToken = null,
+                tempPath = "${blockedFile.absolutePath}.download",
+                finalPath = blockedFile.absolutePath,
+                bytesDownloaded = 500L,
+                totalBytes = 500L,
+                eTag = null,
+                lastModified = null,
+                status = DownloadManager.STATUS_SUCCESSFUL,
+                progress = 100,
+                errorMessage = null,
+                updatedAt = System.currentTimeMillis(),
+                isEncrypted = true,
+            )
+
+            every { database.getCompletedDownloadTasks(DownloadTaskKind.PRIMARY) } returns listOf(task)
+            every { database.getCompletedDownloadTasks(DownloadTaskKind.SUBTITLE) } returns emptyList()
+
+            val report = createDownloader().verifyDownloadIntegrity()
+
+            assertEquals(1, report.totalChecked)
+            assertEquals(0, report.intactCount)
+            assertEquals(1, report.missingOrCorruptedCount)
+            assertEquals(1, report.requeuedForRepairCount)
+            verify {
+                database.updateDownloadTaskPaths(
+                    id = "task-unreadable",
+                    tempPath = expectedNewTemp,
+                    finalPath = expectedNewFinal,
+                    updatedAt = any(),
+                )
+            }
+            verify { database.setSourcePath("source-unreadable", expectedNewTemp) }
+        } finally {
+            blockedFile.setWritable(true, false)
+            blockedFile.setReadable(true, false)
+        }
+    }
+
+    @Test
     fun verifyDownloadIntegrityIdentifiesIntactFiles() = runTest {
         val intactFile = tempFolder.newFile("intact.srt").apply {
             writeBytes(ByteArray(300))

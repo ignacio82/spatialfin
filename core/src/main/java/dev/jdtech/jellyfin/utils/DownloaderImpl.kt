@@ -14,6 +14,7 @@ import dev.jdtech.jellyfin.core.R as CoreR
 import dev.jdtech.jellyfin.core.presentation.downloader.DownloaderState
 import dev.jdtech.jellyfin.database.ServerDatabaseDao
 import dev.jdtech.jellyfin.downloads.ActiveDownloadRegistry
+import dev.jdtech.jellyfin.downloads.DownloadFileAccess
 import dev.jdtech.jellyfin.downloads.DownloadStagingPaths
 import dev.jdtech.jellyfin.downloads.DownloadStorageManager
 import dev.jdtech.jellyfin.downloads.OrphanedDownloadCleanupResult
@@ -477,12 +478,15 @@ class DownloaderImpl(
 
                 val finalFile = File(task.finalPath)
                 val exists = finalFile.exists()
+                val readable = exists && DownloadFileAccess.isReadableFile(finalFile)
                 val length = if (exists) finalFile.length() else 0L
                 val expected = task.totalBytes
 
                 val isMissing = !exists || length == 0L
+                val isUnreadable = exists && !readable
                 val isTranscodedCompleted =
                     !isMissing &&
+                        !isUnreadable &&
                         (task.finalPath.endsWith("_transcoded.mp4", ignoreCase = true) ||
                             task.requestUrl.contains("Static=false", ignoreCase = true)) &&
                         (length == task.bytesDownloaded ||
@@ -507,16 +511,17 @@ class DownloaderImpl(
                     }
                 }
                 val isSizeMismatch = !isTranscodedCompleted && expected != null && expected > 0L && length != expected
-                val isCorrupt = if (!isMissing && !isSizeMismatch && task.kind == DownloadTaskKind.PRIMARY && !task.isEncrypted) {
+                val isCorrupt = if (!isMissing && !isUnreadable && !isSizeMismatch && task.kind == DownloadTaskKind.PRIMARY && !task.isEncrypted) {
                     checkMediaFileCorrupted(finalFile)
                 } else {
                     false
                 }
 
-                if (isMissing || isSizeMismatch || isCorrupt) {
+                if (isMissing || isUnreadable || isSizeMismatch || isCorrupt) {
                     broken++
                     val reason = when {
                         isMissing -> "File missing or 0 bytes"
+                        isUnreadable -> "File unreadable (storage permission denied)"
                         isSizeMismatch -> "Size mismatch ($length vs expected $expected)"
                         else -> "Corrupt media container (unreadable tracks)"
                     }
@@ -645,15 +650,36 @@ class DownloaderImpl(
         var enqueued = false
         activeDownloadRegistry.commitMutex.withLock {
             if (!isVerificationSessionValid(expectedEpoch, activeServerId)) return false
-            if (task.tempPath.isNotBlank()) {
+            val now = System.currentTimeMillis()
+            val resolvedFinalFile =
+                if (task.finalPath.isNotBlank()) {
+                    DownloadFileAccess.resolveAvailableFinalFile(File(task.finalPath))
+                } else {
+                    null
+                }
+            val effectiveFinalPath = resolvedFinalFile?.absolutePath ?: task.finalPath
+            val effectiveTempPath =
+                if (resolvedFinalFile != null && effectiveFinalPath != task.finalPath) {
+                    "${resolvedFinalFile.absolutePath}${DownloadStorageManager.DOWNLOAD_TEMP_SUFFIX}"
+                } else {
+                    task.tempPath
+                }
+            if (effectiveFinalPath != task.finalPath || effectiveTempPath != task.tempPath) {
+                database.updateDownloadTaskPaths(
+                    id = task.id,
+                    tempPath = effectiveTempPath,
+                    finalPath = effectiveFinalPath,
+                    updatedAt = now,
+                )
+            }
+            if (effectiveTempPath.isNotBlank()) {
                 when (task.kind) {
                     DownloadTaskKind.PRIMARY ->
-                        database.setSourcePath(task.sourceId, task.tempPath)
+                        database.setSourcePath(task.sourceId, effectiveTempPath)
                     DownloadTaskKind.SUBTITLE ->
-                        task.mediaStreamId?.let { database.setMediaStreamPath(it, task.tempPath) }
+                        task.mediaStreamId?.let { database.setMediaStreamPath(it, effectiveTempPath) }
                 }
             }
-            val now = System.currentTimeMillis()
             database.setDownloadTaskEncryption(
                 id = task.id,
                 isEncrypted = false,

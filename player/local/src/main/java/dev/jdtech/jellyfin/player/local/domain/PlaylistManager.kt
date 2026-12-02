@@ -4,6 +4,7 @@ import androidx.core.net.toUri
 import androidx.media3.common.MimeTypes
 import java.net.HttpURLConnection
 import java.net.URL
+import dev.jdtech.jellyfin.downloads.DownloadFileAccess
 import dev.jdtech.jellyfin.models.MediaStreamLanguage
 import dev.jdtech.jellyfin.models.SpatialFinChapter
 import dev.jdtech.jellyfin.models.SpatialFinEpisode
@@ -494,27 +495,29 @@ class PlaylistManager @Inject internal constructor(
                 appPreferences.getValue(appPreferences.nonAnimeAudioLanguage)
                     ?: appPreferences.getValue(appPreferences.preferredAudioLanguage)
             }
+        val playableSources = filterPlayableMediaSources(discoveredSources)
         val completedLocalSources =
-            discoveredSources.filter {
-                it.type == SpatialFinSourceType.LOCAL &&
-                    !it.path.endsWith(".download") &&
-                    java.io.File(it.path).exists()
-            }
+            playableSources.filter { it.type == SpatialFinSourceType.LOCAL }
         val discoveredSource =
             if (mediaSourceIndex == null) {
                 chooseBestMediaSource(
-                    mediaSources = completedLocalSources.ifEmpty { discoveredSources },
+                    mediaSources = completedLocalSources.ifEmpty { playableSources.ifEmpty { discoveredSources } },
                     preferredAudioLanguage = preferredAudioLanguage,
                     preferStyledSubtitles = inferredAnime,
                     requestedAudioStreamIndex = audioStreamIndex,
                 )
             } else {
                 val indexed = discoveredSources.getOrNull(mediaSourceIndex)
+                val indexedPlayable = indexed != null && (indexed.type != SpatialFinSourceType.LOCAL || indexed in completedLocalSources)
                 completedLocalSources.firstOrNull { it.id == indexed?.id }
                     ?: if (mediaSourceIndex == 0 && completedLocalSources.isNotEmpty()) {
                         completedLocalSources.first()
-                    } else {
+                    } else if (indexedPlayable) {
                         indexed
+                    } else {
+                        playableSources.firstOrNull { it.id == indexed?.id }
+                            ?: playableSources.firstOrNull()
+                            ?: indexed
                     }
             } ?: throw PlaylistConversionException("No media sources available for item $id")
 
@@ -600,7 +603,14 @@ class PlaylistManager @Inject internal constructor(
         // another. Passing the path Jellyfin itself returned is the most consistent
         // behavior.
         val subtitleStreams = mediaSource.mediaStreams.filter { mediaStream ->
-            mediaStream.type == MediaStreamType.SUBTITLE && !mediaStream.path.isNullOrBlank()
+            if (mediaStream.type != MediaStreamType.SUBTITLE) return@filter false
+            val path = mediaStream.path
+            if (path.isNullOrBlank()) return@filter false
+            if (mediaSource.type == SpatialFinSourceType.LOCAL) {
+                isReadableLocalMediaPath(path)
+            } else {
+                true
+            }
         }
         subtitleStreams.take(5).forEach { s ->
             Timber.i(
@@ -871,6 +881,40 @@ class PlaylistManager @Inject internal constructor(
          */
         internal fun shouldKeepSubtitle(probedBytes: Long?): Boolean =
             probedBytes == null || probedBytes <= MAX_SUBTITLE_BYTES
+
+        /**
+         * Filters out incomplete (`.download`) or unreadable `LOCAL` sources (such as files in
+         * `Download/SpatialFin` owned by another package or prior install under Android Scoped
+         * Storage where `File.exists()` succeeds on FUSE but `open()` fails with `EACCES`).
+         */
+        internal fun filterPlayableMediaSources(
+            sources: List<dev.jdtech.jellyfin.models.SpatialFinSource>,
+            isReadableFile: (java.io.File) -> Boolean = DownloadFileAccess::isReadableFile,
+        ): List<dev.jdtech.jellyfin.models.SpatialFinSource> =
+            sources.filter { source ->
+                source.type != SpatialFinSourceType.LOCAL ||
+                    isReadableLocalMediaPath(source.path, isReadableFile)
+            }
+
+        internal fun isReadableLocalMediaPath(
+            path: String,
+            isReadableFile: (java.io.File) -> Boolean = DownloadFileAccess::isReadableFile,
+        ): Boolean {
+            if (path.isBlank()) return false
+            if (path.startsWith("content://", ignoreCase = true)) return true
+            if (path.startsWith("http://", ignoreCase = true) || path.startsWith("https://", ignoreCase = true)) {
+                return true
+            }
+            if (path.endsWith(".download")) return false
+            val filePath =
+                if (path.startsWith("file:", ignoreCase = true)) {
+                    runCatching { java.net.URI(path).path }.getOrNull()
+                        ?: path.removePrefix("file://").removePrefix("file:")
+                } else {
+                    path
+                }
+            return isReadableFile(java.io.File(filePath))
+        }
     }
 
     /**

@@ -293,6 +293,16 @@ interface ServerDatabaseDao {
     )
 
     @Query(
+        "UPDATE downloadtasks SET tempPath = :tempPath, finalPath = :finalPath, updatedAt = :updatedAt WHERE id = :id"
+    )
+    fun updateDownloadTaskPaths(
+        id: String,
+        tempPath: String,
+        finalPath: String,
+        updatedAt: Long,
+    )
+
+    @Query(
         "UPDATE downloadtasks SET isEncrypted = :isEncrypted, encryptionIv = :encryptionIv, updatedAt = :updatedAt WHERE id = :id"
     )
     fun setDownloadTaskEncryption(

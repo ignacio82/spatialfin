@@ -67,6 +67,37 @@ class ResumableDownloadFileOpsTest {
         assertEquals("keep me", finalFile.readText())
     }
 
+    @Test
+    fun `replaceFileWithFallback moves to preferred destination when writable`() {
+        val replacement = tempFolder.newFile("replacement").apply { writeText("new") }
+        val preferred = File(tempFolder.root, "preferred_original.mkv")
+        val fallback = File(tempFolder.root, "preferred_2_original.mkv")
+
+        val committed = ResumableDownloadFileOps.replaceFileWithFallback(replacement, preferred) { fallback }
+
+        assertEquals(preferred, committed)
+        assertEquals("new", preferred.readText())
+        assertFalse(fallback.exists())
+        assertFalse(replacement.exists())
+    }
+
+    @Test
+    fun `replaceFileWithFallback falls back to sibling when preferred destination is blocked`() {
+        val replacement = tempFolder.newFile("replacement").apply { writeText("downloaded") }
+        // A non-empty directory at preferred makes Files.move(..., REPLACE_EXISTING) fail with
+        // DirectoryNotEmptyException while preferred.exists() is true — simulating an unreplaceable
+        // foreign-owned file under Android Scoped Storage.
+        val blockedDir = tempFolder.newFolder("blocked_original.mkv")
+        File(blockedDir, "sentinel").writeText("foreign")
+        val fallback = File(tempFolder.root, "blocked_2_original.mkv")
+
+        val committed = ResumableDownloadFileOps.replaceFileWithFallback(replacement, blockedDir) { fallback }
+
+        assertEquals(fallback, committed)
+        assertEquals("downloaded", fallback.readText())
+        assertFalse(replacement.exists())
+    }
+
     // --- encryptFileInPlace ---
 
     @Test

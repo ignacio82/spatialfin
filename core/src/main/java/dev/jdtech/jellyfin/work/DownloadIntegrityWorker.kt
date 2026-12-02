@@ -16,7 +16,9 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import dev.jdtech.jellyfin.database.ServerDatabaseDao
 import dev.jdtech.jellyfin.downloads.ActiveDownloadRegistry
+import dev.jdtech.jellyfin.downloads.DownloadFileAccess
 import dev.jdtech.jellyfin.downloads.DownloadStagingPaths
+import dev.jdtech.jellyfin.downloads.DownloadStorageManager
 import dev.jdtech.jellyfin.models.DownloadTaskDto
 import dev.jdtech.jellyfin.models.DownloadTaskKind
 import dev.jdtech.jellyfin.security.ContentKeyManager
@@ -148,7 +150,7 @@ constructor(
     ): Boolean {
         if (task.finalPath.isBlank()) return false
         val finalFile = File(task.finalPath)
-        if (!finalFile.exists()) return true
+        if (!finalFile.exists() || !DownloadFileAccess.isReadableFile(finalFile)) return true
         val actualLength = finalFile.length()
         if (actualLength <= 0L) return true
         val expected = task.totalBytes ?: return false
@@ -192,15 +194,38 @@ constructor(
         activeDownloadRegistry.commitMutex.withLock {
             if (!isStillValid(expectedSessionEpoch, activeServerId)) return
 
-            if (task.tempPath.isNotBlank()) {
+            val now = System.currentTimeMillis()
+            val resolvedFinalFile =
+                if (task.finalPath.isNotBlank()) {
+                    DownloadFileAccess.resolveAvailableFinalFile(File(task.finalPath))
+                } else {
+                    null
+                }
+            val effectiveFinalPath = resolvedFinalFile?.absolutePath ?: task.finalPath
+            val effectiveTempPath =
+                if (resolvedFinalFile != null && effectiveFinalPath != task.finalPath) {
+                    "${resolvedFinalFile.absolutePath}${DownloadStorageManager.DOWNLOAD_TEMP_SUFFIX}"
+                } else {
+                    task.tempPath
+                }
+
+            if (effectiveFinalPath != task.finalPath || effectiveTempPath != task.tempPath) {
+                database.updateDownloadTaskPaths(
+                    id = task.id,
+                    tempPath = effectiveTempPath,
+                    finalPath = effectiveFinalPath,
+                    updatedAt = now,
+                )
+            }
+
+            if (effectiveTempPath.isNotBlank()) {
                 when (task.kind) {
                     DownloadTaskKind.PRIMARY ->
-                        database.setSourcePath(task.sourceId, task.tempPath)
+                        database.setSourcePath(task.sourceId, effectiveTempPath)
                     DownloadTaskKind.SUBTITLE ->
-                        task.mediaStreamId?.let { database.setMediaStreamPath(it, task.tempPath) }
+                        task.mediaStreamId?.let { database.setMediaStreamPath(it, effectiveTempPath) }
                 }
             }
-            val now = System.currentTimeMillis()
             database.setDownloadTaskEncryption(
                 id = task.id,
                 isEncrypted = false,

@@ -19,7 +19,9 @@ import dagger.assisted.AssistedInject
 import dev.jdtech.jellyfin.core.R as CoreR
 import dev.jdtech.jellyfin.database.ServerDatabaseDao
 import dev.jdtech.jellyfin.downloads.ActiveDownloadRegistry
+import dev.jdtech.jellyfin.downloads.DownloadFileAccess
 import dev.jdtech.jellyfin.downloads.DownloadStagingPaths
+import dev.jdtech.jellyfin.downloads.DownloadStorageManager
 import dev.jdtech.jellyfin.models.DownloadTaskDto
 import dev.jdtech.jellyfin.models.DownloadTaskKind
 import dev.jdtech.jellyfin.network.SafeUrlBlockedException
@@ -186,8 +188,40 @@ constructor(
                 return@withContext Result.retry()
             }
 
-            val finalFile = File(task.finalPath)
-            val stagingParent = stagingFile.parentFile
+            var effectiveFinalPath = task.finalPath
+            var effectiveStagingFile = stagingFile
+            var finalFile = File(effectiveFinalPath)
+            if (!DownloadFileAccess.isWritableOrAvailable(finalFile) ||
+                (!encryptPrimary && !DownloadFileAccess.isWritableOrAvailable(effectiveStagingFile))
+            ) {
+                val resolvedFinal = DownloadFileAccess.resolveAvailableFinalFile(finalFile)
+                val resolvedTempPath = "${resolvedFinal.absolutePath}${DownloadStorageManager.DOWNLOAD_TEMP_SUFFIX}"
+                val now = System.currentTimeMillis()
+                Timber.w(
+                    "Resumable worker reallocating blocked download path taskId=%s oldFinal=%s newFinal=%s",
+                    taskId,
+                    effectiveFinalPath,
+                    resolvedFinal.absolutePath,
+                )
+                database.updateDownloadTaskPaths(
+                    id = taskId,
+                    tempPath = resolvedTempPath,
+                    finalPath = resolvedFinal.absolutePath,
+                    updatedAt = now,
+                )
+                when (task.kind) {
+                    DownloadTaskKind.PRIMARY -> database.setSourcePath(task.sourceId, resolvedTempPath)
+                    DownloadTaskKind.SUBTITLE -> task.mediaStreamId?.let {
+                        database.setMediaStreamPath(it, resolvedTempPath)
+                    }
+                }
+                effectiveFinalPath = resolvedFinal.absolutePath
+                finalFile = resolvedFinal
+                if (!encryptPrimary) {
+                    effectiveStagingFile = File(resolvedTempPath)
+                }
+            }
+            val stagingParent = effectiveStagingFile.parentFile
             if (stagingParent != null && !stagingParent.exists() && !stagingParent.mkdirs()) {
                 Timber.e("Resumable worker failed to create staging dir taskId=%s dir=%s", taskId, stagingParent.path)
                 markFailed(taskId, task.bytesDownloaded, task.totalBytes, task.eTag, task.lastModified, "Failed to create download directory")
@@ -201,12 +235,12 @@ constructor(
             }
 
             val isTranscoded =
-                task.finalPath.endsWith("_transcoded.mp4", ignoreCase = true) ||
+                effectiveFinalPath.endsWith("_transcoded.mp4", ignoreCase = true) ||
                     task.requestUrl.contains("Static=false", ignoreCase = true)
             val existingBytes = if (isTranscoded) {
                 0L
             } else {
-                stagingFile.takeIf(File::exists)?.length() ?: 0L
+                effectiveStagingFile.takeIf(File::exists)?.length() ?: 0L
             }
 
             // Pre-check free space before opening a network connection.
@@ -283,7 +317,7 @@ constructor(
 
             try {
                 if (isLocked()) {
-                    pauseForLock(taskId, task, stagingFile, encryptPrimary)
+                    pauseForLock(taskId, task, effectiveStagingFile, encryptPrimary)
                     return@withContext Result.failure()
                 }
                 if (isStopped || !isSessionStillValid(expectedSessionEpoch, activeServerId, activeUserId)) {
@@ -309,7 +343,7 @@ constructor(
                         return@withContext Result.failure()
                     } catch (e: IOException) {
                         if (isLocked()) {
-                            pauseForLock(taskId, task, stagingFile, encryptPrimary)
+                            pauseForLock(taskId, task, effectiveStagingFile, encryptPrimary)
                             return@withContext Result.failure()
                         }
                         if (isStopped || call.isCanceled() || !isSessionStillValid(expectedSessionEpoch, activeServerId, activeUserId)) {
@@ -321,7 +355,7 @@ constructor(
                         return@withContext Result.retry()
                     } catch (e: Exception) {
                         if (isLocked()) {
-                            pauseForLock(taskId, task, stagingFile, encryptPrimary)
+                            pauseForLock(taskId, task, effectiveStagingFile, encryptPrimary)
                             return@withContext Result.failure()
                         }
                         if (isStopped || !isSessionStillValid(expectedSessionEpoch, activeServerId, activeUserId)) {
@@ -344,12 +378,12 @@ constructor(
                     )
                     when {
                         httpResponse.code == 416 -> {
-                            if (stagingFile.exists() && stagingFile.length() > 0L) {
+                            if (effectiveStagingFile.exists() && effectiveStagingFile.length() > 0L) {
                                 // Ensure task is STATUS_RUNNING so @Transaction finalizeCompletedDownload succeeds
                                 updateTask(
                                     taskId = taskId,
-                                    bytesDownloaded = stagingFile.length(),
-                                    totalBytes = task.totalBytes ?: stagingFile.length(),
+                                    bytesDownloaded = effectiveStagingFile.length(),
+                                    totalBytes = task.totalBytes ?: effectiveStagingFile.length(),
                                     eTag = task.eTag,
                                     lastModified = task.lastModified,
                                     status = DownloadManager.STATUS_RUNNING,
@@ -359,9 +393,9 @@ constructor(
                                 return@withContext if (
                                     finalizeSuccess(
                                         taskId = taskId,
-                                        stagingFile = stagingFile,
-                                        finalPath = task.finalPath,
-                                        bytesDownloaded = stagingFile.length(),
+                                        stagingFile = effectiveStagingFile,
+                                        finalPath = effectiveFinalPath,
+                                        bytesDownloaded = effectiveStagingFile.length(),
                                         eTag = task.eTag,
                                         lastModified = task.lastModified,
                                         encryptPrimary = encryptPrimary,
@@ -392,8 +426,8 @@ constructor(
                     }
 
                     val append = existingBytes > 0L && httpResponse.code == 206 && !isTranscoded
-                    if (!append && existingBytes > 0L && stagingFile.exists()) {
-                        stagingFile.delete()
+                    if (!append && existingBytes > 0L && effectiveStagingFile.exists()) {
+                        effectiveStagingFile.delete()
                         if (!encryptPrimary) {
                             database.setDownloadTaskEncryption(
                                 id = taskId,
@@ -417,7 +451,7 @@ constructor(
                     var downloadedBytes = if (append) existingBytes else 0L
 
                     try {
-                        RandomAccessFile(stagingFile, "rw").use { output ->
+                        RandomAccessFile(effectiveStagingFile, "rw").use { output ->
                             if (append) {
                                 output.seek(existingBytes)
                             } else {
@@ -441,7 +475,7 @@ constructor(
 
                                 while (true) {
                                     if (isLocked()) {
-                                        pauseForLock(taskId, task.copy(bytesDownloaded = downloadedBytes, totalBytes = totalBytes, eTag = eTag, lastModified = lastModified), stagingFile, encryptPrimary)
+                                        pauseForLock(taskId, task.copy(bytesDownloaded = downloadedBytes, totalBytes = totalBytes, eTag = eTag, lastModified = lastModified), effectiveStagingFile, encryptPrimary)
                                         return@withContext Result.failure()
                                     }
                                     if (isStopped || !isSessionStillValid(expectedSessionEpoch, activeServerId, activeUserId)) {
@@ -486,7 +520,7 @@ constructor(
                         }
 
                         if (isLocked()) {
-                            pauseForLock(taskId, task.copy(bytesDownloaded = downloadedBytes, totalBytes = totalBytes, eTag = eTag, lastModified = lastModified), stagingFile, encryptPrimary)
+                            pauseForLock(taskId, task.copy(bytesDownloaded = downloadedBytes, totalBytes = totalBytes, eTag = eTag, lastModified = lastModified), effectiveStagingFile, encryptPrimary)
                             return@withContext Result.failure()
                         }
                         if (isStopped || !isSessionStillValid(expectedSessionEpoch, activeServerId, activeUserId)) {
@@ -506,8 +540,8 @@ constructor(
                         return@withContext if (
                             finalizeSuccess(
                                 taskId = taskId,
-                                stagingFile = stagingFile,
-                                finalPath = task.finalPath,
+                                stagingFile = effectiveStagingFile,
+                                finalPath = effectiveFinalPath,
                                 bytesDownloaded = downloadedBytes,
                                 eTag = eTag,
                                 lastModified = lastModified,
@@ -523,7 +557,7 @@ constructor(
                         }
                     } catch (e: CancellationException) {
                         if (isLocked()) {
-                            pauseForLock(taskId, task.copy(bytesDownloaded = downloadedBytes, totalBytes = totalBytes, eTag = eTag, lastModified = lastModified), stagingFile, encryptPrimary)
+                            pauseForLock(taskId, task.copy(bytesDownloaded = downloadedBytes, totalBytes = totalBytes, eTag = eTag, lastModified = lastModified), effectiveStagingFile, encryptPrimary)
                         } else if (!isSessionStillValid(expectedSessionEpoch, activeServerId, activeUserId) || isStopped) {
                             updateTask(
                                 taskId = taskId,
@@ -539,7 +573,7 @@ constructor(
                         throw e
                     } catch (e: IOException) {
                         if (isLocked()) {
-                            pauseForLock(taskId, task.copy(bytesDownloaded = downloadedBytes, totalBytes = totalBytes, eTag = eTag, lastModified = lastModified), stagingFile, encryptPrimary)
+                            pauseForLock(taskId, task.copy(bytesDownloaded = downloadedBytes, totalBytes = totalBytes, eTag = eTag, lastModified = lastModified), effectiveStagingFile, encryptPrimary)
                             return@withContext Result.failure()
                         }
                         if (isStopped || call.isCanceled() || !isSessionStillValid(expectedSessionEpoch, activeServerId, activeUserId)) {
@@ -664,7 +698,14 @@ constructor(
                     updatedAt = now,
                 )
 
-                if (!ResumableDownloadFileOps.replaceFile(encTmp, finalFile)) {
+                val committedFile =
+                    ResumableDownloadFileOps.replaceFileWithFallback(encTmp, finalFile) { blocked ->
+                        DownloadFileAccess.resolveAvailableFinalFile(blocked) { candidate ->
+                            candidate.absolutePath != blocked.absolutePath &&
+                                DownloadFileAccess.isWritableOrAvailable(candidate)
+                        }
+                    }
+                if (committedFile == null) {
                     database.setDownloadTaskEncryption(
                         id = taskId,
                         isEncrypted = false,
@@ -675,7 +716,18 @@ constructor(
                     return@withLock false
                 }
 
-                val finalizedSize = finalFile.length().takeIf { it > 0L } ?: bytesDownloaded
+                val committedPath = committedFile.absolutePath
+                val commitTime = System.currentTimeMillis()
+                if (committedPath != finalPath) {
+                    database.updateDownloadTaskPaths(
+                        id = taskId,
+                        tempPath = "$committedPath${DownloadStorageManager.DOWNLOAD_TEMP_SUFFIX}",
+                        finalPath = committedPath,
+                        updatedAt = commitTime,
+                    )
+                }
+
+                val finalizedSize = committedFile.length().takeIf { it > 0L } ?: bytesDownloaded
                 val finalizedRow = database.finalizeCompletedDownload(
                     id = taskId,
                     bytesDownloaded = finalizedSize,
@@ -684,14 +736,14 @@ constructor(
                     lastModified = lastModified,
                     isEncrypted = true,
                     encryptionIv = ivBase64,
-                    updatedAt = System.currentTimeMillis(),
+                    updatedAt = commitTime,
                 )
                 if (!finalizedRow) {
-                    finalFile.delete()
+                    committedFile.delete()
                     return@withLock false
                 }
 
-                database.setSourcePath(task.sourceId, finalPath)
+                database.setSourcePath(task.sourceId, committedPath)
                 database.clearSourceDownloadId(task.sourceId)
                 stagingFile.delete()
                 true
@@ -721,13 +773,31 @@ constructor(
                 updatedAt = System.currentTimeMillis(),
             )
 
-            if (!ResumableDownloadFileOps.replaceFile(stagingFile, finalFile)) {
+            val committedFile =
+                ResumableDownloadFileOps.replaceFileWithFallback(stagingFile, finalFile) { blocked ->
+                    DownloadFileAccess.resolveAvailableFinalFile(blocked) { candidate ->
+                        candidate.absolutePath != blocked.absolutePath &&
+                            DownloadFileAccess.isWritableOrAvailable(candidate)
+                    }
+                }
+            if (committedFile == null) {
                 Timber.e("Resumable worker failed final move taskId=%s final=%s", taskId, finalPath)
                 markFailed(taskId, bytesDownloaded, task.totalBytes, eTag, lastModified, "Failed to finalize download")
                 return@withLock false
             }
 
-            val finalizedSize = finalFile.length().takeIf { it > 0L } ?: bytesDownloaded
+            val committedPath = committedFile.absolutePath
+            val commitTime = System.currentTimeMillis()
+            if (committedPath != finalPath) {
+                database.updateDownloadTaskPaths(
+                    id = taskId,
+                    tempPath = "$committedPath${DownloadStorageManager.DOWNLOAD_TEMP_SUFFIX}",
+                    finalPath = committedPath,
+                    updatedAt = commitTime,
+                )
+            }
+
+            val finalizedSize = committedFile.length().takeIf { it > 0L } ?: bytesDownloaded
             val finalizedRow = database.finalizeCompletedDownload(
                 id = taskId,
                 bytesDownloaded = finalizedSize,
@@ -736,22 +806,22 @@ constructor(
                 lastModified = lastModified,
                 isEncrypted = false,
                 encryptionIv = null,
-                updatedAt = System.currentTimeMillis(),
+                updatedAt = commitTime,
             )
             if (!finalizedRow) {
-                finalFile.delete()
+                committedFile.delete()
                 return@withLock false
             }
 
             when (task.kind) {
                 DownloadTaskKind.PRIMARY -> {
-                    database.setSourcePath(task.sourceId, finalPath)
+                    database.setSourcePath(task.sourceId, committedPath)
                     database.clearSourceDownloadId(task.sourceId)
                 }
                 DownloadTaskKind.SUBTITLE -> {
                     val mediaStreamId = task.mediaStreamId
                     if (mediaStreamId != null) {
-                        database.setMediaStreamPath(mediaStreamId, finalPath)
+                        database.setMediaStreamPath(mediaStreamId, committedPath)
                         database.clearMediaStreamDownloadId(mediaStreamId)
                     }
                 }

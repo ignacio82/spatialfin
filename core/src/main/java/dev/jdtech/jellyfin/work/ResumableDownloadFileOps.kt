@@ -34,25 +34,67 @@ internal object ResumableDownloadFileOps {
      * `false` is returned, leaving [finalFile] untouched.
      */
     fun replaceFile(replacementFile: File, finalFile: File): Boolean =
+        if (moveFile(replacementFile, finalFile)) {
+            true
+        } else {
+            replacementFile.delete()
+            false
+        }
+
+    /**
+     * Move [replacementFile] to [preferredFinalFile]; if overwriting fails while
+     * [preferredFinalFile] already exists (e.g. Scoped Storage `EPERM` when an
+     * existing file in `Download/SpatialFin` belongs to another package or prior
+     * installation), retry into a collision-free sibling returned by
+     * [resolveFallback] before giving up and deleting [replacementFile].
+     *
+     * Returns the destination [File] that received [replacementFile], or `null`
+     * on failure.
+     */
+    fun replaceFileWithFallback(
+        replacementFile: File,
+        preferredFinalFile: File,
+        resolveFallback: (File) -> File,
+    ): File? {
+        if (moveFile(replacementFile, preferredFinalFile)) {
+            return preferredFinalFile
+        }
+        if (preferredFinalFile.exists() && replacementFile.exists()) {
+            val fallbackFile = resolveFallback(preferredFinalFile)
+            if (fallbackFile.absolutePath != preferredFinalFile.absolutePath &&
+                moveFile(replacementFile, fallbackFile)
+            ) {
+                Timber.w(
+                    "replaceFileWithFallback: destination %s was blocked; finalized to %s",
+                    preferredFinalFile,
+                    fallbackFile,
+                )
+                return fallbackFile
+            }
+        }
+        replacementFile.delete()
+        return null
+    }
+
+    private fun moveFile(sourceFile: File, targetFile: File): Boolean =
         try {
             try {
                 Files.move(
-                    replacementFile.toPath(),
-                    finalFile.toPath(),
+                    sourceFile.toPath(),
+                    targetFile.toPath(),
                     StandardCopyOption.ATOMIC_MOVE,
                     StandardCopyOption.REPLACE_EXISTING,
                 )
             } catch (_: AtomicMoveNotSupportedException) {
                 Files.move(
-                    replacementFile.toPath(),
-                    finalFile.toPath(),
+                    sourceFile.toPath(),
+                    targetFile.toPath(),
                     StandardCopyOption.REPLACE_EXISTING,
                 )
             }
             true
         } catch (e: Exception) {
-            Timber.e(e, "replaceFile: failed moving %s -> %s", replacementFile, finalFile)
-            replacementFile.delete()
+            Timber.e(e, "replaceFile: failed moving %s -> %s", sourceFile, targetFile)
             false
         }
 

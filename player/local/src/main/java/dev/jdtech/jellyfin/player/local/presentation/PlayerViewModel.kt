@@ -3226,6 +3226,8 @@ internal fun playbackErrorMessageRes(errorCode: Int): Int = when (errorCode) {
     PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
     ->
         R.string.player_error_decode_unsupported
+    PlaybackException.ERROR_CODE_IO_NO_PERMISSION ->
+        R.string.player_error_no_permission
     PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
     PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
