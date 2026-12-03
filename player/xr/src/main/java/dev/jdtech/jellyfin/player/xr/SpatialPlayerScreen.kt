@@ -678,9 +678,7 @@ fun SpatialPlayerScreen(
             player.playbackState,
             libass.useLibass,
         )
-        if (viewModel.appPreferences.isMainProcess) {
-            viewModel.updatePlaybackProgress()
-        }
+        viewModel.capturePlaybackSnapshot()
         libass.reset()
         Timber.tag("SplitAvPauseTrace").w("pause source=requestExit")
         runCatching { player.pause() }

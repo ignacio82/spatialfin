@@ -607,6 +607,7 @@ class XrPlayerActivity : AppCompatActivity() {
             .setTrackSelector(trackSelector)
             .setSeekBackIncrementMs(viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekBackInc))
             .setSeekForwardIncrementMs(viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekForwardInc))
+            .setPauseAtEndOfMediaItems(true)
             .build()
         
         Timber.d("XrPlayer: step 1 — calling replacePlayer (libassRenderer=%b)", libassRenderer != null)
@@ -914,6 +915,7 @@ class XrPlayerActivity : AppCompatActivity() {
             isFinishing,
         )
         super.onPause()
+        viewModel.capturePlaybackSnapshot()
         if (isFinishing) {
             viewModel.prepareForProcessTermination()
         } else if (viewModel.appPreferences.isMainProcess) {
@@ -935,6 +937,7 @@ class XrPlayerActivity : AppCompatActivity() {
             finishRequested,
         )
         super.onStop()
+        viewModel.capturePlaybackSnapshot()
         sessionRegistered = false
         bindTimeoutJob?.cancel()
         bindTimeoutJob = null
@@ -1043,9 +1046,7 @@ class XrPlayerActivity : AppCompatActivity() {
             viewModel.player.playbackState,
             libassRenderer != null,
         )
-        if (viewModel.appPreferences.isMainProcess) {
-            runCatching { viewModel.updatePlaybackProgress() }
-        }
+        viewModel.capturePlaybackSnapshot()
         // Do not force XR teardown before finish(). SpatialPlayerScreen.onDispose() already
         // detaches the SurfaceEntity, and preemptive home-space/surface work has proven
         // crash-prone on device during player shutdown.

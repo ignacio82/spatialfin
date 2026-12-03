@@ -102,4 +102,69 @@ class SmartJellyfinRepositoryTest {
         coVerify(exactly = 0) { online.getResumeItems() }
         coVerify(exactly = 1) { offline.getResumeItems() }
     }
+
+    @Test
+    fun `online write does not mirror to offline repository and poison toBeSynced`() = runTest {
+        val online = mockk<JellyfinRepositoryImpl>(relaxed = true)
+        val offline = mockk<JellyfinRepositoryOfflineImpl>(relaxed = true)
+        val monitor = mockk<ServerConnectionMonitor>(relaxed = true)
+        val jellyfinApi = mockk<JellyfinApi>(relaxed = true)
+        val coordinator = mockk<SessionActivationCoordinator>(relaxed = true)
+
+        val userId = UUID.randomUUID()
+        val itemId = UUID.randomUUID()
+        every { coordinator.sessionEpoch } returns AtomicLong(5L)
+        every { coordinator.isActivating } returns AtomicBoolean(false)
+        every { monitor.shouldUseOfflineRepository() } returns false
+        every { jellyfinApi.userId } returns userId
+        every { jellyfinApi.api.accessToken } returns "tok-1"
+
+        val smart = SmartJellyfinRepository(
+            onlineRepository = online,
+            offlineRepository = offline,
+            connectionMonitor = monitor,
+            jellyfinApi = jellyfinApi,
+            sessionActivationCoordinator = coordinator,
+        )
+
+        smart.postPlaybackProgress(itemId, 120_000_000L, false)
+        smart.postPlaybackStop(itemId, 600_000_000L, 100, true)
+
+        coVerify(exactly = 1) { online.postPlaybackProgress(itemId, 120_000_000L, false) }
+        coVerify(exactly = 1) { online.postPlaybackStop(itemId, 600_000_000L, 100, true) }
+        coVerify(exactly = 0) { offline.postPlaybackProgress(any(), any(), any()) }
+        coVerify(exactly = 0) { offline.postPlaybackStop(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `write falls back to offline repository on connection failure`() = runTest {
+        val online = mockk<JellyfinRepositoryImpl>(relaxed = true)
+        val offline = mockk<JellyfinRepositoryOfflineImpl>(relaxed = true)
+        val monitor = mockk<ServerConnectionMonitor>(relaxed = true)
+        val jellyfinApi = mockk<JellyfinApi>(relaxed = true)
+        val coordinator = mockk<SessionActivationCoordinator>(relaxed = true)
+
+        val userId = UUID.randomUUID()
+        val itemId = UUID.randomUUID()
+        every { coordinator.sessionEpoch } returns AtomicLong(5L)
+        every { coordinator.isActivating } returns AtomicBoolean(false)
+        every { monitor.shouldUseOfflineRepository() } returns false
+        every { monitor.isConnectionFailure(any()) } returns true
+        every { jellyfinApi.userId } returns userId
+        every { jellyfinApi.api.accessToken } returns "tok-1"
+        coEvery { online.postPlaybackStop(any(), any(), any(), any()) } throws IOException("Offline")
+
+        val smart = SmartJellyfinRepository(
+            onlineRepository = online,
+            offlineRepository = offline,
+            connectionMonitor = monitor,
+            jellyfinApi = jellyfinApi,
+            sessionActivationCoordinator = coordinator,
+        )
+
+        smart.postPlaybackStop(itemId, 600_000_000L, 100, true)
+
+        coVerify(exactly = 1) { offline.postPlaybackStop(itemId, 600_000_000L, 100, true) }
+        verify(exactly = 1) { monitor.markServerInaccessible(expectedEpoch = 5L) }
+    }
 }

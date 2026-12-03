@@ -55,7 +55,7 @@ class EpisodeDownloadHygieneCoordinator(
         userId: UUID?,
         sessionEpoch: Long,
     ) {
-        val isWatched = playedPercentage > 90 || markedPlayed
+        val isWatched = playedPercentage >= 90 || markedPlayed
         if (!isWatched) return
 
         val autoDelete = appPreferences.getValue(appPreferences.autoDeleteWatchedDownloads)

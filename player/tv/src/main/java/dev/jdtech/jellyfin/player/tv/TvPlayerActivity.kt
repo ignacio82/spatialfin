@@ -606,7 +606,12 @@ class TvPlayerActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         if (isInPictureInPictureMode) return
-        viewModel.updatePlaybackProgress()
+        viewModel.capturePlaybackSnapshot()
+        if (isFinishing) {
+            viewModel.prepareForProcessTermination()
+        } else {
+            viewModel.updatePlaybackProgress()
+        }
     }
 
     override fun onStop() {
@@ -749,6 +754,7 @@ class TvPlayerActivity : AppCompatActivity() {
                 .setAudioAttributes(audioAttributes, false)
                 .setSeekBackIncrementMs(viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekBackInc))
                 .setSeekForwardIncrementMs(viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekForwardInc))
+                .setPauseAtEndOfMediaItems(true)
                 .build()
         splitAvAdapter?.let { prev ->
             SplitAvVideoBridge.unbind(prev)

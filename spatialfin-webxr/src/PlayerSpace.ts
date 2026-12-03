@@ -5,6 +5,7 @@ import {
   fetchItem,
   fetchPlaybackInfo,
   resolveJellyfinRequestUrl,
+  toggleItemPlayed,
   type JellyfinItem,
   type JellyfinMediaStream,
   type JellyfinPlaybackInfo,
@@ -499,6 +500,7 @@ export class PlayerSpace extends xb.Script {
   private audioSourceNode: MediaElementAudioSourceNode | null = null;
   private spatialPannerNodes: PannerNode[] = [];
   private playbackStartedReported = false;
+  private playbackStoppedReported = false;
 
   constructor(item: JellyfinItem) {
     super();
@@ -748,6 +750,7 @@ export class PlayerSpace extends xb.Script {
     this.setStatus(`Spatial Playback · ${this.playbackSpeed.toFixed(2).replace(/\.00$/, '')}×`);
     this.controlsHideAt = performance.now() + CONTROLS_AUTO_HIDE_MS;
     this.subtitleRenderer?.setPaused(false, this.videoElement?.currentTime ?? 0);
+    this.playbackStoppedReported = false;
     if (!this.playbackStartedReported) {
       this.playbackStartedReported = true;
       void this.reportPlaybackLifecycle('/Sessions/Playing');
@@ -761,8 +764,22 @@ export class PlayerSpace extends xb.Script {
     this.setStatus('Paused');
     this.subtitleRenderer?.setPaused(true, this.videoElement?.currentTime ?? 0);
     this.revealControls('paused');
-    void this.reportProgress(true);
+    if (!this.videoElement?.ended && !this.playbackStoppedReported) {
+      void this.reportProgress(true);
+    }
     syncPlayCoordinator.reportPlaybackEvent('Pause', (this.videoElement?.currentTime ?? 0) * 10_000_000);
+  };
+
+  private readonly handleVideoEnded = () => {
+    if (this.disposed) return;
+    this.isPlaying = false;
+    this.setStatus('Finished');
+    this.subtitleRenderer?.setPaused(true, this.videoElement?.currentTime ?? 0);
+    this.revealControls('ended');
+    if (this.playbackStartedReported && !this.playbackStoppedReported) {
+      this.playbackStoppedReported = true;
+      void this.reportPlaybackStoppedAndWatched(true, false);
+    }
   };
 
   private readonly handleVideoError = () => {
@@ -800,6 +817,7 @@ export class PlayerSpace extends xb.Script {
     if (!video) return;
     video.addEventListener('play', this.handleVideoPlay);
     video.addEventListener('pause', this.handleVideoPause);
+    video.addEventListener('ended', this.handleVideoEnded);
     video.addEventListener('seeked', this.handleVideoSeeked);
     video.addEventListener('error', this.handleVideoError);
     video.addEventListener('loadedmetadata', this.handleLoadedMetadata);
@@ -1813,6 +1831,21 @@ export class PlayerSpace extends xb.Script {
     };
   }
 
+  private async reportPlaybackStoppedAndWatched(reachedEnd: boolean, keepalive = false) {
+    const video = this.videoElement;
+    const duration = video?.duration && Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    const currentTime = video?.currentTime ?? 0;
+    const shouldMarkPlayed = reachedEnd || (duration > 0 && currentTime / duration >= 0.9);
+    await this.reportPlaybackLifecycle('/Sessions/Playing/Stopped', keepalive);
+    if (shouldMarkPlayed && this.item?.Id) {
+      try {
+        await toggleItemPlayed(this.item.Id, true);
+      } catch (error) {
+        if (!this.disposed) console.warn('Failed to mark item as played on playback end:', error);
+      }
+    }
+  }
+
   private async reportPlaybackLifecycle(path: string, keepalive = false) {
     const server = getServerUrl();
     if (!server) return;
@@ -1877,7 +1910,10 @@ export class PlayerSpace extends xb.Script {
     this.lifecycleGeneration++;
     syncPlayCoordinator.setHost(null);
     window.clearInterval(this.progressInterval ?? undefined);
-    if (this.playbackStartedReported) void this.reportPlaybackLifecycle('/Sessions/Playing/Stopped', true);
+    if (this.playbackStartedReported && !this.playbackStoppedReported) {
+      this.playbackStoppedReported = true;
+      void this.reportPlaybackStoppedAndWatched(Boolean(this.videoElement?.ended), true);
+    }
     this.isPlaying = false;
     if (this.progressInterval !== null) window.clearInterval(this.progressInterval);
     if (this.aiResetTimeout !== null) window.clearTimeout(this.aiResetTimeout);
@@ -1913,6 +1949,7 @@ export class PlayerSpace extends xb.Script {
     if (video) {
       video.removeEventListener('play', this.handleVideoPlay);
       video.removeEventListener('pause', this.handleVideoPause);
+      video.removeEventListener('ended', this.handleVideoEnded);
       video.removeEventListener('seeked', this.handleVideoSeeked);
       video.removeEventListener('error', this.handleVideoError);
       video.removeEventListener('loadedmetadata', this.handleLoadedMetadata);

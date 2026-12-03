@@ -699,6 +699,7 @@ class PlaylistManager @Inject internal constructor(
             mediaSourceId = mediaSource.id,
             mediaSourceUri = mediaSource.path,
             playbackPosition = playbackPosition,
+            runtimeMs = (runtimeTicks / 10_000L).coerceAtLeast(0L),
             parentIndexNumber = if (this is SpatialFinEpisode) parentIndexNumber else null,
             indexNumber = if (this is SpatialFinEpisode) indexNumber else null,
             indexNumberEnd = if (this is SpatialFinEpisode) indexNumberEnd else null,

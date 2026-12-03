@@ -290,6 +290,7 @@ class MultitaskPlayerActivity : AppCompatActivity() {
             .setAudioAttributes(audioAttributes, true)
             .setSeekBackIncrementMs(viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekBackInc))
             .setSeekForwardIncrementMs(viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekForwardInc))
+            .setPauseAtEndOfMediaItems(true)
             .build()
 
         viewModel.replacePlayer(player)
@@ -395,7 +396,12 @@ class MultitaskPlayerActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        viewModel.updatePlaybackProgress()
+        viewModel.capturePlaybackSnapshot()
+        if (isFinishing) {
+            viewModel.prepareForProcessTermination()
+        } else {
+            viewModel.updatePlaybackProgress()
+        }
     }
 
     override fun onStop() {
@@ -431,10 +437,15 @@ private fun MultitaskControllerOverlay(
     var isPlaying by remember { mutableStateOf(player.isPlaying) }
 
     LaunchedEffect(player) {
+        var tick = 0
         while (true) {
             currentPosition = player.currentPosition
             duration = player.duration.coerceAtLeast(0L)
             isPlaying = player.isPlaying
+            if (isPlaying && tick % 2 == 0) {
+                viewModel.updateCurrentSegment()
+            }
+            tick++
             delay(500L)
         }
     }

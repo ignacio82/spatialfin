@@ -1365,7 +1365,7 @@ class JellyfinRepositoryImpl(
     override suspend fun postPlaybackStart(itemId: UUID) {
         Timber.d("Sending start $itemId")
         withContext(Dispatchers.IO) {
-            jellyfinApi.sessionApi.reportPlaybackStart(
+            apiClient.sessionApi.reportPlaybackStart(
                 PlaybackStartInfo(
                     itemId = itemId,
                     canSeek = true,
@@ -1385,11 +1385,18 @@ class JellyfinRepositoryImpl(
         playedPercentage: Int,
         markedPlayed: Boolean,
     ) {
-        Timber.d("Sending stop $itemId")
+        Timber.d(
+            "Sending stop %s (positionTicks=%d, playedPercentage=%d, markedPlayed=%b)",
+            itemId,
+            positionTicks,
+            playedPercentage,
+            markedPlayed,
+        )
         withContext(Dispatchers.IO) {
             val activeUserId = snapshotUserId() ?: return@withContext
+            val shouldMarkPlayed = markedPlayed || playedPercentage >= 90
             when {
-                markedPlayed -> {
+                shouldMarkPlayed -> {
                     database.setPlaybackPositionTicks(itemId, activeUserId, 0)
                     database.setPlayed(activeUserId, itemId, true)
                 }
@@ -1397,23 +1404,39 @@ class JellyfinRepositoryImpl(
                     database.setPlaybackPositionTicks(itemId, activeUserId, 0)
                     database.setPlayed(activeUserId, itemId, false)
                 }
-                playedPercentage > 90 -> {
-                    database.setPlaybackPositionTicks(itemId, activeUserId, 0)
-                    database.setPlayed(activeUserId, itemId, true)
-                }
                 else -> {
                     database.setPlaybackPositionTicks(itemId, activeUserId, positionTicks)
                     database.setPlayed(activeUserId, itemId, false)
                 }
             }
+            var syncFailed = false
             try {
                 apiClient.sessionApi.reportPlaybackStopped(
                     PlaybackStopInfo(itemId = itemId, positionTicks = positionTicks, failed = false)
                 )
             } catch (e: Exception) {
+                Timber.w(e, "reportPlaybackStopped failed for %s", itemId)
                 if (!isUnrecoverableItemUserDataError(e)) {
-                    database.setUserDataToBeSynced(activeUserId, itemId, true)
+                    syncFailed = true
                 }
+            }
+            // Authoritatively mark the item played on the server when the item reached the end,
+            // crossed the >= 90% watched threshold, or entered an outro segment. This prevents
+            // server/container duration drift, outro exits below MaxResumePct, or killed in-flight
+            // markAsPlayed calls in :xrplayer from leaving finished videos unwatched or in
+            // Continue Watching.
+            if (shouldMarkPlayed) {
+                try {
+                    apiClient.userDataApi.markPlayedItem(itemId)
+                } catch (e: Exception) {
+                    Timber.w(e, "markPlayedItem after playback stop failed for %s", itemId)
+                    if (!isUnrecoverableItemUserDataError(e)) {
+                        syncFailed = true
+                    }
+                }
+            }
+            if (syncFailed) {
+                database.setUserDataToBeSynced(activeUserId, itemId, true)
             }
         }
     }
@@ -1480,6 +1503,7 @@ class JellyfinRepositoryImpl(
         withContext(Dispatchers.IO) {
             val activeUserId = snapshotUserId() ?: return@withContext
             database.setPlayed(activeUserId, itemId, true)
+            database.setPlaybackPositionTicks(itemId, activeUserId, 0)
             try {
                 apiClient.userDataApi.markPlayedItem(itemId)
             } catch (e: Exception) {

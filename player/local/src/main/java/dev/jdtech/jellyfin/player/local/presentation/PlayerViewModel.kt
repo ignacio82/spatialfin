@@ -437,8 +437,25 @@ constructor(
 
     // Items already auto-marked as played this session (e.g. on outro entry). Stops
     // postPlaybackStop from downgrading the played flag if the user exits during the
-    // outro before the >90% threshold.
+    // outro before the >=90% threshold.
     private val sessionMarkedPlayedItemIds: MutableSet<UUID> = mutableSetOf()
+
+    /**
+     * Tracks the currently playing media item's last known valid position/duration so stop
+     * reporting still works if ExoPlayer resets `duration` to `C.TIME_UNSET` (e.g. after
+     * `player.stop()`), and deduplicates stop reports across `onPlayWhenReadyChanged`,
+     * `STATE_ENDED`, `onMediaItemTransition`, `skipToNextItem`, and `prepareForProcessTermination`.
+     */
+    internal data class ActivePlaybackSnapshot(
+        val mediaId: String,
+        val item: PlayerItem,
+        var lastPositionMs: Long,
+        var lastDurationMs: Long,
+        var stopReported: Boolean = false,
+    )
+
+    @Volatile
+    private var activePlaybackSnapshot: ActivePlaybackSnapshot? = null
 
     // Segments preferences
     var segmentsSkipButton: Boolean = false
@@ -670,7 +687,161 @@ constructor(
     }
 
     /**
-     * Synchronous, idempotent termination hook invoked from `XrPlayerActivity.onPause()` when
+     * Captures the latest known valid position and duration for the active item so stop
+     * reporting remains accurate even if `player.stop()` clears ExoPlayer's timeline.
+     */
+    fun capturePlaybackSnapshot() {
+        capturePlaybackSnapshotInternal()
+    }
+
+    internal fun capturePlaybackSnapshotInternal(): ActivePlaybackSnapshot? {
+        val mediaId = player.currentMediaItem?.mediaId
+        val item = currentPlayerItem()
+        if (mediaId != null && item != null) {
+            val rawPos = player.currentPosition.coerceAtLeast(0L)
+            val rawDur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+            val existing = activePlaybackSnapshot
+            if (existing != null && existing.mediaId == mediaId) {
+                if (rawPos > 0L || player.playbackState == Player.STATE_READY) {
+                    existing.lastPositionMs = rawPos
+                }
+                if (rawDur > 0L) {
+                    existing.lastDurationMs = rawDur
+                } else if (existing.lastDurationMs <= 0L && item.runtimeMs > 0L) {
+                    existing.lastDurationMs = item.runtimeMs
+                }
+                return existing
+            }
+            val created = ActivePlaybackSnapshot(
+                mediaId = mediaId,
+                item = item,
+                lastPositionMs = rawPos,
+                lastDurationMs = if (rawDur > 0L) rawDur else item.runtimeMs.coerceAtLeast(0L),
+            )
+            activePlaybackSnapshot = created
+            return created
+        }
+        return activePlaybackSnapshot
+    }
+
+    internal fun reportPlaybackStoppedForCurrent(reachedEnd: Boolean): Boolean {
+        val snapshot = capturePlaybackSnapshotInternal() ?: return false
+        return reportPlaybackStoppedForSnapshot(snapshot = snapshot, reachedEnd = reachedEnd)
+    }
+
+    internal fun reportPlaybackStoppedForSnapshot(
+        snapshot: ActivePlaybackSnapshot,
+        reachedEnd: Boolean,
+        positionOverrideMs: Long? = null,
+        durationOverrideMs: Long? = null,
+    ): Boolean {
+        if (_forceClosed.value || isMainProcessLocked()) return false
+        if (snapshot.stopReported) return false
+
+        val effectiveDurationMs =
+            durationOverrideMs?.takeIf { it > 0L }
+                ?: snapshot.lastDurationMs.takeIf { it > 0L }
+                ?: snapshot.item.runtimeMs.takeIf { it > 0L }
+                ?: 0L
+        val effectivePositionMs =
+            if (reachedEnd && effectiveDurationMs > 0L) {
+                effectiveDurationMs
+            } else {
+                (positionOverrideMs ?: snapshot.lastPositionMs).coerceAtLeast(0L)
+            }
+        val itemUuid =
+            if (snapshot.item.contentSource == PlayerContentSource.JELLYFIN) {
+                runCatching { UUID.fromString(snapshot.mediaId) }.getOrNull() ?: snapshot.item.itemId
+            } else {
+                null
+            }
+        val alreadyMarkedPlayed = itemUuid != null && itemUuid in sessionMarkedPlayedItemIds
+        if (!reachedEnd && effectiveDurationMs <= 0L && !alreadyMarkedPlayed) {
+            return false
+        }
+
+        val playedPercentage =
+            when {
+                reachedEnd -> 100
+                effectiveDurationMs > 0L ->
+                    ((effectivePositionMs.toFloat() / effectiveDurationMs.toFloat()) * 100f)
+                        .toInt()
+                        .coerceIn(0, 100)
+                else -> 0
+            }
+        val markedPlayed = reachedEnd || alreadyMarkedPlayed || playedPercentage >= 90
+        val bound = boundSessionKey
+
+        when (snapshot.item.contentSource) {
+            PlayerContentSource.JELLYFIN -> {
+                if (bound == null || bound.isOfflineLocal || bound.serverId == null || bound.userId == null) {
+                    return false
+                }
+                val targetUuid = itemUuid ?: return false
+                snapshot.stopReported = true
+                if (markedPlayed) {
+                    sessionMarkedPlayedItemIds.add(targetUuid)
+                }
+                xrProcessPreferenceBridge.reportStopAndMaybeRunHygiene(
+                    sourceType = XrProcessPreferenceBridge.StopSourceType.JELLYFIN,
+                    itemId = targetUuid,
+                    localMediaId = null,
+                    networkVideoId = null,
+                    positionMs = effectivePositionMs,
+                    durationMs = effectiveDurationMs,
+                    playedPercentage = playedPercentage,
+                    markedPlayed = markedPlayed,
+                    runHygiene = true,
+                    serverId = bound.serverId,
+                    userId = bound.userId,
+                    expectedSessionEpoch = bound.sessionEpoch,
+                )
+                return true
+            }
+            PlayerContentSource.LOCAL -> {
+                val localMediaId = snapshot.item.localMediaId ?: return false
+                snapshot.stopReported = true
+                xrProcessPreferenceBridge.reportStopAndMaybeRunHygiene(
+                    sourceType = XrProcessPreferenceBridge.StopSourceType.LOCAL,
+                    itemId = null,
+                    localMediaId = localMediaId,
+                    networkVideoId = null,
+                    positionMs = effectivePositionMs,
+                    durationMs = effectiveDurationMs,
+                    playedPercentage = playedPercentage,
+                    markedPlayed = markedPlayed,
+                    runHygiene = false,
+                    serverId = bound?.serverId,
+                    userId = bound?.userId,
+                    expectedSessionEpoch = bound?.sessionEpoch ?: 0L,
+                )
+                return true
+            }
+            PlayerContentSource.NETWORK -> {
+                val videoId = snapshot.item.networkVideoId ?: return false
+                snapshot.stopReported = true
+                xrProcessPreferenceBridge.reportStopAndMaybeRunHygiene(
+                    sourceType = XrProcessPreferenceBridge.StopSourceType.NETWORK,
+                    itemId = null,
+                    localMediaId = null,
+                    networkVideoId = videoId,
+                    positionMs = effectivePositionMs,
+                    durationMs = effectiveDurationMs,
+                    playedPercentage = playedPercentage,
+                    markedPlayed = markedPlayed,
+                    runHygiene = false,
+                    serverId = bound?.serverId,
+                    userId = bound?.userId,
+                    expectedSessionEpoch = bound?.sessionEpoch ?: 0L,
+                )
+                return true
+            }
+            PlayerContentSource.UNIVERSAL -> return false
+        }
+    }
+
+    /**
+     * Synchronous, idempotent termination hook invoked from player activities' `onPause()` when
      * `isFinishing` (and deduplicated with `onCleared()`). Enqueues stop + optional hygiene +
      * pending SyncPlay leave through [XrProcessPreferenceBridge] prior to process exit.
      */
@@ -678,12 +849,7 @@ constructor(
         if (_forceClosed.value) return
         if (!terminationPrepared.compareAndSet(false, true)) return
 
-        val currentItem = currentPlayerItem()
-        val mediaId = player.currentMediaItem?.mediaId
-        val position = player.currentPosition.coerceAtLeast(0L)
-        val duration = player.duration
         val bound = boundSessionKey
-
         if (syncPlay.isActive() && bound != null && !bound.isOfflineLocal && bound.serverId != null && bound.userId != null) {
             xrProcessPreferenceBridge.setPendingSyncPlayLeave(
                 serverId = bound.serverId,
@@ -692,65 +858,7 @@ constructor(
             )
         }
 
-        if (currentItem == null || duration == C.TIME_UNSET) return
-        when (currentItem.contentSource) {
-            PlayerContentSource.JELLYFIN -> {
-                if (bound == null || bound.isOfflineLocal || bound.serverId == null || bound.userId == null) return
-                val itemUuid = mediaId?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: return
-                val playedPercentage =
-                    if (duration > 0L) ((position.toFloat() / duration.toFloat()) * 100f).toInt() else 0
-                val markedPlayed = itemUuid in sessionMarkedPlayedItemIds
-                xrProcessPreferenceBridge.reportStopAndMaybeRunHygiene(
-                    sourceType = XrProcessPreferenceBridge.StopSourceType.JELLYFIN,
-                    itemId = itemUuid,
-                    localMediaId = null,
-                    networkVideoId = null,
-                    positionMs = position,
-                    durationMs = duration,
-                    playedPercentage = playedPercentage,
-                    markedPlayed = markedPlayed,
-                    runHygiene = true,
-                    serverId = bound.serverId,
-                    userId = bound.userId,
-                    expectedSessionEpoch = bound.sessionEpoch,
-                )
-            }
-            PlayerContentSource.LOCAL -> {
-                val localMediaId = currentItem.localMediaId ?: return
-                xrProcessPreferenceBridge.reportStopAndMaybeRunHygiene(
-                    sourceType = XrProcessPreferenceBridge.StopSourceType.LOCAL,
-                    itemId = null,
-                    localMediaId = localMediaId,
-                    networkVideoId = null,
-                    positionMs = position,
-                    durationMs = duration,
-                    playedPercentage = 0,
-                    markedPlayed = false,
-                    runHygiene = false,
-                    serverId = bound?.serverId,
-                    userId = bound?.userId,
-                    expectedSessionEpoch = bound?.sessionEpoch ?: 0L,
-                )
-            }
-            PlayerContentSource.NETWORK -> {
-                val videoId = currentItem.networkVideoId ?: return
-                xrProcessPreferenceBridge.reportStopAndMaybeRunHygiene(
-                    sourceType = XrProcessPreferenceBridge.StopSourceType.NETWORK,
-                    itemId = null,
-                    localMediaId = null,
-                    networkVideoId = videoId,
-                    positionMs = position,
-                    durationMs = duration,
-                    playedPercentage = 0,
-                    markedPlayed = false,
-                    runHygiene = false,
-                    serverId = bound?.serverId,
-                    userId = bound?.userId,
-                    expectedSessionEpoch = bound?.sessionEpoch ?: 0L,
-                )
-            }
-            PlayerContentSource.UNIVERSAL -> Unit
-        }
+        reportPlaybackStoppedForCurrent(reachedEnd = player.playbackState == Player.STATE_ENDED)
     }
 
     private fun isAuthenticatedSessionValidForWrites(): Boolean {
@@ -1395,6 +1503,7 @@ constructor(
                             mediaSourceId = "local-$localMediaId",
                             playbackPosition =
                                 if (startFromBeginning) 0L else item.playbackPositionTicks / 10000L,
+                            runtimeMs = (item.runtimeTicks / 10_000L).coerceAtLeast(0L),
                             mediaSourceUri = item.contentUri.toString(),
                             chapters = emptyList(),
                             people = emptyList(),
@@ -1491,6 +1600,7 @@ constructor(
                 itemId = itemUuid,
                 mediaSourceId = "uri-$itemUuid",
                 playbackPosition = startPosition,
+                runtimeMs = savedState?.runtimeTicks?.div(10_000L)?.coerceAtLeast(0L) ?: 0L,
                 mediaSourceUri = uri.toString(),
                 chapters = emptyList(),
                 people = emptyList(),
@@ -1599,6 +1709,7 @@ constructor(
                             mediaSourceId = "network-$networkVideoId",
                             playbackPosition =
                                 if (startFromBeginning) 0L else item.playbackPositionTicks / 10000L,
+                            runtimeMs = (item.runtimeTicks / 10_000L).coerceAtLeast(0L),
                             mediaSourceUri = streamUrl,
                             chapters = emptyList(),
                             people = emptyList(),
@@ -1698,10 +1809,13 @@ constructor(
     }
 
     fun updatePlaybackProgress() {
-        if (_forceClosed.value || isMainProcessLocked()) return
+        if (_forceClosed.value || isMainProcessLocked() || terminationPrepared.get()) return
         Timber.d("Updating playback progress")
         viewModelScope.launch(Dispatchers.Main) {
-            if (_forceClosed.value || isMainProcessLocked()) return@launch
+            if (_forceClosed.value || isMainProcessLocked() || terminationPrepared.get()) return@launch
+            if (player.playbackState == Player.STATE_ENDED) return@launch
+            val snapshot = capturePlaybackSnapshotInternal()
+            if (snapshot?.stopReported == true) return@launch
             savedStateHandle["position"] = player.currentPosition
             currentPlayerItem()?.let { currentItem ->
                 try {
@@ -1746,6 +1860,7 @@ constructor(
 
     fun updateCurrentSegment() {
         viewModelScope.launch(Dispatchers.Main) {
+            capturePlaybackSnapshot()
             if (currentMediaItemSegments.isEmpty()) {
                 return@launch
             }
@@ -1860,6 +1975,32 @@ constructor(
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         Timber.d("Playing MediaItem: ${mediaItem?.mediaId}")
         val newMediaId = mediaItem?.mediaId
+        // Defense-in-depth: if playback transitioned to a different media item without an
+        // explicit stop report (e.g. an automatic transition when pauseAtEndOfMediaItems is off
+        // or a direct playlist jump), report the previous item stopped now. Ignore `newMediaId == null`
+        // (emitted during `clearMediaItems()` on quality/subtitle reloads of the same item).
+        val previousSnapshot = activePlaybackSnapshot
+        if (newMediaId != null && previousSnapshot != null && previousSnapshot.mediaId != newMediaId) {
+            if (!previousSnapshot.stopReported) {
+                reportPlaybackStoppedForSnapshot(
+                    snapshot = previousSnapshot,
+                    reachedEnd = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
+                )
+            }
+            activePlaybackSnapshot = null
+        }
+        if (newMediaId != null) {
+            val newItem = items.firstOrNull { it.itemId.toString() == newMediaId }
+            if (newItem != null && activePlaybackSnapshot?.mediaId != newMediaId) {
+                val rawDur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+                activePlaybackSnapshot = ActivePlaybackSnapshot(
+                    mediaId = newMediaId,
+                    item = newItem,
+                    lastPositionMs = player.currentPosition.coerceAtLeast(0L),
+                    lastDurationMs = if (rawDur > 0L) rawDur else newItem.runtimeMs.coerceAtLeast(0L),
+                )
+            }
+        }
         if (newMediaId != null && newMediaId != activeMediaIdForSyncReset) {
             syncController.reset()
             statsCollector.reset()
@@ -2068,63 +2209,13 @@ constructor(
             !isMainProcessLocked() &&
             !playWhenReady &&
                 reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
-                player.playbackState == ExoPlayer.STATE_READY
+                (player.playbackState == ExoPlayer.STATE_READY || player.playbackState == ExoPlayer.STATE_ENDED)
         ) {
+            // Capture and report stop synchronously before advancing or cancelling viewModelScope.
+            reportPlaybackStoppedForCurrent(reachedEnd = true)
+
+            val isEndedState = player.playbackState == ExoPlayer.STATE_ENDED
             viewModelScope.launch {
-                val mediaId = player.currentMediaItem?.mediaId
-                val position = player.currentPosition
-                val duration = player.duration
-                val bound = boundSessionKey
-                try {
-                    when (currentPlayerItem()?.contentSource) {
-                        PlayerContentSource.JELLYFIN -> {
-                            if (mediaId != null && isAuthenticatedSessionValidForWrites() && bound != null) {
-                                val itemUuid = UUID.fromString(mediaId)
-                                val playedPercentage =
-                                    if (duration > 0) position.div(duration.toFloat()).times(100).toInt() else 0
-                                val markedPlayed = itemUuid in sessionMarkedPlayedItemIds
-                                xrProcessPreferenceBridge.reportStopAndMaybeRunHygiene(
-                                    sourceType = XrProcessPreferenceBridge.StopSourceType.JELLYFIN,
-                                    itemId = itemUuid,
-                                    localMediaId = null,
-                                    networkVideoId = null,
-                                    positionMs = position,
-                                    durationMs = duration,
-                                    playedPercentage = playedPercentage,
-                                    markedPlayed = markedPlayed,
-                                    runHygiene = true,
-                                    serverId = bound.serverId,
-                                    userId = bound.userId,
-                                    expectedSessionEpoch = bound.sessionEpoch,
-                                )
-                            }
-                        }
-                        PlayerContentSource.LOCAL -> {
-                            currentPlayerItem()?.localMediaId?.let { localMediaId ->
-                                localMediaRepository.updatePlaybackState(
-                                    mediaStoreId = localMediaId,
-                                    positionMs = position,
-                                    durationMs = duration,
-                                )
-                            }
-                        }
-                        PlayerContentSource.NETWORK -> {
-                            currentPlayerItem()?.networkVideoId?.let { networkVideoId ->
-                                networkMediaRepository.updatePlaybackState(
-                                    videoId = networkVideoId,
-                                    positionMs = position,
-                                    durationMs = duration,
-                                )
-                            }
-                        }
-                        PlayerContentSource.UNIVERSAL -> {
-                            // No persistent tracking for universal sources yet
-                        }
-                        null -> Unit
-                    }
-                } catch (e: Exception) {
-                    Timber.e(e)
-                }
                 if (syncPlay.isActive() && !syncPlay.shouldSuppressEvents() && isAuthenticatedSessionValidForWrites()) {
                     val playlistItemId = syncPlay.currentPlaylistItemId
                     if (playlistItemId != null && player.hasNextMediaItem()) {
@@ -2137,6 +2228,12 @@ constructor(
                 } else if (player.hasNextMediaItem()) {
                     player.seekToNextMediaItem()
                     player.play()
+                } else if (_uiState.value.nextEpisode != null) {
+                    skipToNextItem()
+                } else if (!isEndedState) {
+                    // Last item in queue paused at end by setPauseAtEndOfMediaItems(true):
+                    // exit cleanly instead of freezing on the final frame.
+                    eventsChannel.trySend(PlayerEvents.NavigateBack)
                 }
             }
         }
@@ -2149,6 +2246,17 @@ constructor(
     ) {
         if (reason == Player.DISCONTINUITY_REASON_SEEK) {
             clearAssistantSubtitleHistory()
+            val snapshot = activePlaybackSnapshot
+            if (snapshot != null && newPosition.mediaItem?.mediaId == snapshot.mediaId) {
+                val posMs = newPosition.positionMs.coerceAtLeast(0L)
+                snapshot.lastPositionMs = posMs
+                if (snapshot.stopReported &&
+                    player.playbackState != Player.STATE_ENDED &&
+                    (snapshot.lastDurationMs <= 0L || posMs < (snapshot.lastDurationMs * 0.9).toLong())
+                ) {
+                    snapshot.stopReported = false
+                }
+            }
         }
         if (
             !syncPlay.isActive() ||
@@ -2183,10 +2291,15 @@ constructor(
                 _uiState.update { it.copy(fileLoaded = true) }
                 startupWatchdogJob?.cancel()
                 startupWatchdogJob = null
+                capturePlaybackSnapshot()
                 refreshChapterSegmentsIfNeeded()
             }
             ExoPlayer.STATE_ENDED -> {
                 stateString = "ExoPlayer.STATE_ENDED     -"
+                // Always report playback stopped & completed immediately on natural EOF
+                // (deduplicated with onPlayWhenReadyChanged and prepareForProcessTermination).
+                reportPlaybackStoppedForCurrent(reachedEnd = true)
+
                 val currentMediaId = player.currentMediaItem?.mediaId
                 val nextEpisode = _uiState.value.nextEpisode
                 val shouldAutoAdvance =
@@ -2615,10 +2728,7 @@ constructor(
                     }
                 }
 
-                val prevItem = currentPlayerItem()
-                val prevMediaId = player.currentMediaItem?.mediaId
-                val prevPosition = player.currentPosition
-                val prevDuration = player.duration
+                val prevSnapshot = capturePlaybackSnapshotInternal()
 
                 if (!player.hasNextMediaItem() && nextEpisode != null) {
                     ensureNextEpisodeQueued(nextEpisode)
@@ -2653,30 +2763,11 @@ constructor(
                     }
                 }
 
-                if (advanced && prevItem?.contentSource == PlayerContentSource.JELLYFIN && prevMediaId != null) {
-                    val prevUuid = runCatching { UUID.fromString(prevMediaId) }.getOrNull()
-                    val bound = boundSessionKey
-                    if (prevUuid != null && bound != null && isAuthenticatedSessionValidForWrites()) {
-                        val playedPct =
-                            if (prevDuration > 0) prevPosition.div(prevDuration.toFloat()).times(100).toInt() else 0
-                        val markedPlayed = prevUuid in sessionMarkedPlayedItemIds
-                        if (playedPct > 90 || markedPlayed) {
-                            xrProcessPreferenceBridge.reportStopAndMaybeRunHygiene(
-                                sourceType = XrProcessPreferenceBridge.StopSourceType.JELLYFIN,
-                                itemId = prevUuid,
-                                localMediaId = null,
-                                networkVideoId = null,
-                                positionMs = prevPosition,
-                                durationMs = prevDuration,
-                                playedPercentage = playedPct,
-                                markedPlayed = markedPlayed,
-                                runHygiene = true,
-                                serverId = bound.serverId,
-                                userId = bound.userId,
-                                expectedSessionEpoch = bound.sessionEpoch,
-                            )
-                        }
-                    }
+                if (advanced && prevSnapshot != null && !prevSnapshot.stopReported) {
+                    reportPlaybackStoppedForSnapshot(
+                        snapshot = prevSnapshot,
+                        reachedEnd = false,
+                    )
                 }
             }
         }
@@ -2871,6 +2962,11 @@ constructor(
         }
     }
 
+    @androidx.annotation.VisibleForTesting
+    internal fun setQueueItemsForTest(queue: List<PlayerItem>) {
+        items = queue.toMutableList()
+    }
+
     internal fun currentPlayerItem(): PlayerItem? {
         return items.firstOrNull { it.itemId.toString() == player.currentMediaItem?.mediaId }
     }
@@ -2922,8 +3018,16 @@ constructor(
     }
 
     fun skipSegment(segment: SpatialFinSegment) {
+        if (segment.type == SpatialFinSegmentType.OUTRO) {
+            markCurrentItemPlayedOnOutro()
+            currentPlayerItem()?.let { item ->
+                if (item.contentSource == PlayerContentSource.JELLYFIN) {
+                    sessionMarkedPlayedItemIds.add(item.itemId)
+                }
+            }
+        }
         if (shouldSkipToNextEpisode(segment)) {
-            player.seekToNextMediaItem()
+            skipToNextItem()
         } else {
             player.seekTo(segment.endTicks)
         }

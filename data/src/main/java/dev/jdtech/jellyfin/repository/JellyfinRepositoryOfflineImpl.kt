@@ -511,18 +511,15 @@ class JellyfinRepositoryOfflineImpl(
     ) {
         withContext(Dispatchers.IO) {
             val activeUserId = jellyfinApi.userId ?: return@withContext
+            val shouldMarkPlayed = markedPlayed || playedPercentage >= 90
             when {
-                markedPlayed -> {
+                shouldMarkPlayed -> {
                     database.setPlaybackPositionTicks(itemId, activeUserId, 0)
                     database.setPlayed(activeUserId, itemId, true)
                 }
                 playedPercentage < 10 -> {
                     database.setPlaybackPositionTicks(itemId, activeUserId, 0)
                     database.setPlayed(activeUserId, itemId, false)
-                }
-                playedPercentage > 90 -> {
-                    database.setPlaybackPositionTicks(itemId, activeUserId, 0)
-                    database.setPlayed(activeUserId, itemId, true)
                 }
                 else -> {
                     database.setPlaybackPositionTicks(itemId, activeUserId, positionTicks)

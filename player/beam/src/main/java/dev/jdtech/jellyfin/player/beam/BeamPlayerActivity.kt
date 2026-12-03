@@ -740,7 +740,12 @@ class BeamPlayerActivity : AppCompatActivity() {
             viewModel.player.currentPosition,
             viewModel.player.playbackState,
         )
-        viewModel.updatePlaybackProgress()
+        viewModel.capturePlaybackSnapshot()
+        if (isFinishing) {
+            viewModel.prepareForProcessTermination()
+        } else {
+            viewModel.updatePlaybackProgress()
+        }
     }
 
     override fun onStop() {

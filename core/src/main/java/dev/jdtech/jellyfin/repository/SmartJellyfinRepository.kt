@@ -854,11 +854,6 @@ constructor(
         try {
             online()
             connectionMonitor.markServerAccessible(expectedEpoch)
-            if (sessionActivationCoordinator.sessionEpoch.get() == expectedEpoch &&
-                !sessionActivationCoordinator.isActivating.get()
-            ) {
-                offline()
-            }
         } catch (throwable: Throwable) {
             if (isEpochMismatchedNoUser(throwable, expectedEpoch)) {
                 return

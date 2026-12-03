@@ -13,6 +13,8 @@ data class PlayerItem(
     val playlistItemId: UUID? = null,
     val mediaSourceId: String,
     val playbackPosition: Long,
+    /** Expected total runtime in milliseconds from Jellyfin / local / network metadata. */
+    val runtimeMs: Long = 0L,
     val mediaSourceUri: String = "",
     val parentIndexNumber: Int? = null,
     val indexNumber: Int? = null,
