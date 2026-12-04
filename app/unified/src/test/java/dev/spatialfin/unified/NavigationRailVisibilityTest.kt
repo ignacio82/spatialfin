@@ -60,7 +60,7 @@ class NavigationRailVisibilityTest {
     }
 
     @Test
-    fun `back to expanded search still hides navigation until search is closed`() {
+    fun `back to expanded search still hides navigation until search is closed unless keepVisibleDuringSearch is true`() {
         val nav = navController()
         nav.navigate(MediaRoute)
         nav.navigate(EpisodeRoute("episode-1"))
@@ -68,6 +68,13 @@ class NavigationRailVisibilityTest {
 
         assertFalse(nav.showsRail(searchExpanded = true))
         assertTrue(nav.showsRail(searchExpanded = false))
+        assertTrue(
+            nav.currentBackStackEntry?.destination.shouldShowNavigationRail(
+                navigationItems = tabs,
+                searchExpanded = true,
+                keepVisibleDuringSearch = true,
+            )
+        )
     }
 
     @Test

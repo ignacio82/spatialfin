@@ -1,5 +1,6 @@
 package dev.spatialfin.unified
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,6 +20,7 @@ class DeviceClassCapabilitiesTest {
         assertFalse(caps.hasLeanback)
         assertTrue(caps.hasPersistedPanelPose)
         assertTrue(caps.useImageCrossfades)
+        assertEquals(64, caps.defaultImageCacheSizeMb)
         assertFalse(caps.eagerInitLlm)
     }
 
@@ -28,6 +30,7 @@ class DeviceClassCapabilitiesTest {
         assertTrue(caps.hasLeanback)
         assertFalse(caps.hasVoiceUi)
         assertFalse(caps.useImageCrossfades)
+        assertEquals(32, caps.defaultImageCacheSizeMb)
         assertFalse(caps.eagerInitLlm)
         assertFalse(caps.hasPersistedPanelPose)
     }
@@ -37,6 +40,7 @@ class DeviceClassCapabilitiesTest {
         assertTrue(caps.isPhone)
         assertTrue(caps.hasVoiceUi)
         assertTrue(caps.useImageCrossfades)
+        assertEquals(64, caps.defaultImageCacheSizeMb)
         assertTrue(caps.eagerInitLlm)
         assertFalse(caps.hasLeanback)
         assertFalse(caps.hasPersistedPanelPose)

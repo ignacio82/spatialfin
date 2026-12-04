@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -38,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
@@ -115,7 +118,7 @@ import dev.jdtech.jellyfin.presentation.film.MediaScreen
 import dev.jdtech.jellyfin.presentation.film.MovieScreen
 import dev.jdtech.jellyfin.presentation.film.PersonScreen
 import dev.jdtech.jellyfin.presentation.film.PhotoViewerScreen
-import dev.jdtech.jellyfin.presentation.film.SeasonScreen
+import dev.jdtech.jellyfin.presentation.film.SeasonRedirectScreen
 import dev.jdtech.jellyfin.presentation.film.ShowScreen
 import dev.jdtech.jellyfin.presentation.local.LocalMediaScreen
 import dev.jdtech.jellyfin.presentation.local.LocalVideoScreen
@@ -236,7 +239,7 @@ data class AudioDetailRoute(
 
 @Serializable data class MovieRoute(val movieId: String)
 
-@Serializable data class ShowRoute(val showId: String)
+@Serializable data class ShowRoute(val showId: String, val initialSeasonId: String? = null)
 
 @Serializable data class EpisodeRoute(val episodeId: String)
 
@@ -432,9 +435,9 @@ internal fun xrNavigationItems(
     when (sessionMode) {
         SessionMode.SERVER_AUTHENTICATED ->
             if (isOfflineMode) {
-                listOf(homeTab, downloadsTab, sourcesTab)
+                listOf(homeTab, downloadsTab, sourcesTab, settingsTab)
             } else {
-                listOf(homeTab, mediaTab, downloadsTab, sourcesTab)
+                listOf(homeTab, mediaTab, downloadsTab, sourcesTab, settingsTab)
             }
         SessionMode.STANDALONE_SOURCES ->
             listOf(localTab, networkTab, sourcesTab, settingsTab)
@@ -568,6 +571,7 @@ class XrNavigationObserverState(
     var savedCoordinatorInstanceId by mutableStateOf(initialSavedCoordinatorInstanceId)
     var lastObservedActivationEpoch by mutableLongStateOf(initialLastObservedActivationEpoch)
     var lastObservedSessionMode by mutableStateOf(initialLastObservedSessionMode)
+    internal val navHostMountTracker = XrNavHostMountTracker()
 
     internal fun toSnapshot(): XrSessionObserverSnapshot =
         XrSessionObserverSnapshot(
@@ -1071,6 +1075,7 @@ fun buildXrNavGraph(
             val bridge = LocalXrNavHostBridge.current
             ShowScreen(
                 showId = UUID.fromString(route.showId),
+                initialSeasonId = route.initialSeasonId?.let(UUID::fromString),
                 navigateBack = { navController.safePopBackStack() },
                 navigateHome = {
                     navigateHome(
@@ -1090,27 +1095,20 @@ fun buildXrNavGraph(
         }
         composable<SeasonRoute> { backStackEntry ->
             val route: SeasonRoute = backStackEntry.toRoute()
-            val bridge = LocalXrNavHostBridge.current
-            SeasonScreen(
+            dev.jdtech.jellyfin.presentation.film.SeasonRedirectScreen(
                 seasonId = UUID.fromString(route.seasonId),
-                navigateBack = { navController.safePopBackStack() },
-                navigateHome = {
-                    navigateHome(
-                        navController = navController,
-                        sessionMode = bridge.state.sessionMode,
-                        offlineBrowseEntered = bridge.offlineBrowseEntered,
-                    )
-                },
-                navigateToItem = { item ->
-                    navigateToItem(navController = navController, item = item)
-                },
-                navigateToSeries = { seriesId ->
-                    navController.safeNavigate(ShowRoute(showId = seriesId.toString())) {
-                        popUpTo(ShowRoute(showId = seriesId.toString()))
+                onResolvedShow = { showId, initialSeasonId ->
+                    navController.safeNavigate(
+                        ShowRoute(
+                            showId = showId.toString(),
+                            initialSeasonId = initialSeasonId.toString(),
+                        )
+                    ) {
+                        popUpTo<SeasonRoute> { inclusive = true }
                         launchSingleTop = true
                     }
                 },
-                onPlay = bridge.playbackLauncher,
+                onBack = { navController.safePopBackStack() },
             )
         }
         composable<EpisodeRoute> { backStackEntry ->
@@ -1129,15 +1127,10 @@ fun buildXrNavGraph(
                 navigateToPerson = { personId ->
                     navController.safeNavigate(PersonRoute(personId.toString()))
                 },
-                navigateToSeason = { seasonId ->
-                    navController.safeNavigate(SeasonRoute(seasonId = seasonId.toString())) {
-                        popUpTo(SeasonRoute(seasonId = seasonId.toString()))
+                navigateToShow = { showId ->
+                    navController.safeNavigate(ShowRoute(showId = showId.toString())) {
+                        popUpTo(ShowRoute(showId = showId.toString()))
                         launchSingleTop = true
-                    }
-                },
-                navigateToEpisode = { episodeId ->
-                    navController.safeNavigate(EpisodeRoute(episodeId = episodeId.toString())) {
-                        popUpTo(route) { inclusive = true }
                     }
                 },
                 onPlay = bridge.playbackLauncher,
@@ -1288,6 +1281,8 @@ fun NavigationRoot(
     /** Intercepts home-row taps that are Music Assistant items. */
     onMaItemTap: ((SpatialFinItem) -> Boolean)? = null,
     onVoiceClick: (() -> Unit)? = null,
+    /** Optional Music Assistant mini-player rendered inside the panel's BottomEnd overlay stack. */
+    maMiniPlayerOverlay: (@Composable () -> Unit)? = null,
 ) {
     val isOfflineMode = LocalOfflineMode.current
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -1306,7 +1301,21 @@ fun NavigationRoot(
 
     val showNavigationRail =
         navigationItems.isNotEmpty() &&
-            currentDestination.shouldShowNavigationRail(navigationItems, searchExpanded)
+            currentDestination.shouldShowNavigationRail(
+                navigationItems = navigationItems,
+                searchExpanded = searchExpanded,
+                keepVisibleDuringSearch = xrSpaceMode == XrSpaceMode.FULL,
+            )
+
+    LaunchedEffect(xrSpaceMode, showNavigationRail) {
+        timber.log.Timber.tag("XrSurface")
+            .d(
+                "Navigation rail state updated: xrSpaceMode=%s visible=%s position=%s",
+                xrSpaceMode?.name ?: "NON_XR",
+                showNavigationRail,
+                if (xrSpaceMode == XrSpaceMode.FULL) "CenterStart(20dp)" else "InlineStart",
+            )
+    }
 
     LaunchedEffect(state.sessionMode) {
         if (state.sessionMode != SessionMode.SERVER_AUTHENTICATED) {
@@ -1525,87 +1534,93 @@ fun NavigationRoot(
             }
 
         val railContent = @Composable {
+            val railScrollState = androidx.compose.foundation.rememberScrollState()
             NavigationRail(containerColor = Color.Transparent) {
-                navigationItems.forEach { item ->
-                    val isSelected =
-                        currentDestination?.hierarchy?.any { it.hasRoute(item.route::class) } == true
-                    NavigationRailItem(
-                        selected = isSelected,
-                        onClick = {
-                            if (item.route is MediaRoute && isSelected) {
-                                searchExpanded = true
-                            }
-                            navController.navigate(item.route) {
-                                popUpTo(navGraph.startDestinationId) {
-                                    saveState = true
+                Column(
+                    modifier =
+                        Modifier.fillMaxHeight()
+                            .verticalScroll(railScrollState)
+                            .padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    navigationItems.forEach { item ->
+                        val isSelected =
+                            currentDestination?.hierarchy?.any { it.hasRoute(item.route::class) } == true
+                        NavigationRailItem(
+                            selected = isSelected,
+                            onClick = {
+                                if (item.route is MediaRoute && isSelected) {
+                                    searchExpanded = true
                                 }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = {
-                            Icon(
-                                painter = painterResource(item.icon),
-                                contentDescription = stringResource(item.title),
-                            )
-                        },
-                        enabled = item.enabled,
-                        label = { Text(text = stringResource(item.title)) },
-                    )
-                }
-
-                if (state.sessionMode == SessionMode.SERVER_NEEDS_AUTH && observerState.offlineBrowseEntered) {
-                    NavigationRailItem(
-                        selected = false,
-                        onClick = {
-                            observerState.offlineBrowseEntered = false
-                        },
-                        icon = {
-                            Icon(
-                                painter = painterResource(CoreR.drawable.ic_user),
-                                contentDescription = stringResource(SetupR.string.login_btn_login),
-                            )
-                        },
-                        label = { Text(text = stringResource(SetupR.string.login_btn_login)) },
-                    )
-                }
-
-                if (isOfflineMode && state.sessionMode == SessionMode.SERVER_AUTHENTICATED) {
-                    Spacer(modifier = Modifier.weight(1f))
-                    Column(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WifiOff,
-                            contentDescription = "Offline",
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                navController.navigate(item.route) {
+                                    popUpTo(navGraph.startDestinationId) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            icon = {
+                                Icon(
+                                    painter = painterResource(item.icon),
+                                    contentDescription = stringResource(item.title),
+                                )
+                            },
+                            enabled = item.enabled,
+                            label = { Text(text = stringResource(item.title)) },
                         )
-                        Text(
-                            text = "Offline",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    }
+
+                    if (state.sessionMode == SessionMode.SERVER_NEEDS_AUTH && observerState.offlineBrowseEntered) {
+                        NavigationRailItem(
+                            selected = false,
+                            onClick = {
+                                observerState.offlineBrowseEntered = false
+                            },
+                            icon = {
+                                Icon(
+                                    painter = painterResource(CoreR.drawable.ic_user),
+                                    contentDescription = stringResource(SetupR.string.login_btn_login),
+                                )
+                            },
+                            label = { Text(text = stringResource(SetupR.string.login_btn_login)) },
                         )
-                        FilledTonalButton(
-                            onClick = onReconnect,
-                            modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    }
+
+                    if (isOfflineMode && state.sessionMode == SessionMode.SERVER_AUTHENTICATED) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
+                                imageVector = Icons.Rounded.WifiOff,
+                                contentDescription = "Offline",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Text(
+                                text = "Offline",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            FilledTonalButton(
+                                onClick = onReconnect,
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
                         }
                     }
-                }
 
-                if (xrSpaceMode != null) {
-                    if (!(isOfflineMode && state.sessionMode == SessionMode.SERVER_AUTHENTICATED)) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+
                     if (onVoiceClick != null && voiceAllowedInCurrentMode) {
                         NavigationRailItem(
                             selected = false,
@@ -1659,22 +1674,24 @@ fun NavigationRoot(
                             },
                         )
                     }
-                    val (toggleLabel, toggleAction) =
-                        when (xrSpaceMode) {
-                            XrSpaceMode.HOME -> "Immersive" to onEnterFullSpace
-                            XrSpaceMode.FULL -> "Multitask" to onEnterHomeSpace
-                        }
-                    NavigationRailItem(
-                        selected = false,
-                        onClick = { toggleAction?.invoke() },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.ViewInAr,
-                                contentDescription = toggleLabel,
-                            )
-                        },
-                        label = { Text(text = toggleLabel) },
-                    )
+                    if (xrSpaceMode != null) {
+                        val (toggleLabel, toggleAction) =
+                            when (xrSpaceMode) {
+                                XrSpaceMode.HOME -> "Immersive" to onEnterFullSpace
+                                XrSpaceMode.FULL -> "Multitask" to onEnterHomeSpace
+                            }
+                        NavigationRailItem(
+                            selected = false,
+                            onClick = { toggleAction?.invoke() },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.ViewInAr,
+                                    contentDescription = toggleLabel,
+                                )
+                            },
+                            label = { Text(text = toggleLabel) },
+                        )
+                    }
                 }
             }
         }
@@ -1682,8 +1699,8 @@ fun NavigationRoot(
         Box(modifier = panelModifier) {
             if (xrSpaceMode == XrSpaceMode.FULL && showNavigationRail) {
                 Orbiter(
-                    position = OrbiterPosition.CenterEnd(
-                        offset = DpVolumeOffset(x = 24.dp),
+                    position = OrbiterPosition.CenterStart(
+                        offset = DpVolumeOffset(x = 20.dp),
                     )
                 ) {
                     Surface(
@@ -1712,7 +1729,21 @@ fun NavigationRoot(
                             .weight(1f)
                             .fillMaxHeight()
                     ) {
-                        shellStateHolder.SaveableStateProvider("xr_nav_host") {
+                        val navHostSaveableKey =
+                            remember(shellStateHolder, observerState.navHostMountTracker) {
+                                observerState.navHostMountTracker.selectAvailableKey()
+                            }
+                        DisposableEffect(
+                            shellStateHolder,
+                            observerState.navHostMountTracker,
+                            navHostSaveableKey,
+                        ) {
+                            observerState.navHostMountTracker.markMounted(navHostSaveableKey)
+                            onDispose {
+                                observerState.navHostMountTracker.markUnmounted(navHostSaveableKey)
+                            }
+                        }
+                        shellStateHolder.SaveableStateProvider(navHostSaveableKey) {
                             NavHost(
                                 modifier = Modifier.fillMaxSize(),
                                 navController = navController,
@@ -1813,6 +1844,7 @@ fun NavigationRoot(
                 if (fcastSession != null) {
                     FCastMiniController(sessionManager = fcastSession)
                 }
+                maMiniPlayerOverlay?.invoke()
                 if (state.sessionMode == SessionMode.SERVER_AUTHENTICATED) {
                     LocalAudioPlaybackDispatcher.current?.let { dispatcher ->
                         JellyfinAudioMiniPlayer(
@@ -1876,7 +1908,13 @@ private fun navigateToItem(navController: NavHostController, item: SpatialFinIte
             )
         is SpatialFinMovie -> navController.safeNavigate(MovieRoute(movieId = item.id.toString()))
         is SpatialFinShow -> navController.safeNavigate(ShowRoute(showId = item.id.toString()))
-        is SpatialFinSeason -> navController.safeNavigate(SeasonRoute(seasonId = item.id.toString()))
+        is SpatialFinSeason ->
+            navController.safeNavigate(
+                ShowRoute(
+                    showId = item.seriesId.toString(),
+                    initialSeasonId = item.id.toString(),
+                )
+            )
         is SpatialFinEpisode ->
             navController.safeNavigate(EpisodeRoute(episodeId = item.id.toString()))
         is SpatialFinMusicAlbum ->
@@ -1940,6 +1978,9 @@ private fun <T : Any> NavHostController.safeNavigate(
     navigatorExtras: Navigator.Extras? = null,
 ) {
     if (this.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) {
+        val routeName = route::class.simpleName ?: "UnknownRoute"
+        timber.log.Timber.tag("Nav").i("XR navigate -> %s", routeName)
+        dev.jdtech.jellyfin.core.diagnostics.CrashContextSnapshot.recordRoute(routeName)
         this.navigate(route, navOptions, navigatorExtras)
     }
 }
@@ -1949,6 +1990,9 @@ private fun <T : Any> NavHostController.safeNavigate(
     builder: NavOptionsBuilder.() -> Unit,
 ) {
     if (this.currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) {
+        val routeName = route::class.simpleName ?: "UnknownRoute"
+        timber.log.Timber.tag("Nav").i("XR navigate -> %s", routeName)
+        dev.jdtech.jellyfin.core.diagnostics.CrashContextSnapshot.recordRoute(routeName)
         this.navigate(route, builder)
     }
 }

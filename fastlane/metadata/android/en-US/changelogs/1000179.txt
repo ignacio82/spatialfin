@@ -1,0 +1,4 @@
+Unified UI refresh for Android TV:
+- Added an expandable left navigation rail overlay and single-canvas home hero with zero GPU glow and faster focus navigation.
+- Added inline season tabs and 16:9 episode strips directly on Show & Episode detail screens, plus a unified Up Next row.
+- Clamped TV artwork decoding for smoother scrolling and reliable watched-state completion.

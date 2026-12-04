@@ -52,6 +52,8 @@ fun HomeSkeleton(
     modifier: Modifier = Modifier,
     cardWidth: Dp = 132.dp,
     cardAspect: Float = 0.67f,
+    firstRowCardWidth: Dp = cardWidth,
+    firstRowCardAspect: Float = cardAspect,
     cardShape: Shape = RoundedCornerShape(16.dp),
     cardSpacing: Dp = 14.dp,
     rowCount: Int = 3,
@@ -78,8 +80,8 @@ fun HomeSkeleton(
         repeat(rowCount) { index ->
             SkeletonRow(
                 brush = shimmer,
-                cardWidth = cardWidth,
-                cardAspect = cardAspect,
+                cardWidth = if (index == 0) firstRowCardWidth else cardWidth,
+                cardAspect = if (index == 0) firstRowCardAspect else cardAspect,
                 cardShape = cardShape,
                 cardSpacing = cardSpacing,
                 // Varying title widths stop the placeholder reading as a grid.

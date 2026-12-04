@@ -1,0 +1,4 @@
+Unified UI refresh & Android XR stability:
+- Added inline season tabs and 16:9 episode strips directly on Show & Episode screens across XR and Phone/Tablet, with unified Up Next rows and semantic card shapes.
+- Anchored the XR Full Space navigation rail to CenterStart and fixed a crash when switching between Immersive (Full Space) and Multitask (Home Space).
+- Improved artwork sizing, batched local DB queries, and reliable watched-state completion.

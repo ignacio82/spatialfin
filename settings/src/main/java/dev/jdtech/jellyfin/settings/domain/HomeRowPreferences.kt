@@ -20,8 +20,13 @@ import timber.log.Timber
  */
 object HomeRowIds {
     const val SUGGESTIONS = "suggestions"
-    const val CONTINUE_WATCHING = "continue"
-    const val NEXT_UP = "next_up"
+    const val UP_NEXT = "up_next"
+
+    /** Retained strictly for one-shot migration from pre-refresh installations. */
+    const val LEGACY_CONTINUE_WATCHING = "continue"
+
+    /** Retained strictly for one-shot migration from pre-refresh installations. */
+    const val LEGACY_NEXT_UP = "next_up"
 
     /** The Beam "Your libraries" chip row — not a media row, but reorderable. */
     const val LIBRARIES = "libraries"
@@ -100,10 +105,10 @@ data class HomeRowLayout(
  * Beam and TV shells and by the Sources settings screen.
  *
  * Order lives in one JSON blob ([AppPreferences.homeRowLayout]); visibility is
- * written back to whichever preference already owned it — the four
- * `home_*` booleans and the seven `home_ma_*` booleans — so the Sources tab, the
- * Settings tab, companion sync and the home screen never disagree. Rows without
- * a legacy preference (plugins, network shares, offline sections, individual
+ * written back to whichever preference already owned it — the `home_*` booleans
+ * and the seven `home_ma_*` booleans — so the Sources tab, the Settings tab,
+ * companion sync and the home screen never disagree. Rows without a legacy
+ * preference (plugins, network shares, offline sections, individual
  * "Latest in <library>" rows) use the JSON `hidden` set.
  */
 @Singleton
@@ -113,6 +118,8 @@ constructor(private val appPreferences: AppPreferences) {
     private val sharedPreferences: SharedPreferences
         get() = appPreferences.sharedPreferences
 
+    @Volatile private var suppressListener = false
+
     private val _layout = MutableStateFlow(read())
 
     /** Emits a new snapshot whenever any row's order or visibility changes. */
@@ -120,16 +127,31 @@ constructor(private val appPreferences: AppPreferences) {
 
     private val listener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (suppressListener) return@OnSharedPreferenceChangeListener
             if (key == null || affectsLayout(key)) {
-                when (key) {
-                    appPreferences.homeSuggestions.backendName ->
-                        writeHidden(HomeRowIds.SUGGESTIONS, hidden = !appPreferences.getValue(appPreferences.homeSuggestions))
-                    appPreferences.homeContinueWatching.backendName ->
-                        writeHidden(HomeRowIds.CONTINUE_WATCHING, hidden = !appPreferences.getValue(appPreferences.homeContinueWatching))
-                    appPreferences.homeNextUp.backendName ->
-                        writeHidden(HomeRowIds.NEXT_UP, hidden = !appPreferences.getValue(appPreferences.homeNextUp))
-                    appPreferences.homeLatest.backendName ->
-                        writeHidden(HomeRowIds.ALL_LATEST, hidden = !appPreferences.getValue(appPreferences.homeLatest))
+                withListenerSuppressed {
+                    when (key) {
+                        appPreferences.homeSuggestions.backendName ->
+                            writeHidden(
+                                HomeRowIds.SUGGESTIONS,
+                                hidden = !appPreferences.getValue(appPreferences.homeSuggestions),
+                            )
+                        appPreferences.homeContinueWatching.backendName -> {
+                            val visible = appPreferences.getValue(appPreferences.homeContinueWatching)
+                            appPreferences.setValue(appPreferences.homeNextUp, visible)
+                            writeHidden(HomeRowIds.UP_NEXT, hidden = !visible)
+                        }
+                        appPreferences.homeNextUp.backendName -> {
+                            val visible = appPreferences.getValue(appPreferences.homeNextUp)
+                            appPreferences.setValue(appPreferences.homeContinueWatching, visible)
+                            writeHidden(HomeRowIds.UP_NEXT, hidden = !visible)
+                        }
+                        appPreferences.homeLatest.backendName ->
+                            writeHidden(
+                                HomeRowIds.ALL_LATEST,
+                                hidden = !appPreferences.getValue(appPreferences.homeLatest),
+                            )
+                    }
                 }
                 _layout.value = read()
             }
@@ -146,41 +168,59 @@ constructor(private val appPreferences: AppPreferences) {
      * every surface that renders a toggle for the same row stays in sync.
      */
     fun setVisible(rowId: String, visible: Boolean) {
+        if (rowId == HomeRowIds.UP_NEXT) {
+            withListenerSuppressed {
+                writeHidden(HomeRowIds.UP_NEXT, hidden = !visible)
+                appPreferences.setValue(appPreferences.homeContinueWatching, visible)
+                appPreferences.setValue(appPreferences.homeNextUp, visible)
+            }
+            _layout.value = read()
+            Timber.d("Home row %s -> %s", rowId, if (visible) "shown" else "hidden")
+            return
+        }
         if (rowId == HomeRowIds.ALL_LATEST) {
-            appPreferences.setValue(appPreferences.homeLatest, visible)
-            if (visible) {
-                // When re-enabling latest media from Sources, clear individual
-                // library rows from hidden as well so unhiding isn't blocked by
-                // individual hidden library rows.
-                clearLatestFromHidden()
-            } else {
-                writeHidden(HomeRowIds.ALL_LATEST, hidden = true)
+            withListenerSuppressed {
+                appPreferences.setValue(appPreferences.homeLatest, visible)
+                if (visible) {
+                    // When re-enabling latest media from Sources, clear individual
+                    // library rows from hidden as well so unhiding isn't blocked by
+                    // individual hidden library rows.
+                    clearLatestFromHidden()
+                } else {
+                    writeHidden(HomeRowIds.ALL_LATEST, hidden = true)
+                }
             }
             _layout.value = read()
             Timber.d("Home row %s -> %s", rowId, if (visible) "shown" else "hidden")
             return
         }
         legacyPreference(rowId)?.let { preference ->
-            appPreferences.setValue(preference, visible)
-            // Persist hidden state to the JSON layout blob as well so storedHidden
-            // remains in sync and survives restarts or companion config syncs.
-            writeHidden(rowId, hidden = !visible)
+            withListenerSuppressed {
+                appPreferences.setValue(preference, visible)
+                // Persist hidden state to the JSON layout blob as well so storedHidden
+                // remains in sync and survives restarts or companion config syncs.
+                writeHidden(rowId, hidden = !visible)
+            }
             _layout.value = read()
             Timber.d("Home row %s -> %s", rowId, if (visible) "shown" else "hidden")
             return
         }
         musicAssistantKeyOf(rowId)?.let { maKey ->
-            sharedPreferences.edit().putBoolean(maPreferenceKey(maKey), visible).apply()
-            writeHidden(rowId, hidden = !visible)
+            withListenerSuppressed {
+                sharedPreferences.edit().putBoolean(maPreferenceKey(maKey), visible).apply()
+                writeHidden(rowId, hidden = !visible)
+            }
             _layout.value = read()
             Timber.d("Home row %s -> %s", rowId, if (visible) "shown" else "hidden")
             return
         }
-        if (rowId.startsWith(HomeRowIds.NETWORK_SHARE_PREFIX)) {
-            val shareId = rowId.removePrefix(HomeRowIds.NETWORK_SHARE_PREFIX)
-            appPreferences.setNetworkShareHomeVisible(shareId, visible)
+        withListenerSuppressed {
+            if (rowId.startsWith(HomeRowIds.NETWORK_SHARE_PREFIX)) {
+                val shareId = rowId.removePrefix(HomeRowIds.NETWORK_SHARE_PREFIX)
+                appPreferences.setNetworkShareHomeVisible(shareId, visible)
+            }
+            writeHidden(rowId, hidden = !visible)
         }
-        writeHidden(rowId, hidden = !visible)
         _layout.value = read()
         Timber.d("Home row %s -> %s", rowId, if (visible) "shown" else "hidden")
     }
@@ -203,16 +243,28 @@ constructor(private val appPreferences: AppPreferences) {
         // Keep ids the caller could not see (hidden rows, rows from another form
         // factor) at the end rather than dropping their saved position.
         val merged = reordered + _layout.value.order.filterNot { it in reordered }
-        write(order = merged, hidden = storedHidden())
+        withListenerSuppressed {
+            write(order = merged, hidden = storedHidden())
+        }
         _layout.value = read()
         Timber.d("Home row %s moved %s -> order %s", rowId, if (up) "up" else "down", merged)
+    }
+
+    private inline fun withListenerSuppressed(block: () -> Unit) {
+        val previous = suppressListener
+        suppressListener = true
+        try {
+            block()
+        } finally {
+            suppressListener = previous
+        }
     }
 
     private fun clearLatestFromHidden() {
         val stored = storedHidden().toMutableSet()
         val changed = stored.removeAll { it.startsWith(HomeRowIds.LATEST_PREFIX) }
         if (changed) {
-            write(order = _layout.value.order, hidden = stored)
+            write(order = currentStoredOrder(), hidden = stored)
         }
     }
 
@@ -220,7 +272,7 @@ constructor(private val appPreferences: AppPreferences) {
         val stored = storedHidden().toMutableSet()
         val changed = if (hidden) stored.add(rowId) else stored.remove(rowId)
         if (!changed) return
-        write(order = _layout.value.order, hidden = stored)
+        write(order = currentStoredOrder(), hidden = stored)
     }
 
     private fun write(order: List<String>, hidden: Set<String>) {
@@ -232,20 +284,117 @@ constructor(private val appPreferences: AppPreferences) {
         appPreferences.setValue(appPreferences.homeRowLayout, json)
     }
 
-    private fun storedHidden(): Set<String> = parse(appPreferences.getValue(appPreferences.homeRowLayout)).second
+    private fun currentStoredOrder(): List<String> =
+        parse(appPreferences.getValue(appPreferences.homeRowLayout)).first
+
+    private fun storedHidden(): Set<String> =
+        parse(appPreferences.getValue(appPreferences.homeRowLayout)).second
+
+    /**
+     * One-shot idempotent migration from legacy `continue` / `next_up` row IDs and
+     * booleans to canonical [HomeRowIds.UP_NEXT]. Runs on read when legacy keys or
+     * unmigrated legacy boolean states exist, persists the normalized JSON + synced
+     * booleans once, and logs a single summary line.
+     */
+    private fun migrateLegacyUpNextIfNeeded(
+        rawOrder: List<String>,
+        rawHidden: Set<String>,
+    ): Pair<List<String>, Set<String>> {
+        val homeContinue = appPreferences.getValue(appPreferences.homeContinueWatching)
+        val homeNextUp = appPreferences.getValue(appPreferences.homeNextUp)
+
+        val hasLegacyInOrder =
+            HomeRowIds.LEGACY_CONTINUE_WATCHING in rawOrder ||
+                HomeRowIds.LEGACY_NEXT_UP in rawOrder
+        val hasLegacyInHidden =
+            HomeRowIds.LEGACY_CONTINUE_WATCHING in rawHidden ||
+                HomeRowIds.LEGACY_NEXT_UP in rawHidden
+        val hasLegacyBooleansUnmigrated =
+            (homeContinue != homeNextUp) ||
+                (!homeContinue && !homeNextUp && HomeRowIds.UP_NEXT !in rawHidden)
+
+        if (!hasLegacyInOrder && !hasLegacyInHidden && !hasLegacyBooleansUnmigrated) {
+            return rawOrder to rawHidden
+        }
+
+        val firstLegacyIndex =
+            listOf(
+                    rawOrder.indexOf(HomeRowIds.LEGACY_CONTINUE_WATCHING),
+                    rawOrder.indexOf(HomeRowIds.LEGACY_NEXT_UP),
+                )
+                .filter { it >= 0 }
+                .minOrNull()
+
+        val migratedOrder =
+            buildList {
+                val base = rawOrder.toMutableList()
+                if (firstLegacyIndex != null && HomeRowIds.UP_NEXT !in base) {
+                    base.add(firstLegacyIndex, HomeRowIds.UP_NEXT)
+                }
+                base.forEach { id ->
+                    if (
+                        id != HomeRowIds.LEGACY_CONTINUE_WATCHING &&
+                            id != HomeRowIds.LEGACY_NEXT_UP
+                    ) {
+                        add(id)
+                    }
+                }
+            }
+
+        val continueOff = !homeContinue || HomeRowIds.LEGACY_CONTINUE_WATCHING in rawHidden
+        val nextUpOff = !homeNextUp || HomeRowIds.LEGACY_NEXT_UP in rawHidden
+        val upNextHidden = HomeRowIds.UP_NEXT in rawHidden || (continueOff && nextUpOff)
+
+        val migratedHidden =
+            rawHidden
+                .filterNot {
+                    it == HomeRowIds.LEGACY_CONTINUE_WATCHING || it == HomeRowIds.LEGACY_NEXT_UP
+                }
+                .toMutableSet()
+                .apply {
+                    if (upNextHidden) {
+                        add(HomeRowIds.UP_NEXT)
+                    } else {
+                        remove(HomeRowIds.UP_NEXT)
+                    }
+                }
+
+        withListenerSuppressed {
+            write(order = migratedOrder, hidden = migratedHidden)
+            val upNextVisible = !upNextHidden
+            if (homeContinue != upNextVisible) {
+                appPreferences.setValue(appPreferences.homeContinueWatching, upNextVisible)
+            }
+            if (homeNextUp != upNextVisible) {
+                appPreferences.setValue(appPreferences.homeNextUp, upNextVisible)
+            }
+        }
+
+        Timber.tag(TAG_MIGRATION)
+            .i(
+                "Migrated legacy Continue Watching / Next Up rows -> up_next (hidden=%s, orderSize=%d)",
+                upNextHidden,
+                migratedOrder.size,
+            )
+
+        return migratedOrder to migratedHidden
+    }
 
     /**
      * Builds the effective layout: the stored order, plus the stored hidden set
      * widened with every row whose legacy boolean is currently off.
      */
     private fun read(): HomeRowLayout {
-        val (order, storedHidden) = parse(appPreferences.getValue(appPreferences.homeRowLayout))
+        val (rawOrder, rawStoredHidden) = parse(appPreferences.getValue(appPreferences.homeRowLayout))
+        val (order, storedHidden) = migrateLegacyUpNextIfNeeded(rawOrder, rawStoredHidden)
         val hidden = storedHidden.toMutableSet()
         if (!appPreferences.getValue(appPreferences.homeSuggestions)) hidden += HomeRowIds.SUGGESTIONS
-        if (!appPreferences.getValue(appPreferences.homeContinueWatching)) {
-            hidden += HomeRowIds.CONTINUE_WATCHING
+        if (
+            !appPreferences.getValue(appPreferences.homeContinueWatching) &&
+                !appPreferences.getValue(appPreferences.homeNextUp)
+        ) {
+            hidden += HomeRowIds.UP_NEXT
         }
-        if (!appPreferences.getValue(appPreferences.homeNextUp)) hidden += HomeRowIds.NEXT_UP
         if (!appPreferences.getValue(appPreferences.homeLatest)) hidden += HomeRowIds.ALL_LATEST
         HomeRowIds.musicAssistantKeys.forEach { key ->
             if (!sharedPreferences.getBoolean(maPreferenceKey(key), true)) {
@@ -258,6 +407,8 @@ constructor(private val appPreferences: AppPreferences) {
                 hidden += HomeRowIds.networkShare(shareId)
             }
         }
+        hidden.remove(HomeRowIds.LEGACY_CONTINUE_WATCHING)
+        hidden.remove(HomeRowIds.LEGACY_NEXT_UP)
         return HomeRowLayout(order = order, hidden = hidden)
     }
 
@@ -290,8 +441,6 @@ constructor(private val appPreferences: AppPreferences) {
     private fun legacyPreference(rowId: String) =
         when (rowId) {
             HomeRowIds.SUGGESTIONS -> appPreferences.homeSuggestions
-            HomeRowIds.CONTINUE_WATCHING -> appPreferences.homeContinueWatching
-            HomeRowIds.NEXT_UP -> appPreferences.homeNextUp
             HomeRowIds.ALL_LATEST -> appPreferences.homeLatest
             else -> null
         }
@@ -304,6 +453,7 @@ constructor(private val appPreferences: AppPreferences) {
     private fun maPreferenceKey(key: String) = "$MA_PREFERENCE_PREFIX$key"
 
     private companion object {
+        const val TAG_MIGRATION = "HomeRowMigration"
         const val KEY_ORDER = "order"
         const val KEY_HIDDEN = "hidden"
         const val MA_PREFERENCE_PREFIX = "home_ma_"
@@ -317,8 +467,9 @@ constructor(private val appPreferences: AppPreferences) {
 fun homeRowFallbackTitle(rowId: String): String =
     when {
         rowId == HomeRowIds.SUGGESTIONS -> "Suggestions"
-        rowId == HomeRowIds.CONTINUE_WATCHING -> "Continue Watching"
-        rowId == HomeRowIds.NEXT_UP -> "Next Up"
+        rowId == HomeRowIds.UP_NEXT -> "Up Next"
+        rowId == HomeRowIds.LEGACY_CONTINUE_WATCHING -> "Up Next"
+        rowId == HomeRowIds.LEGACY_NEXT_UP -> "Up Next"
         rowId == HomeRowIds.LIBRARIES -> "Your libraries"
         rowId == HomeRowIds.ALL_LATEST -> "Latest media"
         rowId.startsWith(HomeRowIds.MUSIC_ASSISTANT_PREFIX) ->
@@ -351,12 +502,12 @@ fun homeRowFallbackTitle(rowId: String): String =
 /**
  * The hidden rows a shell can offer to bring back, as `row id to title`.
  *
- * Rows whose data is fetch-gated (suggestions, continue watching, next up, the
- * global "Latest media" switch, the Music Assistant rows) are always listed —
- * the shell no longer holds their sections, but their names are fixed. Dynamic
- * rows are only listed when the caller can still name them, which is what
- * [libraryTitles] (`latest:<id>` to library name) supplies; fallback titles
- * ensure offline, plugin, and network share rows remain restorable.
+ * Rows whose data is fetch-gated (suggestions, up next, the global "Latest media"
+ * switch, the Music Assistant rows) are always listed — the shell no longer holds
+ * their sections, but their names are fixed. Dynamic rows are only listed when the
+ * caller can still name them, which is what [libraryTitles] (`latest:<id>` to
+ * library name) supplies; fallback titles ensure offline, plugin, and network
+ * share rows remain restorable.
  */
 fun HomeRowLayout.restorableHiddenRows(
     libraryTitles: Map<String, String> = emptyMap()
@@ -364,20 +515,21 @@ fun HomeRowLayout.restorableHiddenRows(
     val fixed =
         listOf(
             HomeRowIds.SUGGESTIONS,
-            HomeRowIds.CONTINUE_WATCHING,
-            HomeRowIds.NEXT_UP,
+            HomeRowIds.UP_NEXT,
             HomeRowIds.LIBRARIES,
             HomeRowIds.ALL_LATEST,
         )
     return hidden
         .filter { rowId ->
-            rowId in fixed ||
-                rowId.startsWith(HomeRowIds.MUSIC_ASSISTANT_PREFIX) ||
-                rowId.startsWith(HomeRowIds.OFFLINE_PREFIX) ||
-                rowId.startsWith(HomeRowIds.NETWORK_SHARE_PREFIX) ||
-                rowId.startsWith(HomeRowIds.PLUGIN_PREFIX) ||
-                rowId in libraryTitles ||
-                rowId.startsWith(HomeRowIds.LATEST_PREFIX)
+            rowId != HomeRowIds.LEGACY_CONTINUE_WATCHING &&
+                rowId != HomeRowIds.LEGACY_NEXT_UP &&
+                (rowId in fixed ||
+                    rowId.startsWith(HomeRowIds.MUSIC_ASSISTANT_PREFIX) ||
+                    rowId.startsWith(HomeRowIds.OFFLINE_PREFIX) ||
+                    rowId.startsWith(HomeRowIds.NETWORK_SHARE_PREFIX) ||
+                    rowId.startsWith(HomeRowIds.PLUGIN_PREFIX) ||
+                    rowId in libraryTitles ||
+                    rowId.startsWith(HomeRowIds.LATEST_PREFIX))
         }
         .sortedBy { rowId -> fixed.indexOf(rowId).takeIf { it >= 0 } ?: Int.MAX_VALUE }
         .map { rowId -> rowId to (libraryTitles[rowId] ?: homeRowFallbackTitle(rowId)) }

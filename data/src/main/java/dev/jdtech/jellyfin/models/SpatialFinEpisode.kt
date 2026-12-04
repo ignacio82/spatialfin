@@ -42,11 +42,21 @@ suspend fun BaseItemDto.toSpatialFinEpisode(
     jellyfinRepository: JellyfinRepository,
     database: ServerDatabaseDao? = null,
 ): SpatialFinEpisode? {
+    val localSources =
+        database?.getSources(id)?.map { it.toSpatialFinSource(database) }.orEmpty()
+    return toSpatialFinEpisode(
+        jellyfinRepository = jellyfinRepository,
+        preloadedLocalSources = localSources,
+    )
+}
+
+suspend fun BaseItemDto.toSpatialFinEpisode(
+    jellyfinRepository: JellyfinRepository,
+    preloadedLocalSources: List<SpatialFinSource>,
+): SpatialFinEpisode? {
     val sources = mutableListOf<SpatialFinSource>()
     sources.addAll(mediaSources?.map { it.toSpatialFinSource(jellyfinRepository, id) } ?: emptyList())
-    if (database != null) {
-        sources.addAll(database.getSources(id).map { it.toSpatialFinSource(database) })
-    }
+    sources.addAll(preloadedLocalSources)
     return try {
         SpatialFinEpisode(
             id = id,
@@ -93,6 +103,51 @@ fun SpatialFinEpisodeDto.toSpatialFinEpisode(
             trickplayInfos[source.id] = it
         }
     }
+    return toSpatialFinEpisode(
+        userData = userData,
+        sources = sources,
+        trickplayInfos = trickplayInfos,
+    )
+}
+
+fun List<SpatialFinEpisodeDto>.toSpatialFinEpisodes(
+    database: ServerDatabaseDao,
+    userId: UUID?,
+): List<SpatialFinEpisode> {
+    if (isEmpty()) return emptyList()
+    val itemIds = map { it.id }
+    val sourcesByItemId = database.getSourcesGroupedByItemIds(itemIds)
+    val allSourceIds = sourcesByItemId.values.flatten().map { it.id }
+    val streamsBySourceId = database.getMediaStreamsGroupedBySourceIds(allSourceIds)
+    val trickplayBySourceId = database.getTrickplayInfoGroupedBySourceIds(allSourceIds)
+    val userDataByItemId =
+        if (userId != null) database.getUserDataByItemIdsGrouped(itemIds, userId) else emptyMap()
+
+    return map { dto ->
+        val itemSources =
+            sourcesByItemId[dto.id].orEmpty().map { sourceDto ->
+                sourceDto.toSpatialFinSource(streamsBySourceId[sourceDto.id].orEmpty())
+            }
+        val trickplayInfos = buildMap {
+            for (source in itemSources) {
+                trickplayBySourceId[source.id]?.toSpatialFinTrickplayInfo()?.let { info ->
+                    put(source.id, info)
+                }
+            }
+        }
+        dto.toSpatialFinEpisode(
+            userData = userDataByItemId[dto.id],
+            sources = itemSources,
+            trickplayInfos = trickplayInfos,
+        )
+    }
+}
+
+private fun SpatialFinEpisodeDto.toSpatialFinEpisode(
+    userData: SpatialFinUserDataDto?,
+    sources: List<SpatialFinSource>,
+    trickplayInfos: Map<String, SpatialFinTrickplayInfo>,
+): SpatialFinEpisode {
     return SpatialFinEpisode(
         id = id,
         name = name,

@@ -276,7 +276,13 @@ private fun BeamRenderIntSelect(preference: PreferenceIntSelect, appPreferences:
 @Composable
 private fun BeamRenderIntInput(preference: PreferenceIntInput, appPreferences: AppPreferences) {
     var value by rememberSaveable(preference.backendPreference.backendName) {
-        mutableIntStateOf(appPreferences.getValue(preference.backendPreference))
+        mutableIntStateOf(
+            if (preference.value >= 0) {
+                preference.value
+            } else {
+                appPreferences.getValue(preference.backendPreference)
+            }
+        )
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(preference.nameStringResource), style = MaterialTheme.typography.bodyLarge)

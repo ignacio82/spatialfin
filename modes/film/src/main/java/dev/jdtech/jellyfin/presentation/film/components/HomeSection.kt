@@ -26,11 +26,56 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.jdtech.jellyfin.film.presentation.home.HomeAction
 import dev.jdtech.jellyfin.models.HomeSection
-import dev.jdtech.jellyfin.models.deduplicateMovieVersions
+import dev.jdtech.jellyfin.models.LocalVideoItem
+import dev.jdtech.jellyfin.models.NetworkVideoItem
+import dev.jdtech.jellyfin.models.SpatialFinAudioBook
+import dev.jdtech.jellyfin.models.SpatialFinAudioTrack
+import dev.jdtech.jellyfin.models.SpatialFinBoxSet
+import dev.jdtech.jellyfin.models.SpatialFinCollection
+import dev.jdtech.jellyfin.models.SpatialFinEpisode
+import dev.jdtech.jellyfin.models.SpatialFinItem
+import dev.jdtech.jellyfin.models.SpatialFinMovie
+import dev.jdtech.jellyfin.models.SpatialFinMusicAlbum
+import dev.jdtech.jellyfin.models.SpatialFinMusicArtist
+import dev.jdtech.jellyfin.models.SpatialFinPlaylist
+import dev.jdtech.jellyfin.models.SpatialFinShow
 import dev.jdtech.jellyfin.presentation.components.HomeRowArrangeSlot
 import dev.jdtech.jellyfin.presentation.components.HomeRowArrangeState
 import dev.jdtech.jellyfin.presentation.components.homeRowArrangeHandle
+import dev.jdtech.jellyfin.settings.domain.HomeRowIds
 import dev.spatialfin.presentation.theme.spacings
+
+internal fun resolveSectionDirection(section: HomeSection): Direction {
+    val rowId = section.rowId
+    return when {
+        rowId == HomeRowIds.UP_NEXT -> Direction.HORIZONTAL
+        rowId != null && rowId.startsWith(HomeRowIds.MUSIC_ASSISTANT_PREFIX) -> Direction.SQUARE
+        rowId != null && rowId.startsWith(HomeRowIds.NETWORK_SHARE_PREFIX) -> Direction.HORIZONTAL
+        rowId != null && rowId.startsWith(HomeRowIds.PLUGIN_PREFIX) -> Direction.HORIZONTAL
+        rowId == HomeRowIds.offline("movies") || rowId == HomeRowIds.offline("shows") ->
+            Direction.VERTICAL
+        else -> resolveItemsDirection(section.items)
+    }
+}
+
+private fun resolveItemsDirection(items: List<SpatialFinItem>): Direction {
+    val first = items.firstOrNull() ?: return Direction.HORIZONTAL
+    return when (first) {
+        is SpatialFinEpisode,
+        is NetworkVideoItem,
+        is LocalVideoItem -> Direction.HORIZONTAL
+        is SpatialFinAudioTrack,
+        is SpatialFinMusicAlbum,
+        is SpatialFinMusicArtist,
+        is SpatialFinPlaylist,
+        is SpatialFinAudioBook -> Direction.SQUARE
+        is SpatialFinMovie,
+        is SpatialFinShow,
+        is SpatialFinBoxSet,
+        is SpatialFinCollection -> Direction.VERTICAL
+        else -> Direction.HORIZONTAL
+    }
+}
 
 @Composable
 fun HomeSection(
@@ -39,34 +84,35 @@ fun HomeSection(
     itemsPadding: PaddingValues,
     onAction: (HomeAction) -> Unit,
     modifier: Modifier = Modifier,
+    direction: Direction = resolveSectionDirection(section),
     onSeeAll: (() -> Unit)? = null,
-    onItemLongClick: ((dev.jdtech.jellyfin.models.SpatialFinItem) -> Unit)? = null,
+    onItemLongClick: ((SpatialFinItem) -> Unit)? = null,
     arrangeState: HomeRowArrangeState? = null,
 ) {
-    val sectionItems = section.items.deduplicateMovieVersions()
+    val sectionItems = section.items
     Column(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp).padding(itemsPadding),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             // Shelf title — design's accent tick + title + muted count.
             Row(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .clip(RoundedCornerShape(8.dp))
-                    .homeRowArrangeHandle(enabled = arrangeState != null) {
-                        arrangeState?.onStartArranging?.invoke()
-                    },
+                modifier =
+                    Modifier.weight(1f, fill = false)
+                        .clip(RoundedCornerShape(8.dp))
+                        .homeRowArrangeHandle(enabled = arrangeState != null) {
+                            arrangeState?.onStartArranging?.invoke()
+                        },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {
                 Box(
-                    modifier = Modifier
-                        .width(3.dp)
-                        .height(16.dp)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(MaterialTheme.colorScheme.primary),
+                    modifier =
+                        Modifier.width(3.dp)
+                            .height(16.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(MaterialTheme.colorScheme.primary),
                 )
                 Text(
                     text = section.name.asString(),
@@ -82,7 +128,7 @@ fun HomeSection(
             if (arrangeState?.isArranging == true) {
                 HomeRowArrangeSlot(arrangeState)
             } else if (onSeeAll != null) {
-                androidx.compose.material3.TextButton(onClick = onSeeAll) {
+                TextButton(onClick = onSeeAll) {
                     Text("See All")
                 }
             }
@@ -95,7 +141,7 @@ fun HomeSection(
             items(sectionItems, key = { it.id }) { item ->
                 ItemCard(
                     item = item,
-                    direction = Direction.HORIZONTAL,
+                    direction = direction,
                     displayRatings = displayRatings,
                     onClick = { onAction(HomeAction.OnItemClick(item)) },
                     onLongClick = onItemLongClick,

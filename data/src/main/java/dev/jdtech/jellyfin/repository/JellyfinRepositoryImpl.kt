@@ -33,6 +33,7 @@ import dev.jdtech.jellyfin.models.toSpatialFinAudioTrack
 import dev.jdtech.jellyfin.models.toSpatialFinCollection
 import dev.jdtech.jellyfin.models.toSpatialFinEpisode
 import dev.jdtech.jellyfin.models.toSpatialFinEpisodeDto
+import dev.jdtech.jellyfin.models.toSpatialFinEpisodes
 import dev.jdtech.jellyfin.models.toSpatialFinItem
 import dev.jdtech.jellyfin.models.toSpatialFinLyrics
 import dev.jdtech.jellyfin.models.toSpatialFinMusicAlbum
@@ -764,10 +765,6 @@ class JellyfinRepositoryImpl(
                 }
             } else {
                 val activeUserId = snapshotUserId()
-                downloadStorageManager.reconcileCurrentServerDownloads(
-                    appPreferences.getValue(appPreferences.currentServer),
-                    activeUserId,
-                )
                 database.getSeasonsByShowId(seriesId).map {
                     it.toSpatialFinSeason(database, activeUserId)
                 }
@@ -777,16 +774,23 @@ class JellyfinRepositoryImpl(
     override suspend fun getNextUp(seriesId: UUID?): List<SpatialFinEpisode> =
         withContext(Dispatchers.IO) {
             val activeUserId = requireActiveUserId()
-            apiClient.showApi
-                .getNextUp(
-                    activeUserId,
-                    limit = 24,
-                    seriesId = seriesId,
-                    enableResumable = false,
+            val dtos =
+                apiClient.showApi
+                    .getNextUp(
+                        activeUserId,
+                        limit = 24,
+                        seriesId = seriesId,
+                        enableResumable = false,
+                    )
+                    .content
+                    .items
+            val localSourcesByItemId = preloadLocalSourcesByItemId(dtos.map { it.id })
+            dtos.mapNotNull { dto ->
+                dto.toSpatialFinEpisode(
+                    jellyfinRepository = this@JellyfinRepositoryImpl,
+                    preloadedLocalSources = localSourcesByItemId[dto.id].orEmpty(),
                 )
-                .content
-                .items
-                .mapNotNull { it.toSpatialFinEpisode(this@JellyfinRepositoryImpl, database) }
+            }
         }
 
     override suspend fun getEpisodes(
@@ -800,29 +804,52 @@ class JellyfinRepositoryImpl(
         withContext(Dispatchers.IO) {
             if (!offline) {
                 val activeUserId = requireActiveUserId()
-                apiClient.showApi
-                    .getEpisodes(
-                        seriesId,
-                        activeUserId,
-                        seasonId = seasonId,
-                        fields = fields,
-                        startItemId = startItemId,
-                        limit = limit,
+                val dtos =
+                    apiClient.showApi
+                        .getEpisodes(
+                            seriesId,
+                            activeUserId,
+                            seasonId = seasonId,
+                            fields = fields,
+                            startItemId = startItemId,
+                            limit = limit,
+                        )
+                        .content
+                        .items
+                val localSourcesByItemId = preloadLocalSourcesByItemId(dtos.map { it.id })
+                dtos.mapNotNull { dto ->
+                    dto.toSpatialFinEpisode(
+                        jellyfinRepository = this@JellyfinRepositoryImpl,
+                        preloadedLocalSources = localSourcesByItemId[dto.id].orEmpty(),
                     )
-                    .content
-                    .items
-                    .mapNotNull { it.toSpatialFinEpisode(this@JellyfinRepositoryImpl, database) }
+                }
             } else {
                 val activeUserId = snapshotUserId()
-                downloadStorageManager.reconcileCurrentServerDownloads(
-                    appPreferences.getValue(appPreferences.currentServer),
-                    activeUserId,
-                )
-                database.getEpisodesBySeasonId(seasonId).map {
-                    it.toSpatialFinEpisode(database, activeUserId)
-                }
+                database.getEpisodesBySeasonId(seasonId).toSpatialFinEpisodes(database, activeUserId)
             }
         }
+
+    override suspend fun getDownloadedEpisodes(showId: UUID): List<SpatialFinEpisode> =
+        withContext(Dispatchers.IO) {
+            val activeUserId = snapshotUserId()
+            database
+                .getEpisodesByShowId(showId)
+                .toSpatialFinEpisodes(database, activeUserId)
+                .filter { it.isDownloaded() }
+        }
+
+    private fun preloadLocalSourcesByItemId(itemIds: List<UUID>): Map<UUID, List<SpatialFinSource>> {
+        if (itemIds.isEmpty()) return emptyMap()
+        val sourcesByItemId = database.getSourcesGroupedByItemIds(itemIds)
+        if (sourcesByItemId.isEmpty()) return emptyMap()
+        val allSourceIds = sourcesByItemId.values.flatten().map { it.id }
+        val streamsBySourceId = database.getMediaStreamsGroupedBySourceIds(allSourceIds)
+        return sourcesByItemId.mapValues { (_, sourceDtos) ->
+            sourceDtos.map { dto ->
+                dto.toSpatialFinSource(streamsBySourceId[dto.id].orEmpty())
+            }
+        }
+    }
 
     override suspend fun getMediaSources(
         itemId: UUID,

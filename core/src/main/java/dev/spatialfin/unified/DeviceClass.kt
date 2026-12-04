@@ -45,6 +45,13 @@ data class DeviceClassCapabilities(val deviceClass: DeviceClass) {
     val useImageCrossfades: Boolean = deviceClass != DeviceClass.TV
 
     /**
+     * Default Coil disk cache budget in MB when the user has not explicitly customized
+     * `AppPreferences.imageCacheSize`. Android TV devices often ship with 4-8 GB storage,
+     * so TV defaults to 32 MB while Phone and XR default to 64 MB.
+     */
+    val defaultImageCacheSizeMb: Int = if (deviceClass == DeviceClass.TV) 32 else 64
+
+    /**
      * Eager LLM (Gemma) init is skipped on TV and XR. TV has no voice surface, and XR needs
      * to give SceneCore/Compose the first frame before LiteRT claims GPU time.
      */

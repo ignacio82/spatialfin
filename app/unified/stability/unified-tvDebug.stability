@@ -16,54 +16,48 @@ private fun dev.jdtech.jellyfin.presentation.local.EmptyState(title: kotlin.Stri
     - modifier: STABLE (marked @Stable or @Immutable)
 
 @Composable
-public fun dev.jdtech.jellyfin.presentation.local.LocalMediaScreen(hasServers: kotlin.Boolean, appPreferences: dev.jdtech.jellyfin.settings.domain.AppPreferences, onItemClick: kotlin.Function1<dev.jdtech.jellyfin.models.LocalVideoItem, kotlin.Unit>, onManageServersClick: kotlin.Function0<kotlin.Unit>, onSettingsClick: kotlin.Function0<kotlin.Unit>, onLanguageSettingsClick: kotlin.Function0<kotlin.Unit>, onVoiceSettingsClick: kotlin.Function0<kotlin.Unit>, viewModel: dev.jdtech.jellyfin.presentation.local.LocalMediaViewModel): kotlin.Unit
-  skippable: false
+public fun dev.jdtech.jellyfin.presentation.local.LocalMediaScreen(hasServers: kotlin.Boolean, appPreferences: dev.jdtech.jellyfin.settings.domain.AppPreferences, onItemClick: kotlin.Function1<dev.jdtech.jellyfin.models.LocalVideoItem, kotlin.Unit>, onManageServersClick: kotlin.Function0<kotlin.Unit>, onSettingsClick: kotlin.Function0<kotlin.Unit>, onLanguageSettingsClick: kotlin.Function0<kotlin.Unit>, viewModel: dev.jdtech.jellyfin.presentation.local.LocalMediaViewModel): kotlin.Unit
+  skippable: true
   restartable: true
   params:
     - hasServers: STABLE (primitive type)
-    - appPreferences: STABLE (class with no mutable properties)
+    - appPreferences: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - onItemClick: STABLE (function type)
     - onManageServersClick: STABLE (function type)
     - onSettingsClick: STABLE (function type)
     - onLanguageSettingsClick: STABLE (function type)
-    - onVoiceSettingsClick: STABLE (function type)
-    - viewModel: RUNTIME (requires runtime check)
+    - viewModel: UNSTABLE (has mutable properties or unstable members)
 
 @Composable
-private fun dev.jdtech.jellyfin.presentation.local.LocalMediaScreenLayout(hasPermission: kotlin.Boolean, hasServers: kotlin.Boolean, needsLanguageSetup: kotlin.Boolean, needsAiSetup: kotlin.Boolean, serverPromptDismissed: kotlin.Boolean, state: dev.jdtech.jellyfin.presentation.local.LocalMediaState, onGrantPermission: kotlin.Function0<kotlin.Unit>, onItemClick: kotlin.Function1<dev.jdtech.jellyfin.models.LocalVideoItem, kotlin.Unit>, onManageServersClick: kotlin.Function0<kotlin.Unit>, onSettingsClick: kotlin.Function0<kotlin.Unit>, onLanguageSettingsClick: kotlin.Function0<kotlin.Unit>, onVoiceSettingsClick: kotlin.Function0<kotlin.Unit>, onDismissServerPrompt: kotlin.Function0<kotlin.Unit>, onDismissLanguagePrompt: kotlin.Function0<kotlin.Unit>, onDismissAiPrompt: kotlin.Function0<kotlin.Unit>, onRetry: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+private fun dev.jdtech.jellyfin.presentation.local.LocalMediaScreenLayout(hasPermission: kotlin.Boolean, hasServers: kotlin.Boolean, needsLanguageSetup: kotlin.Boolean, state: dev.jdtech.jellyfin.presentation.local.LocalMediaState, onGrantPermission: kotlin.Function0<kotlin.Unit>, onItemClick: kotlin.Function1<dev.jdtech.jellyfin.models.LocalVideoItem, kotlin.Unit>, onManageServersClick: kotlin.Function0<kotlin.Unit>, onSettingsClick: kotlin.Function0<kotlin.Unit>, onLanguageSettingsClick: kotlin.Function0<kotlin.Unit>, onDismissLanguagePrompt: kotlin.Function0<kotlin.Unit>, onRetry: kotlin.Function0<kotlin.Unit>): kotlin.Unit
+  skippable: true
   restartable: true
   params:
     - hasPermission: STABLE (primitive type)
     - hasServers: STABLE (primitive type)
     - needsLanguageSetup: STABLE (primitive type)
-    - needsAiSetup: STABLE (primitive type)
-    - serverPromptDismissed: STABLE (primitive type)
-    - state: RUNTIME (requires runtime check)
+    - state: UNSTABLE (has mutable properties or unstable members)
     - onGrantPermission: STABLE (function type)
     - onItemClick: STABLE (function type)
     - onManageServersClick: STABLE (function type)
     - onSettingsClick: STABLE (function type)
     - onLanguageSettingsClick: STABLE (function type)
-    - onVoiceSettingsClick: STABLE (function type)
-    - onDismissServerPrompt: STABLE (function type)
     - onDismissLanguagePrompt: STABLE (function type)
-    - onDismissAiPrompt: STABLE (function type)
     - onRetry: STABLE (function type)
 
 @Composable
 public fun dev.jdtech.jellyfin.presentation.local.LocalVideoScreen(mediaStoreId: kotlin.Long, navigateBack: kotlin.Function0<kotlin.Unit>, onPlay: kotlin.Function1<dev.jdtech.jellyfin.presentation.player.PlayRequest, kotlin.Unit>, viewModel: dev.jdtech.jellyfin.presentation.local.LocalVideoViewModel): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
     - mediaStoreId: STABLE (primitive type)
     - navigateBack: STABLE (function type)
     - onPlay: STABLE (function type)
-    - viewModel: RUNTIME (requires runtime check)
+    - viewModel: UNSTABLE (has mutable properties or unstable members)
 
 @Composable
 private fun dev.jdtech.jellyfin.presentation.local.LocalVideoScreenLayout(state: dev.jdtech.jellyfin.presentation.local.LocalVideoState, onBack: kotlin.Function0<kotlin.Unit>, onPlay: kotlin.Function2<kotlin.Boolean, kotlin.Boolean, kotlin.Unit>, onTogglePlayed: kotlin.Function1<kotlin.Boolean, kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
     - state: UNSTABLE (has mutable properties or unstable members)
@@ -99,33 +93,36 @@ private fun dev.jdtech.jellyfin.presentation.settings.components.VoicePickerRow(
     - onPreview: STABLE (function type)
 
 @Composable
-public fun dev.spatialfin.NavigationRoot(navController: androidx.navigation.NavHostController, hasServers: kotlin.Boolean, hasCurrentServer: kotlin.Boolean, hasCurrentUser: kotlin.Boolean, onboardingCompleted: kotlin.Boolean, appPreferences: dev.jdtech.jellyfin.settings.domain.AppPreferences, initialSearchQuery: kotlin.String?, onReconnect: kotlin.Function0<kotlin.Unit>, xrSpaceMode: dev.spatialfin.unified.XrSpaceMode?, onEnterFullSpace: kotlin.Function0<kotlin.Unit>?, onEnterHomeSpace: kotlin.Function0<kotlin.Unit>?, currentUser: dev.jdtech.jellyfin.models.User?, currentServerAddress: kotlin.String?, fcastSession: dev.spatialfin.fcast.session.CastSessionManager?, onMaItemTap: kotlin.Function1<dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Boolean>?, onVoiceClick: kotlin.Function0<kotlin.Unit>?): kotlin.Unit
-  skippable: false
+public fun dev.spatialfin.NavigationRoot(navController: androidx.navigation.NavHostController, navGraph: androidx.navigation.NavGraph, shellStateHolder: androidx.compose.runtime.saveable.SaveableStateHolder, observerState: dev.spatialfin.XrNavigationObserverState, state: dev.jdtech.jellyfin.viewmodels.MainState, lanSetupController: dev.jdtech.jellyfin.setup.lan.LanSetupController, appPreferences: dev.jdtech.jellyfin.settings.domain.AppPreferences, onActivateStandalone: kotlin.Function0<kotlin.Unit>, onLogout: kotlin.Function0<kotlin.Unit>, initialSearchQuery: kotlin.String?, onInitialSearchConsumed: kotlin.Function0<kotlin.Unit>, onReconnect: kotlin.Function0<kotlin.Unit>, xrSpaceMode: dev.spatialfin.unified.XrSpaceMode?, onEnterFullSpace: kotlin.Function0<kotlin.Unit>?, onEnterHomeSpace: kotlin.Function0<kotlin.Unit>?, fcastSession: dev.spatialfin.fcast.session.CastSessionManager?, onMaItemTap: kotlin.Function1<dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Boolean>?, onVoiceClick: kotlin.Function0<kotlin.Unit>?, maMiniPlayerOverlay: @[Composable] androidx.compose.runtime.internal.ComposableFunction0<kotlin.Unit>?): kotlin.Unit
+  skippable: true
   restartable: true
   params:
-    - navController: UNKNOWN (interface or non-final class; concrete implementation unknown)
-    - hasServers: STABLE (primitive type)
-    - hasCurrentServer: STABLE (primitive type)
-    - hasCurrentUser: STABLE (primitive type)
-    - onboardingCompleted: STABLE (primitive type)
-    - appPreferences: STABLE (class with no mutable properties)
+    - navController: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - navGraph: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - shellStateHolder: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - observerState: STABLE (class with no mutable properties)
+    - state: UNSTABLE (has mutable properties or unstable members)
+    - lanSetupController: UNSTABLE (has mutable properties or unstable members)
+    - appPreferences: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - onActivateStandalone: STABLE (function type)
+    - onLogout: STABLE (function type)
     - initialSearchQuery: STABLE (class with no mutable properties)
+    - onInitialSearchConsumed: STABLE (function type)
     - onReconnect: STABLE (function type)
     - xrSpaceMode: STABLE (class with no mutable properties)
     - onEnterFullSpace: STABLE (function type)
     - onEnterHomeSpace: STABLE (function type)
-    - currentUser: UNSTABLE (has mutable properties or unstable members)
-    - currentServerAddress: STABLE (class with no mutable properties)
-    - fcastSession: STABLE (class with no mutable properties)
+    - fcastSession: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - onMaItemTap: STABLE (function type)
     - onVoiceClick: STABLE (function type)
+    - maMiniPlayerOverlay: STABLE (composable function type)
 
 @Composable
 private fun dev.spatialfin.XrProfileRailButton(user: dev.jdtech.jellyfin.models.User, serverAddress: kotlin.String?, onClick: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
-    - user: UNSTABLE (has mutable properties or unstable members)
+    - user: UNSTABLE (cross-module type without @Stable/@Immutable)
     - serverAddress: STABLE (class with no mutable properties)
     - onClick: STABLE (function type)
 
@@ -150,11 +147,18 @@ public fun dev.spatialfin.presentation.settings.components.SubtitlePreviewCard(a
   skippable: true
   restartable: true
   params:
-    - appPreferences: STABLE (class with no mutable properties)
+    - appPreferences: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - modifier: STABLE (marked @Stable or @Immutable)
 
 @Composable
-public fun dev.spatialfin.rememberPlaybackLauncher(): kotlin.Function1<dev.jdtech.jellyfin.presentation.player.PlayRequest, kotlin.Unit>
+public fun dev.spatialfin.rememberPlaybackLauncher(onPrepareMultitaskLaunch: kotlin.Function0<kotlin.Unit>?): kotlin.Function1<dev.jdtech.jellyfin.presentation.player.PlayRequest, kotlin.Unit>
+  skippable: false
+  restartable: false
+  params:
+    - onPrepareMultitaskLaunch: STABLE (function type)
+
+@Composable
+public fun dev.spatialfin.rememberXrNavigationObserverState(): dev.spatialfin.XrNavigationObserverState
   skippable: false
   restartable: false
   params:
@@ -168,20 +172,20 @@ private fun dev.spatialfin.unified.BadgeChip(text: kotlin.String): kotlin.Unit
 
 @Composable
 private fun dev.spatialfin.unified.ChapterSelectionDialog(chapters: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinChapter>, activeChapter: dev.jdtech.jellyfin.models.SpatialFinChapter?, baseUrl: kotlin.String, itemId: java.util.UUID, accessToken: kotlin.String?, onSelectChapter: kotlin.Function1<dev.jdtech.jellyfin.models.SpatialFinChapter, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
     - chapters: RUNTIME (requires runtime check)
-    - activeChapter: UNSTABLE (has mutable properties or unstable members)
+    - activeChapter: UNSTABLE (cross-module type without @Stable/@Immutable)
     - baseUrl: STABLE (String is immutable)
-    - itemId: UNSTABLE (has mutable properties or unstable members)
+    - itemId: UNSTABLE (Java class; stability cannot be inferred)
     - accessToken: STABLE (class with no mutable properties)
     - onSelectChapter: STABLE (function type)
     - onDismiss: STABLE (function type)
 
 @Composable
 private fun dev.spatialfin.unified.DisambiguationCard(index: kotlin.Int, item: dev.jdtech.jellyfin.models.SpatialFinItem, onClick: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
     - index: STABLE (primitive type)
@@ -190,7 +194,7 @@ private fun dev.spatialfin.unified.DisambiguationCard(index: kotlin.Int, item: d
 
 @Composable
 public fun dev.spatialfin.unified.DisambiguationCarousel(query: kotlin.String, items: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinItem>, onSelect: kotlin.Function2<kotlin.Int, dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>, modifier: androidx.compose.ui.Modifier): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
     - query: STABLE (String is immutable)
@@ -201,10 +205,10 @@ public fun dev.spatialfin.unified.DisambiguationCarousel(query: kotlin.String, i
 
 @Composable
 public fun dev.spatialfin.unified.RemoteControlMiniPlayer(session: org.jellyfin.sdk.model.api.SessionInfoDto?, availableSessions: kotlin.collections.List<org.jellyfin.sdk.model.api.SessionInfoDto>, baseUrl: kotlin.String, accessToken: kotlin.String?, mediaStreams: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinMediaStream>, chapters: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinChapter>, onSelectSession: kotlin.Function1<kotlin.String, kotlin.Unit>, onPlayStateCommand: kotlin.Function1<org.jellyfin.sdk.model.api.PlaystateCommand, kotlin.Unit>, onGeneralCommand: kotlin.Function2<org.jellyfin.sdk.model.api.GeneralCommandType, kotlin.collections.Map<kotlin.String, kotlin.String>?, kotlin.Unit>, onSeekTo: kotlin.Function1<kotlin.Long, kotlin.Unit>, onSeekBy: kotlin.Function1<kotlin.Long, kotlin.Unit>, onSetVolume: kotlin.Function1<kotlin.Int, kotlin.Unit>, onToggleMute: kotlin.Function0<kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>, modifier: androidx.compose.ui.Modifier): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
-    - session: UNSTABLE (has mutable properties or unstable members)
+    - session: UNSTABLE (cross-module type without @Stable/@Immutable)
     - availableSessions: RUNTIME (requires runtime check)
     - baseUrl: STABLE (String is immutable)
     - accessToken: STABLE (class with no mutable properties)
@@ -229,10 +233,10 @@ public fun dev.spatialfin.unified.RemoteControlMiniPlayerHost(modifier: androidx
 
 @Composable
 public fun dev.spatialfin.unified.RemoteControlView(session: org.jellyfin.sdk.model.api.SessionInfoDto, availableSessions: kotlin.collections.List<org.jellyfin.sdk.model.api.SessionInfoDto>, baseUrl: kotlin.String, accessToken: kotlin.String?, mediaStreams: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinMediaStream>, chapters: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinChapter>, onSelectSession: kotlin.Function1<kotlin.String, kotlin.Unit>, onPlayStateCommand: kotlin.Function1<org.jellyfin.sdk.model.api.PlaystateCommand, kotlin.Unit>, onGeneralCommand: kotlin.Function2<org.jellyfin.sdk.model.api.GeneralCommandType, kotlin.collections.Map<kotlin.String, kotlin.String>?, kotlin.Unit>, onSeekTo: kotlin.Function1<kotlin.Long, kotlin.Unit>, onSeekBy: kotlin.Function1<kotlin.Long, kotlin.Unit>, onSetVolume: kotlin.Function1<kotlin.Int, kotlin.Unit>, onToggleMute: kotlin.Function0<kotlin.Unit>, modifier: androidx.compose.ui.Modifier): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
-    - session: UNSTABLE (has mutable properties or unstable members)
+    - session: UNSTABLE (cross-module type without @Stable/@Immutable)
     - availableSessions: RUNTIME (requires runtime check)
     - baseUrl: STABLE (String is immutable)
     - accessToken: STABLE (class with no mutable properties)
@@ -249,7 +253,7 @@ public fun dev.spatialfin.unified.RemoteControlView(session: org.jellyfin.sdk.mo
 
 @Composable
 private fun dev.spatialfin.unified.RemoteSessionSelector(sessions: kotlin.collections.List<org.jellyfin.sdk.model.api.SessionInfoDto>, selectedSessionId: kotlin.String?, onSelectSession: kotlin.Function1<kotlin.String, kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
     - sessions: RUNTIME (requires runtime check)
@@ -257,16 +261,18 @@ private fun dev.spatialfin.unified.RemoteSessionSelector(sessions: kotlin.collec
     - onSelectSession: STABLE (function type)
 
 @Composable
-private fun dev.spatialfin.unified.UnifiedMainActivity.FullSpaceContent(session: androidx.xr.runtime.Session, navController: androidx.navigation.NavHostController, state: dev.jdtech.jellyfin.viewmodels.MainState, appPreferences: dev.jdtech.jellyfin.settings.domain.AppPreferences, onboardingCompleted: kotlin.Boolean, voiceSearchQuery: kotlin.String?, voiceState: dev.jdtech.jellyfin.player.xr.voice.VoiceState, partialTranscript: kotlin.String, voiceFeedback: kotlin.String?, voiceGestureArmingProgress: kotlin.Float, voiceGestureHint: kotlin.String?, voiceMicLevel: kotlin.Float, transitioning: kotlin.Boolean, recommendationContext: dev.jdtech.jellyfin.player.xr.voice.RecommendationContext?, onSelectRecommendation: kotlin.Function2<kotlin.Int, dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>, onDismissRecommendation: kotlin.Function0<kotlin.Unit>, onReconnect: kotlin.Function0<kotlin.Unit>, onEnterHomeSpace: kotlin.Function0<kotlin.Unit>, onVoiceClick: kotlin.Function0<kotlin.Unit>?): kotlin.Unit
-  skippable: false
+private fun dev.spatialfin.unified.UnifiedMainActivity.FullSpaceContent(navController: androidx.navigation.NavHostController, navGraph: androidx.navigation.NavGraph, shellStateHolder: androidx.compose.runtime.saveable.SaveableStateHolder, observerState: dev.spatialfin.XrNavigationObserverState, state: dev.jdtech.jellyfin.viewmodels.MainState, appPreferences: dev.jdtech.jellyfin.settings.domain.AppPreferences, voiceSearchQuery: kotlin.String?, onInitialSearchConsumed: kotlin.Function0<kotlin.Unit>, voiceState: dev.jdtech.jellyfin.player.xr.voice.VoiceState, partialTranscript: kotlin.String, voiceFeedback: kotlin.String?, voiceGestureArmingProgress: kotlin.Float, voiceGestureHint: kotlin.String?, voiceMicLevel: kotlin.Float, transitioning: kotlin.Boolean, recommendationContext: dev.jdtech.jellyfin.player.xr.voice.RecommendationContext?, onSelectRecommendation: kotlin.Function2<kotlin.Int, dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>, onDismissRecommendation: kotlin.Function0<kotlin.Unit>, onReconnect: kotlin.Function0<kotlin.Unit>, onActivateStandalone: kotlin.Function0<kotlin.Unit>, onLogout: kotlin.Function0<kotlin.Unit>, onEnterHomeSpace: kotlin.Function0<kotlin.Unit>, onVoiceClick: kotlin.Function0<kotlin.Unit>?): kotlin.Unit
+  skippable: true
   restartable: true
   params:
-    - session: UNSTABLE (has mutable properties or unstable members)
-    - navController: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - navController: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - navGraph: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - shellStateHolder: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - observerState: STABLE (class with no mutable properties)
     - state: UNSTABLE (has mutable properties or unstable members)
-    - appPreferences: STABLE (class with no mutable properties)
-    - onboardingCompleted: STABLE (primitive type)
+    - appPreferences: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - voiceSearchQuery: STABLE (class with no mutable properties)
+    - onInitialSearchConsumed: STABLE (function type)
     - voiceState: STABLE (class with no mutable properties)
     - partialTranscript: STABLE (String is immutable)
     - voiceFeedback: STABLE (class with no mutable properties)
@@ -274,23 +280,28 @@ private fun dev.spatialfin.unified.UnifiedMainActivity.FullSpaceContent(session:
     - voiceGestureHint: STABLE (class with no mutable properties)
     - voiceMicLevel: STABLE (primitive type)
     - transitioning: STABLE (primitive type)
-    - recommendationContext: STABLE (class with no mutable properties)
+    - recommendationContext: RUNTIME (requires runtime check)
     - onSelectRecommendation: STABLE (function type)
     - onDismissRecommendation: STABLE (function type)
     - onReconnect: STABLE (function type)
+    - onActivateStandalone: STABLE (function type)
+    - onLogout: STABLE (function type)
     - onEnterHomeSpace: STABLE (function type)
     - onVoiceClick: STABLE (function type)
 
 @Composable
-private fun dev.spatialfin.unified.UnifiedMainActivity.HomeSpaceContent(navController: androidx.navigation.NavHostController, state: dev.jdtech.jellyfin.viewmodels.MainState, appPreferences: dev.jdtech.jellyfin.settings.domain.AppPreferences, onboardingCompleted: kotlin.Boolean, voiceSearchQuery: kotlin.String?, voiceState: dev.jdtech.jellyfin.player.xr.voice.VoiceState, partialTranscript: kotlin.String, voiceFeedback: kotlin.String?, voiceGestureArmingProgress: kotlin.Float, voiceGestureHint: kotlin.String?, voiceMicLevel: kotlin.Float, transitioning: kotlin.Boolean, recommendationContext: dev.jdtech.jellyfin.player.xr.voice.RecommendationContext?, onSelectRecommendation: kotlin.Function2<kotlin.Int, dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>, onDismissRecommendation: kotlin.Function0<kotlin.Unit>, onReconnect: kotlin.Function0<kotlin.Unit>, onEnterFullSpace: kotlin.Function0<kotlin.Unit>, onVoiceClick: kotlin.Function0<kotlin.Unit>?): kotlin.Unit
-  skippable: false
+private fun dev.spatialfin.unified.UnifiedMainActivity.HomeSpaceContent(navController: androidx.navigation.NavHostController, navGraph: androidx.navigation.NavGraph, shellStateHolder: androidx.compose.runtime.saveable.SaveableStateHolder, observerState: dev.spatialfin.XrNavigationObserverState, state: dev.jdtech.jellyfin.viewmodels.MainState, appPreferences: dev.jdtech.jellyfin.settings.domain.AppPreferences, voiceSearchQuery: kotlin.String?, onInitialSearchConsumed: kotlin.Function0<kotlin.Unit>, voiceState: dev.jdtech.jellyfin.player.xr.voice.VoiceState, partialTranscript: kotlin.String, voiceFeedback: kotlin.String?, voiceGestureArmingProgress: kotlin.Float, voiceGestureHint: kotlin.String?, voiceMicLevel: kotlin.Float, transitioning: kotlin.Boolean, recommendationContext: dev.jdtech.jellyfin.player.xr.voice.RecommendationContext?, onSelectRecommendation: kotlin.Function2<kotlin.Int, dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>, onDismissRecommendation: kotlin.Function0<kotlin.Unit>, onReconnect: kotlin.Function0<kotlin.Unit>, onActivateStandalone: kotlin.Function0<kotlin.Unit>, onLogout: kotlin.Function0<kotlin.Unit>, onEnterFullSpace: kotlin.Function0<kotlin.Unit>, onVoiceClick: kotlin.Function0<kotlin.Unit>?): kotlin.Unit
+  skippable: true
   restartable: true
   params:
-    - navController: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - navController: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - navGraph: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - shellStateHolder: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - observerState: STABLE (class with no mutable properties)
     - state: UNSTABLE (has mutable properties or unstable members)
-    - appPreferences: STABLE (class with no mutable properties)
-    - onboardingCompleted: STABLE (primitive type)
+    - appPreferences: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - voiceSearchQuery: STABLE (class with no mutable properties)
+    - onInitialSearchConsumed: STABLE (function type)
     - voiceState: STABLE (class with no mutable properties)
     - partialTranscript: STABLE (String is immutable)
     - voiceFeedback: STABLE (class with no mutable properties)
@@ -298,38 +309,41 @@ private fun dev.spatialfin.unified.UnifiedMainActivity.HomeSpaceContent(navContr
     - voiceGestureHint: STABLE (class with no mutable properties)
     - voiceMicLevel: STABLE (primitive type)
     - transitioning: STABLE (primitive type)
-    - recommendationContext: STABLE (class with no mutable properties)
+    - recommendationContext: RUNTIME (requires runtime check)
     - onSelectRecommendation: STABLE (function type)
     - onDismissRecommendation: STABLE (function type)
     - onReconnect: STABLE (function type)
+    - onActivateStandalone: STABLE (function type)
+    - onLogout: STABLE (function type)
     - onEnterFullSpace: STABLE (function type)
     - onVoiceClick: STABLE (function type)
 
 @Composable
-private fun dev.spatialfin.unified.UnifiedMainActivity.XrContent(session: androidx.xr.runtime.Session, navController: androidx.navigation.NavHostController, lifecycleOwner: androidx.lifecycle.LifecycleOwner, coroutineScope: kotlinx.coroutines.CoroutineScope, context: android.content.Context, state: dev.jdtech.jellyfin.viewmodels.MainState, appPreferences: dev.jdtech.jellyfin.settings.domain.AppPreferences, repository: dev.jdtech.jellyfin.repository.JellyfinRepository, initialSearchQueryExtra: kotlin.String?, onboardingCompleted: kotlin.Boolean, onFinishAffinity: kotlin.Function0<kotlin.Unit>, onFinish: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+private fun dev.spatialfin.unified.UnifiedMainActivity.XrContent(session: androidx.xr.runtime.Session, spaceController: dev.spatialfin.unified.XrSpaceController, spaceUiState: dev.spatialfin.unified.XrSpaceUiState, renderedSpaceMode: dev.spatialfin.unified.XrSpaceMode?, onRenderedSpaceModeChange: kotlin.Function1<dev.spatialfin.unified.XrSpaceMode?, kotlin.Unit>, navController: androidx.navigation.NavHostController, navGraph: androidx.navigation.NavGraph, shellStateHolder: androidx.compose.runtime.saveable.SaveableStateHolder, observerState: dev.spatialfin.XrNavigationObserverState, lifecycleOwner: androidx.lifecycle.LifecycleOwner, coroutineScope: kotlinx.coroutines.CoroutineScope, context: android.content.Context, state: dev.jdtech.jellyfin.viewmodels.MainState, appPreferences: dev.jdtech.jellyfin.settings.domain.AppPreferences, repository: dev.jdtech.jellyfin.repository.JellyfinRepository, initialSearchQueryExtra: kotlin.String?, onInitialSearchConsumed: kotlin.Function0<kotlin.Unit>, onActivateStandalone: kotlin.Function0<kotlin.Unit>, onLogout: kotlin.Function0<kotlin.Unit>, onFinishAffinity: kotlin.Function0<kotlin.Unit>, onFinish: kotlin.Function0<kotlin.Unit>): kotlin.Unit
+  skippable: true
   restartable: true
   params:
-    - session: UNSTABLE (has mutable properties or unstable members)
-    - navController: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - session: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - spaceController: UNSTABLE (has mutable properties or unstable members)
+    - spaceUiState: STABLE (class with no mutable properties)
+    - renderedSpaceMode: STABLE (class with no mutable properties)
+    - onRenderedSpaceModeChange: STABLE (function type)
+    - navController: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - navGraph: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - shellStateHolder: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - observerState: STABLE (class with no mutable properties)
     - lifecycleOwner: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - coroutineScope: UNKNOWN (interface or non-final class; concrete implementation unknown)
-    - context: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - context: UNSTABLE (Java class; stability cannot be inferred)
     - state: UNSTABLE (has mutable properties or unstable members)
-    - appPreferences: STABLE (class with no mutable properties)
+    - appPreferences: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - repository: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - initialSearchQueryExtra: STABLE (class with no mutable properties)
-    - onboardingCompleted: STABLE (primitive type)
+    - onInitialSearchConsumed: STABLE (function type)
+    - onActivateStandalone: STABLE (function type)
+    - onLogout: STABLE (function type)
     - onFinishAffinity: STABLE (function type)
     - onFinish: STABLE (function type)
-
-@Composable
-private fun dev.spatialfin.unified.rememberBooleanPreferenceState(appPreferences: dev.jdtech.jellyfin.settings.domain.AppPreferences, preference: dev.jdtech.jellyfin.settings.domain.models.Preference<kotlin.Boolean>): androidx.compose.runtime.State<kotlin.Boolean>
-  skippable: false
-  restartable: false
-  params:
-    - appPreferences: STABLE (class with no mutable properties)
-    - preference: RUNTIME (requires runtime check)
 
 @Composable
 private fun dev.spatialfin.unified.rememberPrefState(preference: dev.jdtech.jellyfin.settings.domain.models.Preference<*>, read: kotlin.Function0<T of dev.spatialfin.unified.rememberPrefState>): androidx.compose.runtime.State<T of dev.spatialfin.unified.rememberPrefState>
@@ -338,4 +352,143 @@ private fun dev.spatialfin.unified.rememberPrefState(preference: dev.jdtech.jell
   params:
     - preference: RUNTIME (requires runtime check)
     - read: STABLE (function type)
+
+@Composable
+private fun dev.spatialfin.unified.screenshots.TabletScreenshotActivity.CastAvatar(name: kotlin.String, role: kotlin.String): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - name: STABLE (String is immutable)
+    - role: STABLE (String is immutable)
+
+@Composable
+private fun dev.spatialfin.unified.screenshots.TabletScreenshotActivity.ChapterItem(title: kotlin.String, time: kotlin.String, isCurrent: kotlin.Boolean): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - title: STABLE (String is immutable)
+    - time: STABLE (String is immutable)
+    - isCurrent: STABLE (primitive type)
+
+@Composable
+private fun dev.spatialfin.unified.screenshots.TabletScreenshotActivity.ContinueCard(title: kotlin.String, remaining: kotlin.String, progress: kotlin.Float, bg: androidx.compose.ui.graphics.Color): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - title: STABLE (String is immutable)
+    - remaining: STABLE (String is immutable)
+    - progress: STABLE (primitive type)
+    - bg: STABLE (marked @Stable or @Immutable)
+
+@Composable
+private fun dev.spatialfin.unified.screenshots.TabletScreenshotActivity.DownloadGridCard(title: kotlin.String, size: kotlin.String, status: kotlin.String, bg: androidx.compose.ui.graphics.Color, modifier: androidx.compose.ui.Modifier): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - title: STABLE (String is immutable)
+    - size: STABLE (String is immutable)
+    - status: STABLE (String is immutable)
+    - bg: STABLE (marked @Stable or @Immutable)
+    - modifier: STABLE (marked @Stable or @Immutable)
+
+@Composable
+private fun dev.spatialfin.unified.screenshots.TabletScreenshotActivity.PosterCard(title: kotlin.String, year: kotlin.String, badge: kotlin.String, bg: androidx.compose.ui.graphics.Color): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - title: STABLE (String is immutable)
+    - year: STABLE (String is immutable)
+    - badge: STABLE (String is immutable)
+    - bg: STABLE (marked @Stable or @Immutable)
+
+@Composable
+private fun dev.spatialfin.unified.screenshots.TabletScreenshotActivity.QueueItem(index: kotlin.String, title: kotlin.String, artist: kotlin.String, duration: kotlin.String, isPlaying: kotlin.Boolean): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - index: STABLE (String is immutable)
+    - title: STABLE (String is immutable)
+    - artist: STABLE (String is immutable)
+    - duration: STABLE (String is immutable)
+    - isPlaying: STABLE (primitive type)
+
+@Composable
+private fun dev.spatialfin.unified.screenshots.TabletScreenshotActivity.SidebarItem(icon: androidx.compose.ui.graphics.vector.ImageVector, label: kotlin.String, selected: kotlin.Boolean): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - icon: STABLE (marked @Stable or @Immutable)
+    - label: STABLE (String is immutable)
+    - selected: STABLE (primitive type)
+
+@Composable
+private fun dev.spatialfin.unified.screenshots.TabletScreenshotActivity.TabletDetailScreen(): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+
+@Composable
+private fun dev.spatialfin.unified.screenshots.TabletScreenshotActivity.TabletDownloadsScreen(): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+
+@Composable
+private fun dev.spatialfin.unified.screenshots.TabletScreenshotActivity.TabletHomeScreen(): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+
+@Composable
+private fun dev.spatialfin.unified.screenshots.TabletScreenshotActivity.TabletMusicScreen(): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+
+@Composable
+private fun dev.spatialfin.unified.screenshots.TabletScreenshotActivity.TabletPlayerScreen(): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+
+@Composable
+private fun dev.spatialfin.unified.screenshots.TabletScreenshotActivity.TabletRemoteScreen(): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+
+@Composable
+private fun dev.spatialfin.unified.screenshots.TabletScreenshotActivity.TabletScaffold(selectedRoute: kotlin.String, content: @[Composable] androidx.compose.runtime.internal.ComposableFunction0<kotlin.Unit>): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - selectedRoute: STABLE (String is immutable)
+    - content: STABLE (composable function type)
+
+@Composable
+private fun dev.spatialfin.unified.screenshots.TabletScreenshotActivity.TagBadge(text: kotlin.String, color: androidx.compose.ui.graphics.Color, textColor: androidx.compose.ui.graphics.Color): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - text: STABLE (String is immutable)
+    - color: STABLE (marked @Stable or @Immutable)
+    - textColor: STABLE (marked @Stable or @Immutable)
+
+@Composable
+private fun dev.spatialfin.unified.screenshots.TabletScreenshotActivity.TrackChip(label: kotlin.String, isSelected: kotlin.Boolean): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - label: STABLE (String is immutable)
+    - isSelected: STABLE (primitive type)
+
+@Composable
+public fun dev.spatialfin.xr.XrRoomCalibrationOverlay(receiver: dev.jdtech.jellyfin.cast.CastReceiver, onBack: kotlin.Function0<kotlin.Unit>, modifier: androidx.compose.ui.Modifier, viewModel: dev.spatialfin.xr.XrRoomCalibrationViewModel): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - receiver: RUNTIME (requires runtime check)
+    - onBack: STABLE (function type)
+    - modifier: STABLE (marked @Stable or @Immutable)
+    - viewModel: UNSTABLE (has mutable properties or unstable members)
 

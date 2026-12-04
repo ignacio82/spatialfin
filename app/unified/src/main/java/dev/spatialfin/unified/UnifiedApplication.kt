@@ -10,11 +10,13 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import androidx.work.WorkManager
+import coil3.EventListener
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.annotation.ExperimentalCoilApi
 import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
 import coil3.network.cachecontrol.CacheControlCacheStrategy
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.CachePolicy
@@ -24,6 +26,7 @@ import com.skydoves.compose.stability.runtime.ComposeStabilityAnalyzer
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
 import dev.jdtech.jellyfin.companion.CompanionLiveSyncClient
+import dev.jdtech.jellyfin.core.diagnostics.CrashContextSnapshot
 import dev.jdtech.jellyfin.core.diagnostics.PlayerLaunchBreadcrumbs
 import dev.jdtech.jellyfin.core.llm.LlmModelManager
 import dev.jdtech.jellyfin.core.util.CompanionLogUploader
@@ -133,6 +136,7 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
     override fun onCreate() {
         super.onCreate()
 
+        CrashContextSnapshot.updateContext(deviceClass = deviceClass.name)
         installCrashLogger()
 
         if (BuildConfig.DEBUG) {
@@ -310,9 +314,19 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
                 null
             }
         }
+        val diagnosticsListener =
+            dev.spatialfin.unified.imageloader.CoilImageDiagnosticsListener(
+                isEnabled = {
+                    BuildConfig.DEBUG || appPreferences.getValue(appPreferences.loggingEnabled)
+                }
+            )
         val builder =
             ImageLoader.Builder(context)
+                .eventListenerFactory(EventListener.Factory { diagnosticsListener })
                 .components {
+                    if (capabilities.isTv) {
+                        add(dev.spatialfin.unified.imageloader.TvImageSizeClampInterceptor())
+                    }
                     add(
                         OkHttpNetworkFetcherFactory(
                             callFactory = { okHttpClient },
@@ -324,10 +338,20 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
                 }
                 .crossfade(enableCrossfade)
 
+        if (capabilities.isTv) {
+            builder.memoryCache {
+                MemoryCache.Builder()
+                    .maxSizePercent(context, 0.15)
+                    .build()
+            }
+        }
+
         if (!isMainProcess) {
             // Coil's DiskCache uses a single-process DiskLruCache journal; disable it in :xrplayer.
             builder.diskCachePolicy(CachePolicy.DISABLED)
         } else {
+            val cacheSizeMb =
+                appPreferences.effectiveImageCacheSizeMb(capabilities.defaultImageCacheSizeMb)
             builder
                 .diskCachePolicy(
                     if (appPreferences.getValue(appPreferences.imageCache)) CachePolicy.ENABLED
@@ -336,9 +360,7 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
                 .diskCache {
                     DiskCache.Builder()
                         .directory(context.cacheDir.resolve("image_cache").toOkioPath())
-                        .maxSizeBytes(
-                            appPreferences.getValue(appPreferences.imageCacheSize) * 1024L * 1024,
-                        )
+                        .maxSizeBytes(cacheSizeMb * 1024L * 1024)
                         .build()
                 }
         }

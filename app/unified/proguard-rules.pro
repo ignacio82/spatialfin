@@ -49,11 +49,13 @@
     <init>(android.os.Handler, androidx.media3.exoplayer.audio.AudioRendererEventListener, androidx.media3.exoplayer.audio.AudioSink);
 }
 
-# Navigation Compose type-safe route classes.
+# Navigation Compose type-safe route classes & persisted Beam/TV backstack entries.
 # Retain route classes and serializers so R8 optimization does not alter
 # route identity, reflection descriptors, or destination route comparisons.
 -keep class dev.spatialfin.**Route { *; }
 -keepclassmembers class dev.spatialfin.**Route { *; }
+-keep class dev.spatialfin.**NavEntry** { *; }
+-keepclassmembers class dev.spatialfin.**NavEntry** { *; }
 
 # Bouncy Castle provider and MD4 digest classes needed for SMB NTLM authentication (jcifs-ng).
 # BouncyCastleProvider loads algorithm mappings dynamically by reflection using class name concatenation

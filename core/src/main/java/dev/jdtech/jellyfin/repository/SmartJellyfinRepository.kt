@@ -394,6 +394,13 @@ constructor(
             )
         }
 
+    override suspend fun getDownloadedEpisodes(showId: UUID): List<SpatialFinEpisode> =
+        if (shouldUseOffline()) {
+            offlineRepository.getDownloadedEpisodes(showId)
+        } else {
+            onlineRepository.getDownloadedEpisodes(showId)
+        }
+
     override suspend fun getMediaSources(
         itemId: UUID,
         includePath: Boolean,

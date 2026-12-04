@@ -3,10 +3,10 @@ package dev.spatialfin.tv
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dev.jdtech.jellyfin.core.presentation.downloader.BulkDownloadState
 import dev.jdtech.jellyfin.film.domain.DetailRelatedRows
+import dev.jdtech.jellyfin.film.domain.SeriesBrowserState
+import dev.jdtech.jellyfin.film.domain.SeriesSeasonBrowser
 import dev.jdtech.jellyfin.film.domain.loadDetailRelatedRows
-import dev.jdtech.jellyfin.models.BulkDownloadSettings
 import dev.jdtech.jellyfin.models.CollectionType
 import dev.jdtech.jellyfin.models.SpatialFinEpisode
 import dev.jdtech.jellyfin.models.SpatialFinItem
@@ -14,15 +14,13 @@ import dev.jdtech.jellyfin.models.SpatialFinMovie
 import dev.jdtech.jellyfin.models.SpatialFinSeason
 import dev.jdtech.jellyfin.models.SpatialFinShow
 import dev.jdtech.jellyfin.models.browsableItemKinds
-import dev.jdtech.jellyfin.models.isDownloaded
 import dev.jdtech.jellyfin.models.movieVersionGroupKey
 import dev.jdtech.jellyfin.models.versionOptionsFrom
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
-import dev.jdtech.jellyfin.utils.BulkDownloadResult
-import dev.jdtech.jellyfin.utils.Downloader
 import java.util.UUID
 import javax.inject.Inject
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +33,7 @@ data class TvItemDetailState(
     val availableVersions: List<SpatialFinMovie> = emptyList(),
     val people: List<dev.jdtech.jellyfin.models.SpatialFinItemPerson> = emptyList(),
     val related: DetailRelatedRows = DetailRelatedRows(),
+    val seriesBrowser: SeriesBrowserState = SeriesBrowserState(),
     val isLoading: Boolean = false,
     val error: Throwable? = null,
 )
@@ -49,39 +48,88 @@ constructor(
 ) : ViewModel() {
     private val _state = MutableStateFlow(TvItemDetailState())
     val state = _state.asStateFlow()
+
+    private val seriesSeasonBrowser = SeriesSeasonBrowser(repository, viewModelScope)
+
+    private var loadJob: Job? = null
     private var relatedJob: Job? = null
 
-    fun load(itemId: UUID) {
+    init {
         viewModelScope.launch {
-            _state.emit(TvItemDetailState(isLoading = true))
-            runCatching {
-                val item = repository.getItem(itemId)
-                val versions = if (item is SpatialFinMovie) loadAvailableVersions(item) else emptyList()
-                val people = when (item) {
-                    is SpatialFinMovie -> item.people
-                    is SpatialFinEpisode -> {
-                        // For episodes, try to get series people if episode people are empty
-                        if (item.people.isNotEmpty()) item.people
-                        else runCatching { repository.getShow(item.seriesId).people }.getOrDefault(emptyList())
-                    }
-                    is SpatialFinShow -> item.people
-                    else -> emptyList()
-                }
-                Triple(item, versions, people)
-            }.onSuccess { (item, versions, people) ->
-                _state.emit(
-                    TvItemDetailState(
-                        item = item,
-                        availableVersions = versions,
-                        people = people,
-                        isLoading = false,
-                    )
-                )
-                item?.let(::loadRelated)
-            }.onFailure { error ->
-                _state.emit(TvItemDetailState(isLoading = false, error = error))
+            seriesSeasonBrowser.state.collect { browserState ->
+                _state.update { it.copy(seriesBrowser = browserState) }
             }
         }
+    }
+
+    fun load(itemId: UUID) {
+        loadJob?.cancel()
+        relatedJob?.cancel()
+
+        val current = _state.value
+        val isNewItem = current.item?.id != itemId
+        if (isNewItem) {
+            _state.value =
+                TvItemDetailState(
+                    seriesBrowser = current.seriesBrowser,
+                    isLoading = true,
+                )
+        } else {
+            _state.update { it.copy(isLoading = true, error = null) }
+        }
+
+        loadJob =
+            viewModelScope.launch {
+                try {
+                    val item = repository.getItem(itemId)
+                    val versions = if (item is SpatialFinMovie) loadAvailableVersions(item) else emptyList()
+                    val people =
+                        when (item) {
+                            is SpatialFinMovie -> item.people
+                            is SpatialFinEpisode -> {
+                                if (item.people.isNotEmpty()) item.people
+                                else runCatching { repository.getShow(item.seriesId).people }.getOrDefault(emptyList())
+                            }
+                            is SpatialFinShow -> item.people
+                            else -> emptyList()
+                        }
+                    if (item !is SpatialFinEpisode) {
+                        seriesSeasonBrowser.reset()
+                    }
+                    _state.update { existing ->
+                        existing.copy(
+                            item = item,
+                            availableVersions = versions,
+                            people = people,
+                            related = if (isNewItem) DetailRelatedRows() else existing.related,
+                            isLoading = false,
+                            error = null,
+                        )
+                    }
+                    when (item) {
+                        is SpatialFinEpisode -> {
+                            seriesSeasonBrowser.loadSeries(
+                                seriesId = item.seriesId,
+                                preferredSeasonId = item.seasonId,
+                            )
+                        }
+                        null -> Unit
+                        else -> loadRelated(item)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (error: Exception) {
+                    _state.update { it.copy(isLoading = false, error = error) }
+                }
+            }
+    }
+
+    fun selectSeason(seasonId: UUID) {
+        seriesSeasonBrowser.selectSeason(seasonId)
+    }
+
+    fun retryActiveSeason() {
+        seriesSeasonBrowser.retryActiveSeason()
     }
 
     /** Off the critical path: the hero renders (and takes focus) first. */
@@ -111,6 +159,9 @@ constructor(
             runCatching {
                 if (current.played) repository.markAsUnplayed(current.id)
                 else repository.markAsPlayed(current.id)
+            }
+            if (current is SpatialFinEpisode) {
+                seriesSeasonBrowser.invalidateSeason(current.seasonId)
             }
             load(current.id)
         }
@@ -153,17 +204,19 @@ constructor(
         }.getOrDefault(listOf(movie))
     }
 }
+
 data class TvShowState(
     val show: SpatialFinShow? = null,
     val seasons: List<SpatialFinSeason> = emptyList(),
     val people: List<dev.jdtech.jellyfin.models.SpatialFinItemPerson> = emptyList(),
     val nextUp: SpatialFinEpisode? = null,
+    val seriesBrowser: SeriesBrowserState = SeriesBrowserState(),
     val isLoading: Boolean = false,
     val error: Throwable? = null,
-    /** Season whose episodes are shown inline under the hero (design SeasonTabs). */
     val selectedSeasonId: UUID? = null,
     val episodes: List<SpatialFinEpisode> = emptyList(),
     val episodesLoading: Boolean = false,
+    val episodesError: String? = null,
     val related: DetailRelatedRows = DetailRelatedRows(),
 )
 
@@ -172,42 +225,79 @@ class TvShowViewModel
 @Inject
 constructor(
     private val repository: JellyfinRepository,
-    private val downloader: Downloader,
 ) : ViewModel() {
     private val _state = MutableStateFlow(TvShowState())
     val state = _state.asStateFlow()
-    private var relatedJob: Job? = null
 
-    fun load(showId: UUID) {
+    private val seriesSeasonBrowser = SeriesSeasonBrowser(repository, viewModelScope)
+
+    private var loadJob: Job? = null
+    private var relatedJob: Job? = null
+    private var activeShowId: UUID? = null
+    private var requestedInitialSeasonId: UUID? = null
+
+    init {
         viewModelScope.launch {
-            _state.emit(TvShowState(isLoading = true))
-            runCatching {
-                Triple(
-                    repository.getShow(showId),
-                    repository.getSeasons(showId),
-                    repository.getNextUp(showId).firstOrNull(),
-                )
-            }.onSuccess { (show, seasons, nextUp) ->
-                // Open on the season the user is mid-way through (Next Up), else
-                // the first season — mirrors the design's "Resume SxEy" default.
-                val initialSeason = nextUp?.seasonId ?: seasons.firstOrNull()?.id
-                _state.emit(
-                    TvShowState(
-                        show = show,
-                        seasons = seasons,
-                        people = show.people,
-                        nextUp = nextUp,
-                        isLoading = false,
-                        selectedSeasonId = initialSeason,
-                        episodesLoading = initialSeason != null,
+            seriesSeasonBrowser.state.collect { browserState ->
+                _state.update { current ->
+                    current.copy(
+                        seriesBrowser = browserState,
+                        seasons = browserState.seasons,
+                        selectedSeasonId = browserState.selectedSeasonId,
+                        episodes = browserState.activeEpisodes,
+                        episodesLoading = browserState.isLoadingSeasons || browserState.isLoadingEpisodes,
+                        episodesError = browserState.episodesError,
                     )
-                )
-                initialSeason?.let { loadEpisodes(it) }
-                loadRelated(show)
-            }.onFailure { error ->
-                _state.emit(TvShowState(isLoading = false, error = error))
+                }
             }
         }
+    }
+
+    fun load(showId: UUID, initialSeasonId: UUID? = null) {
+        val isNewShow = activeShowId != showId
+        activeShowId = showId
+        if (initialSeasonId != null) {
+            requestedInitialSeasonId = initialSeasonId
+        } else if (isNewShow) {
+            requestedInitialSeasonId = null
+        }
+
+        loadJob?.cancel()
+        if (isNewShow) {
+            relatedJob?.cancel()
+            seriesSeasonBrowser.reset()
+            _state.value = TvShowState(isLoading = true)
+        } else {
+            _state.update { it.copy(isLoading = true, error = null) }
+        }
+
+        loadJob =
+            viewModelScope.launch {
+                try {
+                    val show = repository.getShow(showId)
+                    val nextUp = runCatching { repository.getNextUp(showId).firstOrNull() }.getOrNull()
+                    _state.update { existing ->
+                        existing.copy(
+                            show = show,
+                            people = show.people,
+                            nextUp = nextUp,
+                            isLoading = false,
+                            error = null,
+                        )
+                    }
+                    seriesSeasonBrowser.loadSeries(
+                        seriesId = showId,
+                        preferredSeasonId = requestedInitialSeasonId,
+                        fallbackNextUpSeasonId = nextUp?.seasonId,
+                        forceRefresh = !isNewShow,
+                    )
+                    loadRelated(show)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (error: Exception) {
+                    _state.update { it.copy(isLoading = false, error = error) }
+                }
+            }
     }
 
     private fun loadRelated(show: SpatialFinShow) {
@@ -220,29 +310,12 @@ constructor(
     }
 
     fun selectSeason(seasonId: UUID) {
-        if (_state.value.selectedSeasonId == seasonId) return
-        _state.update {
-            it.copy(selectedSeasonId = seasonId, episodes = emptyList(), episodesLoading = true)
-        }
-        loadEpisodes(seasonId)
+        requestedInitialSeasonId = seasonId
+        seriesSeasonBrowser.selectSeason(seasonId)
     }
 
-    private fun loadEpisodes(seasonId: UUID) {
-        val seriesId = _state.value.show?.id ?: return
-        viewModelScope.launch {
-            val episodes =
-                runCatching {
-                    repository.getEpisodes(seriesId = seriesId, seasonId = seasonId, limit = 200)
-                }.getOrDefault(emptyList())
-            // Ignore a stale load if the user switched seasons mid-flight.
-            _state.update {
-                if (it.selectedSeasonId == seasonId) {
-                    it.copy(episodes = episodes, episodesLoading = false)
-                } else {
-                    it
-                }
-            }
-        }
+    fun retryActiveSeason() {
+        seriesSeasonBrowser.retryActiveSeason()
     }
 
     fun toggleFavorite() {
@@ -252,7 +325,7 @@ constructor(
                 if (current.favorite) repository.unmarkAsFavorite(current.id)
                 else repository.markAsFavorite(current.id)
             }
-            load(current.id)
+            load(current.id, initialSeasonId = _state.value.selectedSeasonId)
         }
     }
 
@@ -263,17 +336,36 @@ constructor(
                 if (current.played) repository.markAsUnplayed(current.id)
                 else repository.markAsPlayed(current.id)
             }
-            load(current.id)
+            seriesSeasonBrowser.invalidateSeason(null)
+            load(current.id, initialSeasonId = _state.value.selectedSeasonId)
+        }
+    }
+
+    fun markActiveSeasonWatched() {
+        val showId = _state.value.show?.id ?: return
+        val seasonId = _state.value.selectedSeasonId ?: return
+        viewModelScope.launch {
+            runCatching { repository.markAsPlayed(seasonId) }
+            seriesSeasonBrowser.invalidateSeason(seasonId)
+            load(showId, initialSeasonId = seasonId)
+        }
+    }
+
+    fun refreshMetadata() {
+        val current = _state.value.show ?: return
+        val seasonId = _state.value.selectedSeasonId
+        viewModelScope.launch {
+            runCatching { repository.refreshItemMetadata(current.id) }
+            kotlinx.coroutines.delay(3_000L)
+            load(current.id, initialSeasonId = seasonId)
         }
     }
 }
 
-data class TvSeasonState(
-    val season: SpatialFinSeason? = null,
-    val episodes: List<SpatialFinEpisode> = emptyList(),
-    val isLoading: Boolean = false,
+data class TvSeasonRedirectState(
+    val resolvedShowId: UUID? = null,
+    val isLoading: Boolean = true,
     val error: Throwable? = null,
-    val bulkDownload: BulkDownloadState = BulkDownloadState(),
 )
 
 @HiltViewModel
@@ -281,37 +373,25 @@ class TvSeasonViewModel
 @Inject
 constructor(
     private val repository: JellyfinRepository,
-    private val downloader: Downloader,
 ) : ViewModel() {
-    private val _state = MutableStateFlow(TvSeasonState())
+    private val _state = MutableStateFlow(TvSeasonRedirectState())
     val state = _state.asStateFlow()
+    private var resolveJob: Job? = null
 
-    fun load(seasonId: UUID) {
-        viewModelScope.launch {
-            _state.emit(TvSeasonState(isLoading = true))
-            runCatching {
-                val season = repository.getSeason(seasonId)
-                season to repository.getEpisodes(seriesId = season.seriesId, seasonId = seasonId, limit = 200)
-            }.onSuccess { (season, episodes) ->
-                _state.emit(
-                    TvSeasonState(
-                        season = season,
-                        episodes = episodes,
-                        isLoading = false,
-                    )
-                )
-            }.onFailure { error ->
-                _state.emit(TvSeasonState(isLoading = false, error = error))
+    fun resolveShowId(seasonId: UUID) {
+        resolveJob?.cancel()
+        _state.value = TvSeasonRedirectState(isLoading = true)
+        resolveJob =
+            viewModelScope.launch {
+                try {
+                    val season = repository.getSeason(seasonId)
+                    _state.value = TvSeasonRedirectState(resolvedShowId = season.seriesId, isLoading = false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (error: Exception) {
+                    _state.value = TvSeasonRedirectState(isLoading = false, error = error)
+                }
             }
-        }
-    }
-
-    fun downloadEpisodes(episodes: List<SpatialFinEpisode>, settings: BulkDownloadSettings) {
-        viewModelScope.launch {
-            _state.update { it.copy(bulkDownload = BulkDownloadState(isQueuing = true)) }
-            val result = downloader.downloadItems(episodes, settings)
-            _state.update { it.copy(bulkDownload = BulkDownloadState(isQueuing = false, result = result)) }
-        }
     }
 }
 
@@ -382,13 +462,6 @@ data class TvLibraryState(
     val error: Throwable? = null,
 )
 
-/**
- * Loads the contents of one Jellyfin library for the TV Libraries tab.
- *
- * The tab used to render `HomeState.views`, i.e. whatever `getLatestMedia` returned —
- * at most 16 titles per library, and nothing at all once the "Latest" home preference
- * was switched off. This fetches the library itself instead.
- */
 @HiltViewModel
 class TvLibraryViewModel
 @Inject
@@ -415,7 +488,6 @@ constructor(
     }
 
     private companion object {
-        /** TV grids are browse-by-eye; a full pager would not earn its complexity here. */
         const val PAGE_LIMIT = 200
     }
 }

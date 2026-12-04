@@ -25,6 +25,7 @@ import dev.jdtech.jellyfin.models.isDownloaded
 import dev.jdtech.jellyfin.models.SortBy
 import dev.jdtech.jellyfin.models.SortOrder
 import dev.jdtech.jellyfin.models.toSpatialFinEpisode
+import dev.jdtech.jellyfin.models.toSpatialFinEpisodes
 import dev.jdtech.jellyfin.models.toSpatialFinMovie
 import dev.jdtech.jellyfin.models.toSpatialFinSeason
 import dev.jdtech.jellyfin.models.toSpatialFinSegment
@@ -285,7 +286,6 @@ class JellyfinRepositoryOfflineImpl(
         return withContext(Dispatchers.IO) {
             val serverId = resolveServerId() ?: return@withContext emptyList()
             val userId = resolveUserId() ?: return@withContext emptyList()
-            downloadStorageManager.reconcileCurrentServerDownloads(serverId, userId)
             val movies =
                 database
                     .getMoviesByServerId(serverId)
@@ -294,7 +294,7 @@ class JellyfinRepositoryOfflineImpl(
             val episodes =
                 database
                     .getEpisodesByServerId(serverId)
-                    .map { it.toSpatialFinEpisode(database, userId) }
+                    .toSpatialFinEpisodes(database, userId)
                     .filter { it.playbackPositionTicks > 0 && it.isDownloaded() }
             ResumeFilter.keepResumable(movies + episodes)
         }
@@ -311,7 +311,6 @@ class JellyfinRepositoryOfflineImpl(
     override suspend fun getSeasons(seriesId: UUID, offline: Boolean): List<SpatialFinSeason> =
         withContext(Dispatchers.IO) {
             val userId = resolveUserId()
-            downloadStorageManager.reconcileCurrentServerDownloads(resolveServerId(), userId)
             database.getSeasonsByShowId(seriesId).map {
                 it.toSpatialFinSeason(database, userId)
             }
@@ -321,7 +320,6 @@ class JellyfinRepositoryOfflineImpl(
         return withContext(Dispatchers.IO) {
             val serverId = resolveServerId() ?: return@withContext emptyList()
             val userId = resolveUserId() ?: return@withContext emptyList()
-            downloadStorageManager.reconcileCurrentServerDownloads(serverId, userId)
             val result = mutableListOf<SpatialFinEpisode>()
             val shows =
                 database
@@ -329,9 +327,10 @@ class JellyfinRepositoryOfflineImpl(
                     .filter { if (seriesId != null) it.id == seriesId else true }
             for (show in shows) {
                 val episodes =
-                    database.getEpisodesByShowId(show.id).map {
-                        it.toSpatialFinEpisode(database, userId)
-                    }.filter { it.isDownloaded() }
+                    database
+                        .getEpisodesByShowId(show.id)
+                        .toSpatialFinEpisodes(database, userId)
+                        .filter { it.isDownloaded() }
                 if (episodes.isEmpty()) continue
                 if (seriesId != null) {
                     val inProgress = episodes.firstOrNull { !it.played && it.playbackPositionTicks > 0L }
@@ -364,13 +363,18 @@ class JellyfinRepositoryOfflineImpl(
     ): List<SpatialFinEpisode> =
         withContext(Dispatchers.IO) {
             val userId = resolveUserId()
-            downloadStorageManager.reconcileCurrentServerDownloads(resolveServerId(), userId)
-            val items =
-                database.getEpisodesBySeasonId(seasonId).map {
-                    it.toSpatialFinEpisode(database, userId)
-                }
+            val items = database.getEpisodesBySeasonId(seasonId).toSpatialFinEpisodes(database, userId)
             if (startItemId != null) return@withContext items.dropWhile { it.id != startItemId }
             items
+        }
+
+    override suspend fun getDownloadedEpisodes(showId: UUID): List<SpatialFinEpisode> =
+        withContext(Dispatchers.IO) {
+            val userId = resolveUserId()
+            database
+                .getEpisodesByShowId(showId)
+                .toSpatialFinEpisodes(database, userId)
+                .filter { it.isDownloaded() }
         }
 
     override suspend fun getMediaSources(

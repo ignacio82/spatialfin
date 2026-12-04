@@ -68,6 +68,8 @@ import dev.jdtech.jellyfin.core.llm.LlmManagerEntryPoint
 import dev.jdtech.jellyfin.core.llm.LlmModelManager
 import dev.jdtech.jellyfin.presentation.ai.BeamAiCoreManagementCard
 import dev.jdtech.jellyfin.presentation.ai.BeamGemmaManagementCard
+import dev.jdtech.jellyfin.settings.domain.HomeRowIds
+import dev.jdtech.jellyfin.settings.domain.HomeRowPreferences
 import dev.jdtech.jellyfin.settings.domain.llm.DownloadState
 import dev.jdtech.jellyfin.settings.domain.llm.LlmDownloadManager
 import dev.jdtech.jellyfin.settings.domain.llm.ModelState
@@ -95,6 +97,7 @@ import dev.jdtech.jellyfin.settings.presentation.models.PreferenceSwitch
 import dev.spatialfin.unified.applock.AppLockManager
 import dev.spatialfin.unified.applock.AppLockMode
 import dev.spatialfin.unified.applock.PinSetupScreen
+import dev.spatialfin.unified.deviceCapabilities
 import kotlinx.coroutines.launch
 
 /**
@@ -125,8 +128,8 @@ internal val BEAM_SETTINGS_CATEGORIES = listOf(
     BeamSettingsCategoryDef(
         "interface",
         "Interface",
-        "Theme, home sections, and display",
-        "theme dark light dynamic color home suggestions continue watching next up latest ratings extra info",
+        "Home sections and display",
+        "home suggestions continue watching next up up next latest ratings extra info",
     ),
     BeamSettingsCategoryDef(
         "playback",
@@ -216,6 +219,7 @@ private data class BeamPrefChanges(
 fun BeamSettingsScreen(
     contentPadding: PaddingValues,
     appPreferences: AppPreferences,
+    homeRowPreferences: HomeRowPreferences,
     isServerAuthenticated: Boolean,
     hasServers: Boolean = false,
     onOpenCompanion: () -> Unit,
@@ -647,19 +651,8 @@ fun BeamSettingsScreen(
         }
         if (shouldShow("interface")) {
             item {
+                val homeRowLayout by homeRowPreferences.layout.collectAsStateWithLifecycle()
                 BeamSettingsSection(title = "Interface") {
-                    // Theme / dynamic colors were previously gated PHONE-only
-                    // under the XR tree; Beam is a phone so the gate is the
-                    // same default user experience as the XR Appearance card.
-                    BeamPreferenceRow(
-                        preference = PreferenceSelect(
-                            nameStringResource = SettingsR.string.theme,
-                            backendPreference = appPreferences.theme,
-                            options = SettingsR.array.theme,
-                            optionValues = SettingsR.array.theme_values,
-                        ),
-                        appPreferences = appPreferences,
-                    )
                     BeamPreferenceRow(
                         preference = PreferenceSwitch(
                             nameStringResource = SettingsR.string.home_suggestions,
@@ -667,19 +660,12 @@ fun BeamSettingsScreen(
                         ),
                         appPreferences = appPreferences,
                     )
-                    BeamPreferenceRow(
-                        preference = PreferenceSwitch(
-                            nameStringResource = SettingsR.string.home_continue_watching,
-                            backendPreference = appPreferences.homeContinueWatching,
-                        ),
-                        appPreferences = appPreferences,
-                    )
-                    BeamPreferenceRow(
-                        preference = PreferenceSwitch(
-                            nameStringResource = SettingsR.string.home_next_up,
-                            backendPreference = appPreferences.homeNextUp,
-                        ),
-                        appPreferences = appPreferences,
+                    BeamSettingSwitchRow(
+                        title = androidx.compose.ui.res.stringResource(SettingsR.string.home_up_next),
+                        checked = homeRowLayout.isVisible(HomeRowIds.UP_NEXT),
+                        onCheckedChange = { enabled ->
+                            homeRowPreferences.setVisible(HomeRowIds.UP_NEXT, enabled)
+                        },
                     )
                     BeamPreferenceRow(
                         preference = PreferenceSwitch(
@@ -1071,12 +1057,15 @@ fun BeamSettingsScreen(
                         ),
                         appPreferences = appPreferences,
                     )
+                    val defaultCacheMb =
+                        remember(context) { context.deviceCapabilities().defaultImageCacheSizeMb }
                     BeamPreferenceRow(
                         preference = PreferenceIntInput(
                             nameStringResource = SettingsR.string.settings_cache_size,
                             descriptionStringRes = SettingsR.string.settings_cache_size_message,
                             dependencies = listOf(appPreferences.imageCache),
                             backendPreference = appPreferences.imageCacheSize,
+                            value = appPreferences.effectiveImageCacheSizeMb(defaultCacheMb),
                         ),
                         appPreferences = appPreferences,
                     )

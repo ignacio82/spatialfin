@@ -3,8 +3,8 @@ package dev.jdtech.jellyfin.film.presentation.episode
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dev.jdtech.jellyfin.film.domain.SeriesSeasonBrowser
 import dev.jdtech.jellyfin.film.domain.VideoMetadataParser
-import dev.jdtech.jellyfin.film.domain.loadDetailRelatedRows
 import dev.jdtech.jellyfin.models.SpatialFinEpisode
 import dev.jdtech.jellyfin.models.SpatialFinItemPerson
 import dev.jdtech.jellyfin.repository.JellyfinRealtimeEvent
@@ -12,6 +12,7 @@ import dev.jdtech.jellyfin.repository.JellyfinRepository
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import java.util.UUID
 import javax.inject.Inject
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,52 +33,83 @@ constructor(
 ) : ViewModel() {
     private val _state = MutableStateFlow(EpisodeState())
     val state = _state.asStateFlow()
+
+    private val seriesSeasonBrowser = SeriesSeasonBrowser(repository, viewModelScope)
+
     private var hasLoadedEpisode = false
-    private var relatedJob: Job? = null
+    private var loadJob: Job? = null
 
     lateinit var episodeId: UUID
 
     init {
+        observeSeriesBrowser()
         observeRealtimeEvents()
     }
 
     fun loadEpisode(episodeId: UUID) {
         hasLoadedEpisode = true
         this.episodeId = episodeId
-        viewModelScope.launch {
-            try {
-                val episode = repository.getEpisode(episodeId)
-                val selectedIndex = _state.value.selectedSourceIndex.coerceIn(0, (episode.sources.size - 1).coerceAtLeast(0))
-                val source = episode.sources.getOrNull(selectedIndex) ?: episode.sources.firstOrNull()
-                val videoMetadata = source?.let { videoMetadataParser.parse(it) }
-                val actors = getActors(episode)
-                val displayExtraInfo = appPreferences.getValue(appPreferences.displayExtraInfo)
-                val displayRatings = appPreferences.getValue(appPreferences.displayRatings)
-                _state.emit(
-                    _state.value.copy(
-                        episode = episode,
-                        selectedSourceIndex = selectedIndex,
-                        videoMetadata = videoMetadata,
-                        actors = actors,
-                        displayExtraInfo = displayExtraInfo,
-                        displayRatings = displayRatings,
-                    )
+        loadJob?.cancel()
+
+        val isDifferentEpisode = _state.value.episode?.id != episodeId
+        if (isDifferentEpisode) {
+            _state.update { current ->
+                current.copy(
+                    selectedSourceIndex = 0,
+                    videoMetadata = null,
+                    actors = emptyList(),
+                    error = null,
                 )
-                loadRelated(episode)
-            } catch (e: Exception) {
-                _state.emit(_state.value.copy(error = e))
             }
         }
+
+        loadJob =
+            viewModelScope.launch {
+                try {
+                    val episode = repository.getEpisode(episodeId)
+                    val selectedIndex =
+                        if (isDifferentEpisode) {
+                            0
+                        } else {
+                            _state.value.selectedSourceIndex.coerceIn(
+                                0,
+                                (episode.sources.size - 1).coerceAtLeast(0),
+                            )
+                        }
+                    val source = episode.sources.getOrNull(selectedIndex) ?: episode.sources.firstOrNull()
+                    val videoMetadata = source?.let { videoMetadataParser.parse(it) }
+                    val actors = getActors(episode)
+                    val displayExtraInfo = appPreferences.getValue(appPreferences.displayExtraInfo)
+                    val displayRatings = appPreferences.getValue(appPreferences.displayRatings)
+                    _state.update { current ->
+                        current.copy(
+                            episode = episode,
+                            selectedSourceIndex = selectedIndex,
+                            videoMetadata = videoMetadata,
+                            actors = actors,
+                            displayExtraInfo = displayExtraInfo,
+                            displayRatings = displayRatings,
+                            error = null,
+                        )
+                    }
+                    seriesSeasonBrowser.loadSeries(
+                        seriesId = episode.seriesId,
+                        preferredSeasonId = episode.seasonId,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _state.update { it.copy(error = e) }
+                }
+            }
     }
 
-    /** Off the critical path: the hero renders first, the rows fill in after. */
-    private fun loadRelated(episode: SpatialFinEpisode) {
-        relatedJob?.cancel()
-        relatedJob =
-            viewModelScope.launch {
-                val related = repository.loadDetailRelatedRows(episode)
-                _state.update { if (it.episode?.id == episode.id) it.copy(related = related) else it }
+    private fun observeSeriesBrowser() {
+        viewModelScope.launch {
+            seriesSeasonBrowser.state.collect { browserState ->
+                _state.update { current -> current.copy(seriesBrowser = browserState) }
             }
+        }
     }
 
     private fun observeRealtimeEvents() {
@@ -86,30 +118,40 @@ constructor(
                 .debounce(300)
                 .collect { event ->
                     if (!hasLoadedEpisode || !::episodeId.isInitialized) return@collect
-                    if (event.affects(episodeId) || event is JellyfinRealtimeEvent.LibraryChanged) {
+                    val current = _state.value
+                    val affectsSeasonStrip =
+                        current.seriesBrowser.activeEpisodes.any { event.affects(it.id) } ||
+                            current.seriesBrowser.selectedSeasonId?.let { event.affects(it) } == true
+                    if (event.affects(episodeId) || affectsSeasonStrip || event is JellyfinRealtimeEvent.LibraryChanged) {
+                        seriesSeasonBrowser.invalidateSeason(current.seriesBrowser.selectedSeasonId)
                         loadEpisode(episodeId)
                     }
                 }
         }
     }
 
-    private suspend fun getActors(item: SpatialFinEpisode): List<SpatialFinItemPerson> {
-        return withContext(Dispatchers.Default) {
-            item.people.filter { it.type == PersonKind.ACTOR }
-        }
-    }
+    private fun getActors(item: SpatialFinEpisode): List<SpatialFinItemPerson> =
+        item.people.filter { it.type == PersonKind.ACTOR }
 
     fun onAction(action: EpisodeAction) {
         when (action) {
+            is EpisodeAction.SelectSeason -> {
+                seriesSeasonBrowser.selectSeason(action.seasonId)
+            }
+            is EpisodeAction.RetrySeasonEpisodes -> {
+                seriesSeasonBrowser.retryActiveSeason()
+            }
             is EpisodeAction.MarkAsPlayed -> {
                 viewModelScope.launch {
                     repository.markAsPlayed(episodeId)
+                    seriesSeasonBrowser.invalidateSeason(_state.value.episode?.seasonId)
                     loadEpisode(episodeId)
                 }
             }
             is EpisodeAction.UnmarkAsPlayed -> {
                 viewModelScope.launch {
                     repository.markAsUnplayed(episodeId)
+                    seriesSeasonBrowser.invalidateSeason(_state.value.episode?.seasonId)
                     loadEpisode(episodeId)
                 }
             }
@@ -126,7 +168,6 @@ constructor(
                 }
             }
             is EpisodeAction.ReloadAfterMetadataEdit -> {
-                // See MovieViewModel.ReloadAfterMetadataEdit.
                 viewModelScope.launch { loadEpisode(episodeId) }
                 viewModelScope.launch {
                     kotlinx.coroutines.delay(METADATA_REFRESH_WAIT_MS)
@@ -139,10 +180,12 @@ constructor(
                     viewModelScope.launch {
                         val newSource = episode.sources[action.index]
                         val videoMetadata = videoMetadataParser.parse(newSource)
-                        _state.value = _state.value.copy(
-                            selectedSourceIndex = action.index,
-                            videoMetadata = videoMetadata,
-                        )
+                        _state.update {
+                            it.copy(
+                                selectedSourceIndex = action.index,
+                                videoMetadata = videoMetadata,
+                            )
+                        }
                     }
                 }
             }

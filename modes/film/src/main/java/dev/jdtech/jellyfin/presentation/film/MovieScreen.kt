@@ -264,13 +264,6 @@ private fun MovieScreenLayout(
                                 modifier = Modifier.weight(1f).padding(bottom = MaterialTheme.spacings.extraSmall),
                                 verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.small),
                             ) {
-                                Text(
-                                    text = movie.name,
-                                    overflow = TextOverflow.Ellipsis,
-                                    maxLines = 2,
-                                    style = MaterialTheme.typography.displaySmall,
-                                    color = Color.White,
-                                )
                                 movie.originalTitle?.let { originalTitle ->
                                     if (originalTitle != movie.name) {
                                         Text(

@@ -57,6 +57,7 @@ fun SeerrItemCard(
         when (direction) {
             Direction.HORIZONTAL -> 360
             Direction.VERTICAL -> 220
+            Direction.SQUARE -> 220
         }
     val status = item.mediaInfo?.status ?: 1
     val statusUi = seerrStatusUi(status)

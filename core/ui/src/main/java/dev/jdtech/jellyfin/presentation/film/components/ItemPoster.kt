@@ -1,6 +1,5 @@
 package dev.jdtech.jellyfin.presentation.film.components
 
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -11,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import dev.jdtech.jellyfin.core.presentation.components.FloatingProgressBar
@@ -22,41 +20,50 @@ import dev.jdtech.jellyfin.models.SpatialFinMovie
 enum class Direction {
     HORIZONTAL,
     VERTICAL,
+    SQUARE,
 }
 
 @Composable
 fun ItemPoster(item: SpatialFinItem, direction: Direction, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    var imageUri = item.images.primary
-
-    when (direction) {
-        Direction.HORIZONTAL -> {
-            if (item is SpatialFinMovie) imageUri = item.images.backdrop
+    val imageUri =
+        when (direction) {
+            Direction.HORIZONTAL ->
+                when (item) {
+                    is SpatialFinMovie -> item.images.backdrop ?: item.images.primary
+                    is SpatialFinEpisode ->
+                        item.images.primary ?: item.images.showBackdrop ?: item.images.backdrop
+                    else -> item.images.backdrop ?: item.images.primary
+                }
+            Direction.VERTICAL ->
+                when (item) {
+                    is SpatialFinEpisode -> item.images.showPrimary ?: item.images.primary
+                    else -> item.images.primary
+                }
+            Direction.SQUARE -> item.images.primary ?: item.images.backdrop
         }
-        Direction.VERTICAL -> {
-            when (item) {
-                is SpatialFinEpisode -> imageUri = item.images.showPrimary
-            }
-        }
-    }
 
-    // Ugly workaround to append the files directory when loading local images
-    if (imageUri?.scheme == null) {
-        imageUri =
-            Uri.Builder()
-                .appendEncodedPath("${context.filesDir}")
-                .appendEncodedPath(imageUri?.path)
-                .build()
-    }
+    val slot =
+        when (direction) {
+            Direction.HORIZONTAL -> ImageSlotSize.CARD_LANDSCAPE
+            Direction.VERTICAL -> ImageSlotSize.CARD_PORTRAIT
+            Direction.SQUARE -> ImageSlotSize.CARD_SQUARE
+        }
+    val aspectRatio =
+        when (direction) {
+            Direction.HORIZONTAL -> 1.77f
+            Direction.VERTICAL -> 0.66f
+            Direction.SQUARE -> 1f
+        }
+    val imageRequest = rememberSizedImageRequest(uri = imageUri, slot = slot)
 
     Box(
         modifier =
             modifier
-                .aspectRatio(if (direction == Direction.HORIZONTAL) 1.77f else 0.66f)
+                .aspectRatio(aspectRatio)
                 .background(MaterialTheme.colorScheme.surfaceContainer)
     ) {
         AsyncImage(
-            model = imageUri,
+            model = imageRequest,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxWidth(),

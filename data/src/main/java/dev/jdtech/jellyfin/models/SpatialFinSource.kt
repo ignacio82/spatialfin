@@ -101,14 +101,19 @@ suspend fun MediaSourceInfo.toSpatialFinSource(
 }
 
 fun SpatialFinSourceDto.toSpatialFinSource(serverDatabaseDao: ServerDatabaseDao): SpatialFinSource {
+    return toSpatialFinSource(serverDatabaseDao.getMediaStreamsBySourceId(id))
+}
+
+fun SpatialFinSourceDto.toSpatialFinSource(
+    preloadedStreams: List<SpatialFinMediaStreamDto>,
+): SpatialFinSource {
     return SpatialFinSource(
         id = id,
         name = name,
         type = type,
         path = path,
         size = File(path).length(),
-        mediaStreams =
-            serverDatabaseDao.getMediaStreamsBySourceId(id).map { it.toSpatialFinMediaStream() },
+        mediaStreams = preloadedStreams.map { it.toSpatialFinMediaStream() },
         mediaAttachments = emptyList(),
         downloadId = downloadId,
     )

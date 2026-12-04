@@ -182,6 +182,20 @@ interface ServerDatabaseDao {
     @Query("SELECT * FROM sources WHERE itemId = :itemId")
     fun getSources(itemId: UUID): List<SpatialFinSourceDto>
 
+    @Query("SELECT * FROM sources WHERE itemId IN (:itemIds)")
+    fun getSourcesByItemIds(itemIds: List<UUID>): List<SpatialFinSourceDto>
+
+    fun getSourcesGroupedByItemIds(itemIds: List<UUID>): Map<UUID, List<SpatialFinSourceDto>> {
+        if (itemIds.isEmpty()) return emptyMap()
+        val result = LinkedHashMap<UUID, MutableList<SpatialFinSourceDto>>()
+        for (chunk in itemIds.distinct().chunked(SQLITE_IN_CHUNK_SIZE)) {
+            for (source in getSourcesByItemIds(chunk)) {
+                result.getOrPut(source.itemId) { mutableListOf() }.add(source)
+            }
+        }
+        return result
+    }
+
     @Query("SELECT * FROM sources")
     fun getAllSources(): List<SpatialFinSourceDto>
 
@@ -211,6 +225,22 @@ interface ServerDatabaseDao {
 
     @Query("SELECT * FROM mediastreams WHERE sourceId = :sourceId")
     fun getMediaStreamsBySourceId(sourceId: String): List<SpatialFinMediaStreamDto>
+
+    @Query("SELECT * FROM mediastreams WHERE sourceId IN (:sourceIds)")
+    fun getMediaStreamsBySourceIds(sourceIds: List<String>): List<SpatialFinMediaStreamDto>
+
+    fun getMediaStreamsGroupedBySourceIds(
+        sourceIds: List<String>,
+    ): Map<String, List<SpatialFinMediaStreamDto>> {
+        if (sourceIds.isEmpty()) return emptyMap()
+        val result = LinkedHashMap<String, MutableList<SpatialFinMediaStreamDto>>()
+        for (chunk in sourceIds.distinct().chunked(SQLITE_IN_CHUNK_SIZE)) {
+            for (stream in getMediaStreamsBySourceIds(chunk)) {
+                result.getOrPut(stream.sourceId) { mutableListOf() }.add(stream)
+            }
+        }
+        return result
+    }
 
     @Query("SELECT * FROM mediastreams")
     fun getAllMediaStreams(): List<SpatialFinMediaStreamDto>
@@ -505,6 +535,23 @@ interface ServerDatabaseDao {
     @Query("SELECT * FROM userdata WHERE itemId = :itemId AND userId = :userId")
     fun getUserData(itemId: UUID, userId: UUID): SpatialFinUserDataDto?
 
+    @Query("SELECT * FROM userdata WHERE itemId IN (:itemIds) AND userId = :userId")
+    fun getUserDataByItemIds(itemIds: List<UUID>, userId: UUID): List<SpatialFinUserDataDto>
+
+    fun getUserDataByItemIdsGrouped(
+        itemIds: List<UUID>,
+        userId: UUID,
+    ): Map<UUID, SpatialFinUserDataDto> {
+        if (itemIds.isEmpty()) return emptyMap()
+        val result = LinkedHashMap<UUID, SpatialFinUserDataDto>()
+        for (chunk in itemIds.distinct().chunked(SQLITE_IN_CHUNK_SIZE)) {
+            for (userData in getUserDataByItemIds(chunk, userId)) {
+                result[userData.itemId] = userData
+            }
+        }
+        return result
+    }
+
     @Query("SELECT * FROM userdata WHERE userId = :userId")
     fun getUserDataByUserId(userId: UUID): List<SpatialFinUserDataDto>
 
@@ -576,6 +623,22 @@ interface ServerDatabaseDao {
 
     @Query("SELECT * FROM trickplayInfos WHERE sourceId = :sourceId")
     fun getTrickplayInfo(sourceId: String): SpatialFinTrickplayInfoDto?
+
+    @Query("SELECT * FROM trickplayInfos WHERE sourceId IN (:sourceIds)")
+    fun getTrickplayInfoBySourceIds(sourceIds: List<String>): List<SpatialFinTrickplayInfoDto>
+
+    fun getTrickplayInfoGroupedBySourceIds(
+        sourceIds: List<String>,
+    ): Map<String, SpatialFinTrickplayInfoDto> {
+        if (sourceIds.isEmpty()) return emptyMap()
+        val result = LinkedHashMap<String, SpatialFinTrickplayInfoDto>()
+        for (chunk in sourceIds.distinct().chunked(SQLITE_IN_CHUNK_SIZE)) {
+            for (info in getTrickplayInfoBySourceIds(chunk)) {
+                result[info.sourceId] = info
+            }
+        }
+        return result
+    }
 
     @Query("UPDATE users SET serverId = :newServerId WHERE serverId = :oldServerId")
     fun repointUsersServerId(oldServerId: String, newServerId: String)
@@ -1196,4 +1259,8 @@ interface ServerDatabaseDao {
 
     @Query("SELECT * FROM networkPlaybackState WHERE positionMs > 0 ORDER BY lastPlayedAtEpochMs DESC")
     fun getNetworkResumeItems(): List<NetworkPlaybackStateDto>
+
+    companion object {
+        internal const val SQLITE_IN_CHUNK_SIZE = 500
+    }
 }

@@ -152,12 +152,27 @@ private fun PhotoViewerLayout(
 
 @Composable
 private fun ZoomablePhoto(photo: SpatialFinPhoto) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var scale by remember(photo.id) { mutableFloatStateOf(1f) }
     var offsetX by remember(photo.id) { mutableFloatStateOf(0f) }
     var offsetY by remember(photo.id) { mutableFloatStateOf(0f) }
+    val request =
+        remember(context, photo.images.primary) {
+            photo.images.primary?.let { uri ->
+                coil3.request.ImageRequest.Builder(context)
+                    .data(uri)
+                    .apply {
+                        extras[
+                            dev.jdtech.jellyfin.presentation.film.components.ImageRequestExtras
+                                .BypassTvSizeClampKey,
+                        ] = true
+                    }
+                    .build()
+            }
+        }
 
     AsyncImage(
-        model = photo.images.primary,
+        model = request,
         contentDescription = photo.name,
         contentScale = ContentScale.Fit,
         modifier =

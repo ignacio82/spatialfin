@@ -507,7 +507,25 @@ fun BeamNavigationRoot(
     val graceHook = LocalSystemModalGraceHook.current
     val coroutineScope = rememberCoroutineScope()
     val addShareViewModel: AddShareViewModel = hiltViewModel()
-    var currentRoute by rememberSaveable(stateSaver = BeamRouteSaver) { mutableStateOf(BeamRoute.Welcome) }
+    var navStack by rememberSaveable(stateSaver = BeamNavBackstackSaver) {
+        mutableStateOf<List<BeamNavEntry>>(listOf(BeamNavEntry.Welcome))
+    }
+    val topEntry = navStack.lastOrNull() ?: BeamNavEntry.Welcome
+    val currentRoute = topEntry.route
+    LaunchedEffect(topEntry) {
+        val routeName = topEntry::class.simpleName ?: "UnknownBeamRoute"
+        timber.log.Timber.tag("Nav").i("Beam -> %s (depth=%d)", routeName, navStack.size)
+        dev.jdtech.jellyfin.core.diagnostics.CrashContextSnapshot.recordRoute(routeName)
+    }
+    fun pushEntry(entry: BeamNavEntry) {
+        navStack = pushBeamEntry(navStack, entry)
+    }
+    fun replaceRoot(entry: BeamNavEntry) {
+        navStack = replaceBeamRoot(entry)
+    }
+    fun replaceTop(entry: BeamNavEntry) {
+        navStack = replaceBeamTop(navStack, entry)
+    }
     var routeInitialized by rememberSaveable { mutableStateOf(false) }
     var offlineBrowseEntered by rememberSaveable { mutableStateOf(false) }
     var savedCoordinatorInstanceId by rememberSaveable { mutableStateOf("") }
@@ -564,70 +582,34 @@ fun BeamNavigationRoot(
         )
     }
 
-    var targetServerId by rememberSaveable { mutableStateOf<String?>(null) }
-    var targetServerName by rememberSaveable { mutableStateOf<String?>(null) }
-    var targetServerAddress by rememberSaveable { mutableStateOf<String?>(null) }
-    var prefilledUsername by rememberSaveable { mutableStateOf<String?>(null) }
-    var loginInitialFailureCodeWire by rememberSaveable { mutableStateOf<String?>(null) }
-    var setUpFromDeviceBackRoute by rememberSaveable(stateSaver = BeamRouteSaver) {
-        mutableStateOf(BeamRoute.Welcome)
-    }
-    var addServerBackRoute by rememberSaveable(stateSaver = BeamRouteSaver) {
-        mutableStateOf(BeamRoute.Welcome)
-    }
-    var networkBackRoute by rememberSaveable(stateSaver = BeamRouteSaver) {
-        mutableStateOf(BeamRoute.Network)
-    }
-    var serversBackRoute by rememberSaveable(stateSaver = NullableBeamRouteSaver) {
-        mutableStateOf<BeamRoute?>(null)
-    }
-    var usersBackRoute by rememberSaveable(stateSaver = NullableBeamRouteSaver) {
-        mutableStateOf<BeamRoute?>(null)
-    }
-    var selectedNetworkShareId by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedLibraryId by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedLibraryName by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedLibraryType by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedShowId by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedSeasonId by rememberSaveable { mutableStateOf<String?>(null) }
-    var showBackRoute by rememberSaveable(stateSaver = BeamRouteSaver) { mutableStateOf(BeamRoute.Home) }
-    var seasonBackRoute by rememberSaveable(stateSaver = BeamRouteSaver) { mutableStateOf(BeamRoute.Home) }
-    var selectedDetailItemId by rememberSaveable { mutableStateOf<String?>(null) }
-    var detailBackRoute by rememberSaveable(stateSaver = BeamRouteSaver) { mutableStateOf(BeamRoute.Home) }
-    var selectedPersonId by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedAudioItemId by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedAudioTitle by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedAudioDetailType by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedAudioParentId by rememberSaveable { mutableStateOf<String?>(null) }
-    var audioBackRoute by rememberSaveable(stateSaver = BeamRouteSaver) { mutableStateOf(BeamRoute.Home) }
     var maDetailSeed by remember {
         mutableStateOf<dev.jdtech.jellyfin.data.musicassistant.data.model.server.ServerMediaItem?>(null)
     }
     var maDetailKind by remember {
         mutableStateOf<dev.spatialfin.unified.music.MaDetailViewModel.DetailKind?>(null)
     }
-    var maDetailBackRoute by rememberSaveable(stateSaver = BeamRouteSaver) { mutableStateOf(BeamRoute.MaSearch) }
 
-    fun resolveActiveTargetServerId(): String =
-        targetServerId?.takeIf { it.isNotBlank() } ?: state.activeServerId.orEmpty()
-
-    fun resolveActiveTargetServerName(): String =
-        targetServerName?.takeIf { it.isNotBlank() } ?: state.activeServerName.orEmpty()
-
-    fun resolveActiveTargetServerAddress(): String =
-        targetServerAddress?.takeIf { it.isNotBlank() } ?: state.currentServerAddress.orEmpty()
+    fun activeUsersServerId(): String? =
+        when (topEntry) {
+            is BeamNavEntry.Users -> topEntry.serverId.takeIf { it.isNotBlank() }
+            is BeamNavEntry.Login -> topEntry.serverId.takeIf { it.isNotBlank() }
+            else -> null
+        }
 
     fun openUsersFor(
         serverId: String,
         serverName: String,
         serverAddress: String,
-        backRoute: BeamRoute?,
+        allowBack: Boolean,
     ) {
-        targetServerId = serverId
-        targetServerName = serverName
-        targetServerAddress = serverAddress
-        usersBackRoute = backRoute
-        currentRoute = BeamRoute.Users
+        val entry =
+            BeamNavEntry.Users(
+                serverId = serverId,
+                serverName = serverName,
+                serverAddress = serverAddress,
+                allowBack = allowBack,
+            )
+        if (allowBack) pushEntry(entry) else replaceRoot(entry)
     }
 
     fun openLoginFor(
@@ -637,20 +619,22 @@ fun BeamNavigationRoot(
         username: String?,
         failureCode: OnboardingFailureCode? = null,
     ) {
-        targetServerId = serverId
-        targetServerName = serverName
-        targetServerAddress = serverAddress
-        prefilledUsername = username
-        loginInitialFailureCodeWire = failureCode?.wireCode
-        currentRoute = BeamRoute.Login
+        pushEntry(
+            BeamNavEntry.Login(
+                serverId = serverId,
+                serverName = serverName,
+                serverAddress = serverAddress,
+                prefilledUsername = username,
+                initialFailureCodeWire = failureCode?.wireCode,
+            )
+        )
     }
 
     fun openMaBrowse(target: dev.spatialfin.unified.music.MaBrowseTarget) {
         if (!SessionNavigationPolicy.isMaOverlayAllowed(state.sessionMode)) return
         maDetailSeed = target.item
         maDetailKind = target.detailKind
-        maDetailBackRoute = currentRoute
-        currentRoute = BeamRoute.MaDetail
+        pushEntry(BeamNavEntry.MaDetail)
     }
 
     fun openJellyfinAudioDetail(
@@ -658,18 +642,16 @@ fun BeamNavigationRoot(
         title: String,
         detailType: JellyfinAudioDetailType,
         parentId: UUID? = null,
-        backRoute: BeamRoute = currentRoute,
     ) {
-        selectedAudioItemId = itemId.toString()
-        selectedAudioTitle = title
-        selectedAudioDetailType = detailType.name
-        selectedAudioParentId = parentId?.toString()
-        audioBackRoute = backRoute
-        currentRoute = BeamRoute.AudioDetail
+        pushEntry(
+            BeamNavEntry.AudioDetail(
+                itemId = itemId.toString(),
+                title = title,
+                detailType = detailType.name,
+                parentId = parentId?.toString(),
+            )
+        )
     }
-    var selectedPluginId by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedPluginRowId by rememberSaveable { mutableStateOf<String?>(null) }
-    var personBackRoute by rememberSaveable(stateSaver = BeamRouteSaver) { mutableStateOf(BeamRoute.Home) }
     var beamBackgroundUrl by remember { mutableStateOf<Any?>(null) }
 
     LaunchedEffect(maOverlayAllowed) {
@@ -694,36 +676,26 @@ fun BeamNavigationRoot(
         if (!query.isNullOrBlank()) {
             if (SessionNavigationPolicy.isSearchAllowed(state.sessionMode)) {
                 voiceQuery = query
-                currentRoute = BeamRoute.Search
+                replaceRoot(BeamNavEntry.Search)
             }
             voiceController.voiceSearchQuery = null
         }
     }
 
     val navigateBack: () -> Unit = {
-        val next = resolveBeamBackRoute(
-            currentRoute = currentRoute,
-            hasServers = state.hasServers,
-            sessionMode = state.sessionMode,
-            offlineBrowseEntered = offlineBrowseEntered,
-            detailBackRoute = detailBackRoute,
-            seasonBackRoute = seasonBackRoute,
-            showBackRoute = showBackRoute,
-            personBackRoute = personBackRoute,
-            audioBackRoute = audioBackRoute,
-            maDetailBackRoute = maDetailBackRoute,
-            setUpFromDeviceBackRoute = setUpFromDeviceBackRoute,
-            addServerBackRoute = addServerBackRoute,
-            networkBackRoute = networkBackRoute,
-            serversBackRoute = serversBackRoute,
-            usersBackRoute = usersBackRoute,
-        )
-        if (currentRoute == BeamRoute.Servers) serversBackRoute = null
-        if (currentRoute == BeamRoute.Users) usersBackRoute = null
-        currentRoute = next
+        val fallbackRoute =
+            beamDefaultRootRoute(state.sessionMode, offlineBrowseEntered)
+                ?: if (state.hasServers) BeamRoute.Servers else BeamRoute.Welcome
+        navStack = popBeamEntry(navStack, beamNavEntryForRootRoute(fallbackRoute))
     }
 
-    val isRootRoute = isBeamRootRoute(currentRoute, serversBackRoute, usersBackRoute)
+    val isRootRoute =
+        navStack.size <= 1 &&
+            isBeamRootRoute(
+                currentRoute = currentRoute,
+                serversBackRoute = if ((topEntry as? BeamNavEntry.Servers)?.allowBack == true) BeamRoute.Home else null,
+                usersBackRoute = if ((topEntry as? BeamNavEntry.Users)?.allowBack == true) BeamRoute.Home else null,
+            )
 
     BackHandler(enabled = !showNowPlaying && !showJellyfinAudioNowPlaying && !isRootRoute) {
         navigateBack()
@@ -766,27 +738,24 @@ fun BeamNavigationRoot(
                         true
                     }
                     is SpatialFinMovie -> {
-                        selectedDetailItemId = item.id.toString()
-                        detailBackRoute = currentRoute
-                        currentRoute = BeamRoute.Detail
+                        pushEntry(BeamNavEntry.Detail(item.id.toString()))
                         true
                     }
                     is SpatialFinEpisode -> {
-                        selectedDetailItemId = item.id.toString()
-                        detailBackRoute = currentRoute
-                        currentRoute = BeamRoute.Detail
+                        pushEntry(BeamNavEntry.Detail(item.id.toString()))
                         true
                     }
                     is SpatialFinShow -> {
-                        selectedShowId = item.id.toString()
-                        showBackRoute = currentRoute
-                        currentRoute = BeamRoute.Show
+                        pushEntry(BeamNavEntry.Show(item.id.toString()))
                         true
                     }
                     is SpatialFinSeason -> {
-                        selectedSeasonId = item.id.toString()
-                        seasonBackRoute = currentRoute
-                        currentRoute = BeamRoute.Season
+                        pushEntry(
+                            BeamNavEntry.Show(
+                                showId = item.seriesId.toString(),
+                                initialSeasonId = item.id.toString(),
+                            )
+                        )
                         true
                     }
                     is SpatialFinMusicAlbum -> {
@@ -854,7 +823,7 @@ fun BeamNavigationRoot(
 
             override fun goHome() {
                 beamDefaultRootRoute(latestSessionMode.value, latestOfflineBrowseEntered.value)?.let {
-                    currentRoute = it
+                    replaceRoot(beamNavEntryForRootRoute(it))
                 }
             }
             override fun goBack() { navigateBack() }
@@ -967,7 +936,7 @@ fun BeamNavigationRoot(
             currentRoute = currentRoute,
             state = state,
             effectiveOffline = effectiveOffline,
-            targetServerId = targetServerId ?: state.activeServerId,
+            targetServerId = activeUsersServerId() ?: state.activeServerId,
             observer = observer,
         )
         routeInitialized = result.nextObserverState.routeInitialized
@@ -976,16 +945,18 @@ fun BeamNavigationRoot(
         lastObservedActivationEpoch = result.nextObserverState.lastObservedActivationEpoch
         lastObservedSessionModeName = result.nextObserverState.lastObservedSessionMode?.name
         if (result.nextRoute != currentRoute) {
-            if (result.nextRoute == BeamRoute.Users) {
-                targetServerId = state.activeServerId
-                targetServerName = state.activeServerName
-                targetServerAddress = state.currentServerAddress
-            }
-            if (result.nextRoute == BeamRoute.Servers || result.nextRoute == BeamRoute.Welcome) {
-                serversBackRoute = null
-                usersBackRoute = null
-            }
-            currentRoute = result.nextRoute
+            val nextEntry =
+                when (result.nextRoute) {
+                    BeamRoute.Users ->
+                        BeamNavEntry.Users(
+                            serverId = state.activeServerId.orEmpty(),
+                            serverName = state.activeServerName.orEmpty(),
+                            serverAddress = state.currentServerAddress.orEmpty(),
+                            allowBack = false,
+                        )
+                    else -> beamNavEntryForRootRoute(result.nextRoute)
+                }
+            replaceRoot(nextEntry)
         }
     }
 
@@ -993,9 +964,9 @@ fun BeamNavigationRoot(
     LaunchedEffect(effectiveOffline, state.sessionMode, state.isLoading) {
         if (!state.isLoading && state.sessionMode == SessionMode.SERVER_AUTHENTICATED) {
             if (effectiveOffline && (currentRoute == BeamRoute.Home || currentRoute == BeamRoute.Search)) {
-                currentRoute = BeamRoute.Downloads
+                replaceRoot(BeamNavEntry.Downloads)
             } else if (previousEffectiveOffline && !effectiveOffline && currentRoute == BeamRoute.Downloads) {
-                currentRoute = BeamRoute.Home
+                replaceRoot(BeamNavEntry.Home)
             }
         }
         previousEffectiveOffline = effectiveOffline
@@ -1032,17 +1003,15 @@ fun BeamNavigationRoot(
     val showSignInNavAction = state.sessionMode == SessionMode.SERVER_NEEDS_AUTH && offlineBrowseEntered
     val onSignInFromOffline: () -> Unit = {
         offlineBrowseEntered = false
-        serversBackRoute = null
-        usersBackRoute = null
         if (state.hasCurrentServer) {
             openUsersFor(
                 serverId = state.activeServerId.orEmpty(),
                 serverName = state.activeServerName.orEmpty(),
                 serverAddress = state.currentServerAddress.orEmpty(),
-                backRoute = null,
+                allowBack = false,
             )
         } else {
-            currentRoute = if (state.hasServers) BeamRoute.Servers else BeamRoute.AddServer
+            replaceRoot(if (state.hasServers) BeamNavEntry.Servers(allowBack = false) else BeamNavEntry.AddServer)
         }
     }
 
@@ -1056,7 +1025,7 @@ fun BeamNavigationRoot(
             isOfflineMode = effectiveOffline && isServerAuthenticated,
             showSignInAction = showSignInNavAction,
             onSignInClick = onSignInFromOffline,
-            onNavigate = { route -> currentRoute = route },
+            onNavigate = { route -> replaceRoot(beamNavEntryForRootRoute(route)) },
             onReconnect = onReconnect,
             voiceState = voiceState,
             voicePartial = voicePartial,
@@ -1064,6 +1033,11 @@ fun BeamNavigationRoot(
             showVoice = showVoiceUi,
         )
     }
+
+    val isHeroRoute =
+        topEntry is BeamNavEntry.Home ||
+            topEntry is BeamNavEntry.Show ||
+            topEntry is BeamNavEntry.Detail
 
     CompositionLocalProvider(
         LocalBeamBackground provides { beamBackgroundUrl = it },
@@ -1075,23 +1049,10 @@ fun BeamNavigationRoot(
             },
         dev.spatialfin.unified.LocalMaPlayDispatcher provides maPlayDispatcher,
     ) {
-        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0F141C))) {
-            CinematicBackdrop(
-                modifier = Modifier.fillMaxSize(),
-                blurRadius = 80.dp,
-                scrimTopAlpha = 0.55f,
-                scrimBottomAlpha = 0.75f,
-            ) {
-                AsyncImage(
-                    model = beamBackgroundUrl,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                )
-            }
+        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0D12))) {
             Scaffold(
                 containerColor = Color.Transparent,
-                contentWindowInsets = WindowInsets.safeDrawing,
+                contentWindowInsets = WindowInsets(0),
                 floatingActionButton = {
                     if (showPrimaryNavigation && showVoiceUi) {
                         BeamVoiceFab(
@@ -1152,22 +1113,35 @@ fun BeamNavigationRoot(
                                 visibleTabs = visibleTabs,
                                 showSignInAction = showSignInNavAction,
                                 onSignInClick = onSignInFromOffline,
-                                onNavigate = { currentRoute = it },
+                                onNavigate = { route -> replaceRoot(beamNavEntryForRootRoute(route)) },
                             )
                         }
                     }
                 },
             ) { innerPadding ->
+                val heroBottomPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding())
                 Row(
                     modifier =
                         Modifier
                             .fillMaxSize()
-                            .padding(innerPadding)
-                            .padding(
-                                start = if (useBottomNav) 12.dp else 18.dp,
-                                end = if (useBottomNav) 12.dp else 18.dp,
-                                top = if (useBottomNav) 12.dp else 18.dp,
-                                bottom = 0.dp,
+                            .then(
+                                if (isHeroRoute && useBottomNav) {
+                                    Modifier
+                                } else {
+                                    Modifier
+                                        .padding(bottom = innerPadding.calculateBottomPadding())
+                                        .windowInsetsPadding(
+                                            WindowInsets.safeDrawing.only(
+                                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                                            )
+                                        )
+                                        .padding(
+                                            start = if (useBottomNav) 12.dp else 18.dp,
+                                            end = if (useBottomNav) 12.dp else 18.dp,
+                                            top = if (useBottomNav) 12.dp else 18.dp,
+                                            bottom = 0.dp,
+                                        )
+                                }
                             ),
                 ) {
             if (showPrimaryNavigation && !useBottomNav) {
@@ -1183,29 +1157,26 @@ fun BeamNavigationRoot(
                             contentPadding = PaddingValues(0.dp),
                         )
                     }
-                    currentRoute == BeamRoute.Welcome -> {
+                    topEntry is BeamNavEntry.Welcome -> {
                         BeamWelcomeScreen(
                             contentPadding = PaddingValues(0.dp),
                             onConnectToServer = {
                                 if (state.hasServers) {
-                                    serversBackRoute = BeamRoute.Welcome
-                                    currentRoute = BeamRoute.Servers
+                                    pushEntry(BeamNavEntry.Servers(allowBack = true))
                                 } else {
-                                    addServerBackRoute = BeamRoute.Welcome
-                                    currentRoute = BeamRoute.AddServer
+                                    pushEntry(BeamNavEntry.AddServer)
                                 }
                             },
                             onSetUpFromDevice = {
-                                setUpFromDeviceBackRoute = BeamRoute.Welcome
-                                currentRoute = BeamRoute.SetUpFromDevice
+                                pushEntry(BeamNavEntry.SetUpFromDevice)
                             },
                             onActivateStandalone = onActivateStandalone,
                         )
                     }
-                    currentRoute == BeamRoute.SetUpFromDevice -> {
+                    topEntry is BeamNavEntry.SetUpFromDevice -> {
                         BeamCompanionScreen(
                             contentPadding = PaddingValues(0.dp),
-                            onBack = { currentRoute = setUpFromDeviceBackRoute },
+                            onBack = navigateBack,
                             onBrokerFallbackToLogin = { sId, sName, sAddr, user, code ->
                                 openLoginFor(
                                     serverId = sId,
@@ -1217,7 +1188,7 @@ fun BeamNavigationRoot(
                             },
                         )
                     }
-                    currentRoute == BeamRoute.AddServer -> {
+                    topEntry is BeamNavEntry.AddServer -> {
                         BeamAddServerScreen(
                             contentPadding = PaddingValues(0.dp),
                             onSuccess = { serverId, serverName, serverAddress ->
@@ -1225,81 +1196,73 @@ fun BeamNavigationRoot(
                                     serverId = serverId,
                                     serverName = serverName,
                                     serverAddress = serverAddress,
-                                    backRoute = addServerBackRoute,
+                                    allowBack = true,
                                 )
                             },
                             onBackClick = {
-                                currentRoute = if (!state.hasServers) BeamRoute.Welcome else addServerBackRoute
+                                if (!state.hasServers) replaceRoot(BeamNavEntry.Welcome)
+                                else navigateBack()
                             },
                         )
                     }
-                    currentRoute == BeamRoute.Login -> {
-                        val loginServerId = resolveActiveTargetServerId()
-                        val loginServerName = resolveActiveTargetServerName()
-                        val loginServerAddress = resolveActiveTargetServerAddress()
+                    topEntry is BeamNavEntry.Login -> {
+                        val loginServerId = topEntry.serverId.ifBlank { state.activeServerId.orEmpty() }
+                        val loginServerName = topEntry.serverName.ifBlank { state.activeServerName.orEmpty() }
+                        val loginServerAddress = topEntry.serverAddress.ifBlank { state.currentServerAddress.orEmpty() }
                         BeamLoginScreen(
                             contentPadding = PaddingValues(0.dp),
                             serverId = loginServerId,
                             serverName = loginServerName,
                             serverAddress = loginServerAddress,
-                            prefilledUsername = prefilledUsername,
-                            initialFailureCode = loginInitialFailureCodeWire?.let(OnboardingFailureCode::fromWireCode),
+                            prefilledUsername = topEntry.prefilledUsername,
+                            initialFailureCode = topEntry.initialFailureCodeWire?.let(OnboardingFailureCode::fromWireCode),
                             onChangeServerClick = {
-                                serversBackRoute = BeamRoute.Login
-                                currentRoute = BeamRoute.Servers
+                                pushEntry(BeamNavEntry.Servers(allowBack = true))
                             },
-                            onBackClick = { currentRoute = BeamRoute.Users },
+                            onBackClick = navigateBack,
                             onBrowseOfflineMedia = if (state.sessionMode == SessionMode.SERVER_NEEDS_AUTH) {
                                 {
                                     offlineBrowseEntered = true
-                                    currentRoute = BeamRoute.Downloads
+                                    replaceRoot(BeamNavEntry.Downloads)
                                 }
                             } else {
                                 null
                             },
                         )
                     }
-                    currentRoute == BeamRoute.Home -> {
+                    topEntry is BeamNavEntry.Home -> {
                         BeamHomeScreen(
-                            contentPadding = PaddingValues(0.dp),
+                            contentPadding = if (useBottomNav) heroBottomPadding else PaddingValues(0.dp),
                             onOpenLibrary = { libraryId, libraryName, libraryType ->
-                                selectedLibraryId = libraryId.toString()
-                                selectedLibraryName = libraryName
-                                selectedLibraryType = libraryType.type
-                                currentRoute = BeamRoute.Library
+                                pushEntry(
+                                    BeamNavEntry.Library(
+                                        libraryId = libraryId.toString(),
+                                        libraryName = libraryName,
+                                        libraryType = libraryType.type,
+                                    )
+                                )
                             },
                             onOpenShow = { showId ->
-                                selectedShowId = showId.toString()
-                                showBackRoute = BeamRoute.Home
-                                currentRoute = BeamRoute.Show
+                                pushEntry(BeamNavEntry.Show(showId = showId.toString()))
                             },
                             onOpenSeason = { seasonId ->
-                                selectedSeasonId = seasonId.toString()
-                                seasonBackRoute = BeamRoute.Home
-                                currentRoute = BeamRoute.Season
+                                pushEntry(BeamNavEntry.SeasonRedirect(seasonId = seasonId.toString()))
                             },
                             onOpenItem = { itemId ->
-                                selectedDetailItemId = itemId.toString()
-                                detailBackRoute = BeamRoute.Home
-                                currentRoute = BeamRoute.Detail
+                                pushEntry(BeamNavEntry.Detail(itemId = itemId.toString()))
                             },
                             onOpenJellyfinAudioDetail = { itemId, title, detailType ->
                                 openJellyfinAudioDetail(
                                     itemId = itemId,
                                     title = title,
                                     detailType = detailType,
-                                    backRoute = BeamRoute.Home,
                                 )
                             },
                             onOpenPluginBrowse = { pluginId, rowId ->
-                                selectedPluginId = pluginId
-                                selectedPluginRowId = rowId
-                                currentRoute = BeamRoute.PluginBrowse
+                                pushEntry(BeamNavEntry.PluginBrowse(pluginId = pluginId, rowId = rowId))
                             },
                             onOpenNetworkShare = { shareId ->
-                                selectedNetworkShareId = shareId
-                                networkBackRoute = BeamRoute.Home
-                                currentRoute = BeamRoute.NetworkShare
+                                pushEntry(BeamNavEntry.NetworkShare(shareId = shareId))
                             },
                             onOpenMaBrowse = { uri, name ->
                                 dev.spatialfin.unified.music.maDetailTargetForUri(uri, name)
@@ -1307,452 +1270,391 @@ fun BeamNavigationRoot(
                             },
                             userName = state.currentUser?.name,
                             onOpenServer = {
-                                serversBackRoute = BeamRoute.Home
-                                currentRoute = BeamRoute.Servers
+                                pushEntry(BeamNavEntry.Servers(allowBack = true))
                             },
                             onOpenUser = {
                                 openUsersFor(
                                     serverId = state.activeServerId.orEmpty(),
                                     serverName = state.activeServerName.orEmpty(),
                                     serverAddress = state.currentServerAddress.orEmpty(),
-                                    backRoute = BeamRoute.Home,
+                                    allowBack = true,
                                 )
                             },
                         )
                     }
-                    currentRoute == BeamRoute.PluginBrowse -> {
-                        val pluginId = selectedPluginId
-                        if (pluginId == null) {
-                            currentRoute = BeamRoute.Plugins
-                        } else {
-                            dev.jdtech.jellyfin.plugins.ui.PluginBrowseScreen(
-                                pluginId = pluginId,
-                                rowId = selectedPluginRowId,
-                                onBack = { currentRoute = BeamRoute.Plugins },
-                                onItemClick = { item ->
-                                    navigation.launchItem(item)
-                                }
-                            )
-                        }
+                    topEntry is BeamNavEntry.PluginBrowse -> {
+                        dev.jdtech.jellyfin.plugins.ui.PluginBrowseScreen(
+                            pluginId = topEntry.pluginId,
+                            rowId = topEntry.rowId,
+                            onBack = navigateBack,
+                            onItemClick = { item ->
+                                navigation.launchItem(item)
+                            }
+                        )
                     }
-                    currentRoute == BeamRoute.Search -> {
+                    topEntry is BeamNavEntry.Search -> {
                         BeamSearchScreen(
                             contentPadding = PaddingValues(0.dp),
                             voiceQuery = voiceQuery,
                             onVoiceQueryConsumed = { voiceQuery = null },
                             onOpenLibrary = { libraryId, libraryName, libraryType ->
-                                selectedLibraryId = libraryId.toString()
-                                selectedLibraryName = libraryName
-                                selectedLibraryType = libraryType.type
-                                currentRoute = BeamRoute.Library
+                                pushEntry(
+                                    BeamNavEntry.Library(
+                                        libraryId = libraryId.toString(),
+                                        libraryName = libraryName,
+                                        libraryType = libraryType.type,
+                                    )
+                                )
                             },
                             onOpenShow = { showId ->
-                                selectedShowId = showId.toString()
-                                showBackRoute = BeamRoute.Search
-                                currentRoute = BeamRoute.Show
+                                pushEntry(BeamNavEntry.Show(showId = showId.toString()))
                             },
                             onOpenSeason = { seasonId ->
-                                selectedSeasonId = seasonId.toString()
-                                seasonBackRoute = BeamRoute.Search
-                                currentRoute = BeamRoute.Season
+                                pushEntry(BeamNavEntry.SeasonRedirect(seasonId = seasonId.toString()))
                             },
                             onOpenItem = { itemId ->
-                                selectedDetailItemId = itemId.toString()
-                                detailBackRoute = BeamRoute.Search
-                                currentRoute = BeamRoute.Detail
+                                pushEntry(BeamNavEntry.Detail(itemId = itemId.toString()))
                             },
                             onOpenJellyfinAudioDetail = { itemId, title, detailType ->
                                 openJellyfinAudioDetail(
                                     itemId = itemId,
                                     title = title,
                                     detailType = detailType,
-                                    backRoute = BeamRoute.Search,
                                 )
                             },
-                            onOpenMaSearch = { currentRoute = BeamRoute.MaSearch },
+                            onOpenMaSearch = { pushEntry(BeamNavEntry.MaSearch) },
                         )
                     }
-                    currentRoute == BeamRoute.Library -> {
-                val libraryId = selectedLibraryId?.let(UUID::fromString)
-                val libraryName = selectedLibraryName
-                val libraryType = selectedLibraryType?.let(CollectionType::fromString)
-                if (libraryId == null || libraryName == null || libraryType == null) {
-                    beamDefaultRootRoute(state.sessionMode, offlineBrowseEntered)?.let { currentRoute = it }
-                } else {
-                    if (libraryType in AUDIO_COLLECTION_TYPES) {
-                        JellyfinAudioLibraryScreen(
-                            libraryId = libraryId,
-                            libraryName = libraryName,
-                            libraryType = libraryType,
-                            onBack = {
-                                beamDefaultRootRoute(state.sessionMode, offlineBrowseEntered)?.let { currentRoute = it }
+                    topEntry is BeamNavEntry.Library -> {
+                        val libraryId = runCatching { UUID.fromString(topEntry.libraryId) }.getOrNull()
+                        val libraryType = CollectionType.fromString(topEntry.libraryType)
+                        if (libraryId == null) {
+                            navigateBack()
+                        } else if (libraryType in AUDIO_COLLECTION_TYPES) {
+                            JellyfinAudioLibraryScreen(
+                                libraryId = libraryId,
+                                libraryName = topEntry.libraryName,
+                                libraryType = libraryType,
+                                onBack = navigateBack,
+                                onDetailClick = { id, title, detailType ->
+                                    openJellyfinAudioDetail(
+                                        itemId = id,
+                                        title = title,
+                                        detailType = detailType,
+                                        parentId = libraryId,
+                                    )
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            BeamLibraryScreen(
+                                contentPadding = PaddingValues(0.dp),
+                                parentId = libraryId,
+                                title = topEntry.libraryName,
+                                type = libraryType,
+                                onBack = navigateBack,
+                                onOpenLibrary = { nestedId, nestedName, nestedType ->
+                                    pushEntry(
+                                        BeamNavEntry.Library(
+                                            libraryId = nestedId.toString(),
+                                            libraryName = nestedName,
+                                            libraryType = nestedType.type,
+                                        )
+                                    )
+                                },
+                                onOpenShow = { showId ->
+                                    pushEntry(BeamNavEntry.Show(showId = showId.toString()))
+                                },
+                                onOpenSeason = { seasonId ->
+                                    pushEntry(BeamNavEntry.SeasonRedirect(seasonId = seasonId.toString()))
+                                },
+                                onOpenItem = { itemId ->
+                                    pushEntry(BeamNavEntry.Detail(itemId = itemId.toString()))
+                                },
+                            )
+                        }
+                    }
+                    topEntry is BeamNavEntry.AudioDetail -> {
+                        val itemId = runCatching { UUID.fromString(topEntry.itemId) }.getOrNull()
+                        val detailType =
+                            runCatching { JellyfinAudioDetailType.valueOf(topEntry.detailType) }.getOrNull()
+                        if (itemId == null || detailType == null) {
+                            navigateBack()
+                        } else {
+                            JellyfinAudioDetailScreen(
+                                itemId = itemId,
+                                title = topEntry.title,
+                                detailType = detailType,
+                                parentId = topEntry.parentId?.let { runCatching { UUID.fromString(it) }.getOrNull() },
+                                onBack = navigateBack,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                    topEntry is BeamNavEntry.Show -> {
+                        val showId = runCatching { UUID.fromString(topEntry.showId) }.getOrNull()
+                        if (showId == null) {
+                            navigateBack()
+                        } else {
+                            BeamShowScreen(
+                                contentPadding = if (useBottomNav) heroBottomPadding else PaddingValues(0.dp),
+                                showId = showId,
+                                initialSeasonId = topEntry.initialSeasonId?.let { runCatching { UUID.fromString(it) }.getOrNull() },
+                                onBack = navigateBack,
+                                onOpenSeason = { seasonId ->
+                                    replaceTop(
+                                        BeamNavEntry.Show(
+                                            showId = showId.toString(),
+                                            initialSeasonId = seasonId.toString(),
+                                        )
+                                    )
+                                },
+                                onOpenItem = { itemId ->
+                                    pushEntry(BeamNavEntry.Detail(itemId = itemId.toString()))
+                                },
+                                onOpenPerson = { personId ->
+                                    pushEntry(BeamNavEntry.Person(personId = personId.toString()))
+                                },
+                                onOpenShow = { similarShowId ->
+                                    pushEntry(BeamNavEntry.Show(showId = similarShowId.toString()))
+                                },
+                            )
+                        }
+                    }
+                    topEntry is BeamNavEntry.SeasonRedirect -> {
+                        val seasonId = runCatching { UUID.fromString(topEntry.seasonId) }.getOrNull()
+                        if (seasonId == null) {
+                            navigateBack()
+                        } else {
+                            BeamSeasonRedirectScreen(
+                                contentPadding = PaddingValues(0.dp),
+                                seasonId = seasonId,
+                                onResolvedShow = { showId, initialSeasonId ->
+                                    replaceTop(
+                                        BeamNavEntry.Show(
+                                            showId = showId.toString(),
+                                            initialSeasonId = initialSeasonId.toString(),
+                                        )
+                                    )
+                                },
+                                onBack = navigateBack,
+                            )
+                        }
+                    }
+                    topEntry is BeamNavEntry.Detail -> {
+                        val itemId = runCatching { UUID.fromString(topEntry.itemId) }.getOrNull()
+                        if (itemId == null) {
+                            navigateBack()
+                        } else {
+                            BeamItemDetailScreen(
+                                contentPadding = if (useBottomNav) heroBottomPadding else PaddingValues(0.dp),
+                                itemId = itemId,
+                                onBack = navigateBack,
+                                onOpenLibrary = { nestedId, nestedName, nestedType ->
+                                    pushEntry(
+                                        BeamNavEntry.Library(
+                                            libraryId = nestedId.toString(),
+                                            libraryName = nestedName,
+                                            libraryType = nestedType.type,
+                                        )
+                                    )
+                                },
+                                onOpenShow = { showId ->
+                                    pushEntry(BeamNavEntry.Show(showId = showId.toString()))
+                                },
+                                onOpenSeason = { seasonId ->
+                                    pushEntry(BeamNavEntry.SeasonRedirect(seasonId = seasonId.toString()))
+                                },
+                                onOpenPerson = { personId ->
+                                    pushEntry(BeamNavEntry.Person(personId = personId.toString()))
+                                },
+                                onOpenItem = { relatedId ->
+                                    pushEntry(BeamNavEntry.Detail(itemId = relatedId.toString()))
+                                },
+                            )
+                        }
+                    }
+                    topEntry is BeamNavEntry.Person -> {
+                        val pid = runCatching { UUID.fromString(topEntry.personId) }.getOrNull()
+                        if (pid == null) {
+                            navigateBack()
+                        } else {
+                            dev.jdtech.jellyfin.presentation.film.PersonScreen(
+                                personId = pid,
+                                navigateBack = navigateBack,
+                                navigateHome = {
+                                    beamDefaultRootRoute(state.sessionMode, offlineBrowseEntered)?.let {
+                                        replaceRoot(beamNavEntryForRootRoute(it))
+                                    }
+                                },
+                                navigateToItem = { item ->
+                                    when (item) {
+                                        is dev.jdtech.jellyfin.models.SpatialFinShow ->
+                                            pushEntry(BeamNavEntry.Show(showId = item.id.toString()))
+                                        is dev.jdtech.jellyfin.models.SpatialFinSeason ->
+                                            pushEntry(
+                                                BeamNavEntry.Show(
+                                                    showId = item.seriesId.toString(),
+                                                    initialSeasonId = item.id.toString(),
+                                                )
+                                            )
+                                        else ->
+                                            pushEntry(BeamNavEntry.Detail(itemId = item.id.toString()))
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    topEntry is BeamNavEntry.Network -> {
+                        BeamNetworkScreen(
+                            contentPadding = PaddingValues(0.dp),
+                            onShareClick = { shareId ->
+                                pushEntry(BeamNavEntry.NetworkShare(shareId = shareId))
                             },
-                            onDetailClick = { id, title, detailType ->
-                                openJellyfinAudioDetail(
-                                    itemId = id,
-                                    title = title,
-                                    detailType = detailType,
-                                    parentId = libraryId,
-                                    backRoute = BeamRoute.Library,
+                            onAddShareClick = {
+                                addShareViewModel.resetTransientState()
+                                pushEntry(BeamNavEntry.NetworkAddShare)
+                            },
+                            onItemClick = { item ->
+                                context.startActivity(
+                                    BeamPlayerActivity.createIntentForNetworkMedia(
+                                        context = context,
+                                        networkVideoId = item.networkVideoId,
+                                        startFromBeginning = false,
+                                    )
                                 )
                             },
-                            modifier = Modifier.fillMaxSize(),
                         )
-                    } else {
-                        BeamLibraryScreen(
+                    }
+                    topEntry is BeamNavEntry.Downloads -> {
+                        BeamDownloadsScreen(
                             contentPadding = PaddingValues(0.dp),
-                            parentId = libraryId,
-                            title = libraryName,
-                            type = libraryType,
-                            onBack = {
-                                beamDefaultRootRoute(state.sessionMode, offlineBrowseEntered)?.let { currentRoute = it }
-                            },
-                            onOpenLibrary = { nestedId, nestedName, nestedType ->
-                                selectedLibraryId = nestedId.toString()
-                                selectedLibraryName = nestedName
-                                selectedLibraryType = nestedType.type
-                                currentRoute = BeamRoute.Library
-                            },
                             onOpenShow = { showId ->
-                                selectedShowId = showId.toString()
-                                showBackRoute = BeamRoute.Library
-                                currentRoute = BeamRoute.Show
+                                pushEntry(BeamNavEntry.Show(showId = showId.toString()))
                             },
                             onOpenSeason = { seasonId ->
-                                selectedSeasonId = seasonId.toString()
-                                seasonBackRoute = BeamRoute.Library
-                                currentRoute = BeamRoute.Season
+                                pushEntry(BeamNavEntry.SeasonRedirect(seasonId = seasonId.toString()))
                             },
                             onOpenItem = { itemId ->
-                                selectedDetailItemId = itemId.toString()
-                                detailBackRoute = BeamRoute.Library
-                                currentRoute = BeamRoute.Detail
+                                pushEntry(BeamNavEntry.Detail(itemId = itemId.toString()))
                             },
                         )
                     }
-                }
-                    }
-                    currentRoute == BeamRoute.AudioDetail -> {
-                val itemId = selectedAudioItemId?.let(UUID::fromString)
-                val title = selectedAudioTitle
-                val detailType = selectedAudioDetailType?.let(JellyfinAudioDetailType::valueOf)
-                if (itemId == null || title == null || detailType == null) {
-                    currentRoute = audioBackRoute
-                } else {
-                    JellyfinAudioDetailScreen(
-                        itemId = itemId,
-                        title = title,
-                        detailType = detailType,
-                        parentId = selectedAudioParentId?.let(UUID::fromString),
-                        onBack = { currentRoute = audioBackRoute },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                    }
-                    currentRoute == BeamRoute.Show -> {
-                val showId = selectedShowId?.let(UUID::fromString)
-                if (showId == null) {
-                    beamDefaultRootRoute(state.sessionMode, offlineBrowseEntered)?.let { currentRoute = it }
-                } else {
-                    BeamShowScreen(
-                        contentPadding = PaddingValues(0.dp),
-                        showId = showId,
-                        onBack = { currentRoute = showBackRoute },
-                        onOpenSeason = { seasonId ->
-                            selectedSeasonId = seasonId.toString()
-                            seasonBackRoute = BeamRoute.Show
-                            currentRoute = BeamRoute.Season
-                        },
-                        onOpenItem = { itemId ->
-                            selectedDetailItemId = itemId.toString()
-                            detailBackRoute = BeamRoute.Show
-                            currentRoute = BeamRoute.Detail
-                        },
-                        onOpenPerson = { personId ->
-                            selectedPersonId = personId.toString()
-                            personBackRoute = BeamRoute.Show
-                            currentRoute = BeamRoute.Person
-                        },
-                        // "More like this": swap the series in place; Back still
-                        // returns to wherever the first series was opened from.
-                        onOpenShow = { similarShowId -> selectedShowId = similarShowId.toString() },
-                    )
-                }
-                    }
-                    currentRoute == BeamRoute.Season -> {
-                val seasonId = selectedSeasonId?.let(UUID::fromString)
-                if (seasonId == null) {
-                    beamDefaultRootRoute(state.sessionMode, offlineBrowseEntered)?.let { currentRoute = it }
-                } else {
-                    BeamSeasonScreen(
-                        contentPadding = PaddingValues(0.dp),
-                        seasonId = seasonId,
-                        onBack = { currentRoute = seasonBackRoute },
-                        onOpenItem = { itemId ->
-                            selectedDetailItemId = itemId.toString()
-                            detailBackRoute = BeamRoute.Season
-                            currentRoute = BeamRoute.Detail
-                        },
-                    )
-                }
-                    }
-                    currentRoute == BeamRoute.Detail -> {
-                val itemId = selectedDetailItemId?.let(UUID::fromString)
-                if (itemId == null) {
-                    currentRoute = detailBackRoute
-                } else {
-                    BeamItemDetailScreen(
-                        contentPadding = PaddingValues(0.dp),
-                        itemId = itemId,
-                        onBack = { currentRoute = detailBackRoute },
-                        onOpenLibrary = { nestedId, nestedName, nestedType ->
-                            selectedLibraryId = nestedId.toString()
-                            selectedLibraryName = nestedName
-                            selectedLibraryType = nestedType.type
-                            currentRoute = BeamRoute.Library
-                        },
-                        onOpenShow = { showId ->
-                            selectedShowId = showId.toString()
-                            if (detailBackRoute != BeamRoute.Show && detailBackRoute != BeamRoute.Season) {
-                                showBackRoute = BeamRoute.Detail
-                            }
-                            currentRoute = BeamRoute.Show
-                        },
-                        onOpenSeason = { seasonId ->
-                            selectedSeasonId = seasonId.toString()
-                            if (detailBackRoute != BeamRoute.Season) {
-                                seasonBackRoute = BeamRoute.Detail
-                            }
-                            currentRoute = BeamRoute.Season
-                        },
-                        onOpenPerson = { personId ->
-                            selectedPersonId = personId.toString()
-                            personBackRoute = BeamRoute.Detail
-                            currentRoute = BeamRoute.Person
-                        },
-                        // Season siblings and "More like this" swap the item in
-                        // place; Back keeps returning to the original origin.
-                        onOpenItem = { relatedId -> selectedDetailItemId = relatedId.toString() },
-                    )
-                }
-                    }
-                    currentRoute == BeamRoute.Person -> {
-                val pid = selectedPersonId?.let(UUID::fromString)
-                if (pid == null) {
-                    currentRoute = personBackRoute
-                } else {
-                    dev.jdtech.jellyfin.presentation.film.PersonScreen(
-                        personId = pid,
-                        navigateBack = { currentRoute = personBackRoute },
-                        navigateHome = {
-                            beamDefaultRootRoute(state.sessionMode, offlineBrowseEntered)?.let { currentRoute = it }
-                        },
-                        navigateToItem = { item ->
-                            when (item) {
-                                is dev.jdtech.jellyfin.models.SpatialFinShow -> {
-                                    selectedShowId = item.id.toString()
-                                    showBackRoute = BeamRoute.Person
-                                    currentRoute = BeamRoute.Show
-                                }
-                                is dev.jdtech.jellyfin.models.SpatialFinSeason -> {
-                                    selectedSeasonId = item.id.toString()
-                                    seasonBackRoute = BeamRoute.Person
-                                    currentRoute = BeamRoute.Season
-                                }
-                                else -> {
-                                    selectedDetailItemId = item.id.toString()
-                                    detailBackRoute = BeamRoute.Person
-                                    currentRoute = BeamRoute.Detail
-                                }
-                            }
-                        },
-                    )
-                }
-                    }
-                    currentRoute == BeamRoute.Network -> {
-                BeamNetworkScreen(
-                    contentPadding = PaddingValues(0.dp),
-                    onShareClick = { shareId ->
-                        selectedNetworkShareId = shareId
-                        networkBackRoute = BeamRoute.Network
-                        currentRoute = BeamRoute.NetworkShare
-                    },
-                    onAddShareClick = {
-                        addShareViewModel.resetTransientState()
-                        networkBackRoute = BeamRoute.Network
-                        currentRoute = BeamRoute.NetworkAddShare
-                    },
-                    onItemClick = { item ->
-                        context.startActivity(
-                            BeamPlayerActivity.createIntentForNetworkMedia(
-                                context = context,
-                                networkVideoId = item.networkVideoId,
-                                startFromBeginning = false,
-                            )
-                        )
-                    },
-                )
-                    }
-                    currentRoute == BeamRoute.Downloads -> {
-                BeamDownloadsScreen(
-                    contentPadding = PaddingValues(0.dp),
-                    onOpenShow = { showId ->
-                        selectedShowId = showId.toString()
-                        showBackRoute = BeamRoute.Downloads
-                        currentRoute = BeamRoute.Show
-                    },
-                    onOpenSeason = { seasonId ->
-                        selectedSeasonId = seasonId.toString()
-                        seasonBackRoute = BeamRoute.Downloads
-                        currentRoute = BeamRoute.Season
-                    },
-                    onOpenItem = { itemId ->
-                        selectedDetailItemId = itemId.toString()
-                        detailBackRoute = BeamRoute.Downloads
-                        currentRoute = BeamRoute.Detail
-                    },
-                )
-                    }
-                    currentRoute == BeamRoute.Settings -> {
+                    topEntry is BeamNavEntry.Settings -> {
+                        val settingsHomeRowPreferences =
+                            hiltViewModel<dev.jdtech.jellyfin.film.presentation.home.HomeViewModel>().homeRowPreferences
                         BeamSettingsScreen(
                             contentPadding = PaddingValues(0.dp),
                             appPreferences = appPreferences,
+                            homeRowPreferences = settingsHomeRowPreferences,
                             isServerAuthenticated = isServerAuthenticated,
                             hasServers = state.hasServers,
-                            onOpenCompanion = {
-                                setUpFromDeviceBackRoute = BeamRoute.Settings
-                                currentRoute = BeamRoute.SetUpFromDevice
-                            },
+                            onOpenCompanion = { pushEntry(BeamNavEntry.SetUpFromDevice) },
                             onConnectToServer = {
                                 if (state.hasServers) {
-                                    serversBackRoute = BeamRoute.Settings
-                                    currentRoute = BeamRoute.Servers
+                                    pushEntry(BeamNavEntry.Servers(allowBack = true))
                                 } else {
-                                    addServerBackRoute = BeamRoute.Settings
-                                    currentRoute = BeamRoute.AddServer
+                                    pushEntry(BeamNavEntry.AddServer)
                                 }
                             },
                             onOpenUsers = {
                                 val sid = state.activeServerId
                                 val addr = state.currentServerAddress
                                 if (!sid.isNullOrBlank() && !addr.isNullOrBlank()) {
-                                    targetServerId = sid
-                                    targetServerName = state.activeServerName.orEmpty()
-                                    targetServerAddress = addr
-                                    usersBackRoute = BeamRoute.Settings
-                                    currentRoute = BeamRoute.Users
+                                    openUsersFor(
+                                        serverId = sid,
+                                        serverName = state.activeServerName.orEmpty(),
+                                        serverAddress = addr,
+                                        allowBack = true,
+                                    )
                                 } else {
-                                    serversBackRoute = BeamRoute.Settings
-                                    currentRoute = BeamRoute.Servers
+                                    pushEntry(BeamNavEntry.Servers(allowBack = true))
                                 }
                             },
                             onLogout = onLogout,
-                            onOpenPlugins = { currentRoute = BeamRoute.Plugins },
+                            onOpenPlugins = { replaceRoot(BeamNavEntry.Plugins) },
                         )
                     }
-                    currentRoute == BeamRoute.Plugins -> {
+                    topEntry is BeamNavEntry.Plugins -> {
                         dev.jdtech.jellyfin.plugins.ui.PluginSettingsScreen(
                             onPluginClick = { pluginId ->
-                                selectedPluginId = pluginId
-                                selectedPluginRowId = null
-                                currentRoute = BeamRoute.PluginBrowse
+                                pushEntry(BeamNavEntry.PluginBrowse(pluginId = pluginId, rowId = null))
                             },
                             onJellyfinClick = {
                                 if (state.hasServers) {
-                                    serversBackRoute = BeamRoute.Plugins
-                                    currentRoute = BeamRoute.Servers
+                                    pushEntry(BeamNavEntry.Servers(allowBack = true))
                                 } else {
-                                    addServerBackRoute = BeamRoute.Plugins
-                                    currentRoute = BeamRoute.AddServer
+                                    pushEntry(BeamNavEntry.AddServer)
                                 }
                             },
                             onMusicAssistantClick = {
                                 showMusicAssistantSettings = true
                             },
                             musicAssistantSubtitle = musicAssistantSubtitle,
-                            onLocalClick = {
-                                currentRoute = BeamRoute.Local
-                            },
-                            onNetworkClick = {
-                                currentRoute = BeamRoute.Network
-                            }
+                            onLocalClick = { pushEntry(BeamNavEntry.Local) },
+                            onNetworkClick = { pushEntry(BeamNavEntry.Network) },
                         )
                     }
-                    currentRoute == BeamRoute.NetworkShare -> {
-                val shareId = selectedNetworkShareId
-                if (shareId == null) {
-                    currentRoute = networkBackRoute
-                } else {
-                    BeamNetworkShareScreen(
-                        contentPadding = PaddingValues(0.dp),
-                        shareId = shareId,
-                        onBack = { currentRoute = networkBackRoute },
-                        onItemClick = { item ->
-                            context.startActivity(
-                                BeamPlayerActivity.createIntentForNetworkMedia(
-                                    context = context,
-                                    networkVideoId = item.networkVideoId,
-                                    startFromBeginning = false,
+                    topEntry is BeamNavEntry.NetworkShare -> {
+                        BeamNetworkShareScreen(
+                            contentPadding = PaddingValues(0.dp),
+                            shareId = topEntry.shareId,
+                            onBack = navigateBack,
+                            onItemClick = { item ->
+                                context.startActivity(
+                                    BeamPlayerActivity.createIntentForNetworkMedia(
+                                        context = context,
+                                        networkVideoId = item.networkVideoId,
+                                        startFromBeginning = false,
+                                    )
                                 )
-                            )
-                        },
-                        onShareRemoved = {
-                            selectedNetworkShareId = null
-                            currentRoute = networkBackRoute
-                        },
-                    )
-                }
+                            },
+                            onShareRemoved = navigateBack,
+                        )
                     }
-                    currentRoute == BeamRoute.NetworkAddShare -> {
+                    topEntry is BeamNavEntry.NetworkAddShare -> {
                         dev.jdtech.jellyfin.presentation.network.AddShareScreen(
-                            navigateBack = { currentRoute = networkBackRoute },
+                            navigateBack = navigateBack,
                             viewModel = addShareViewModel,
                         )
                     }
-                    currentRoute == BeamRoute.MaSearch -> {
+                    topEntry is BeamNavEntry.MaSearch -> {
                         dev.spatialfin.unified.music.MaSearchScreen(
-                            onBack = {
-                                beamDefaultRootRoute(state.sessionMode, offlineBrowseEntered)?.let { currentRoute = it }
-                            },
+                            onBack = navigateBack,
                             onOpenItem = ::openMaBrowse,
                         )
                     }
-                    currentRoute == BeamRoute.MaDetail -> {
+                    topEntry is BeamNavEntry.MaDetail -> {
                         val seed = maDetailSeed
                         val kind = maDetailKind
                         if (seed == null || kind == null) {
-                            currentRoute = maDetailBackRoute
+                            navigateBack()
                         } else {
                             dev.spatialfin.unified.music.MaDetailScreen(
                                 seed = seed,
                                 kind = kind,
-                                onBack = { currentRoute = maDetailBackRoute },
+                                onBack = navigateBack,
                                 onOpenItem = ::openMaBrowse,
                             )
                         }
                     }
-                    currentRoute == BeamRoute.Local -> {
+                    topEntry is BeamNavEntry.Local -> {
                         BeamLocalAndNetworkScreen(
                             contentPadding = PaddingValues(0.dp),
                             hasServers = state.hasServers,
                             onConnectToServer = {
                                 if (state.hasServers) {
-                                    serversBackRoute = BeamRoute.Local
-                                    currentRoute = BeamRoute.Servers
+                                    pushEntry(BeamNavEntry.Servers(allowBack = true))
                                 } else {
-                                    addServerBackRoute = BeamRoute.Local
-                                    currentRoute = BeamRoute.AddServer
+                                    pushEntry(BeamNavEntry.AddServer)
                                 }
                             },
                             onShareClick = { shareId ->
-                                selectedNetworkShareId = shareId
-                                networkBackRoute = BeamRoute.Local
-                                currentRoute = BeamRoute.NetworkShare
+                                pushEntry(BeamNavEntry.NetworkShare(shareId = shareId))
                             },
                             onAddShareClick = {
                                 addShareViewModel.resetTransientState()
-                                networkBackRoute = BeamRoute.Local
-                                currentRoute = BeamRoute.NetworkAddShare
+                                pushEntry(BeamNavEntry.NetworkAddShare)
                             },
                             onNetworkVideoClick = { item ->
                                 context.startActivity(
@@ -1765,7 +1667,7 @@ fun BeamNavigationRoot(
                             },
                         )
                     }
-                    currentRoute == BeamRoute.Servers -> {
+                    topEntry is BeamNavEntry.Servers -> {
                         BeamServersScreen(
                             contentPadding = PaddingValues(0.dp),
                             onNavigateToUsers = { sId, sName, sAddr ->
@@ -1773,37 +1675,25 @@ fun BeamNavigationRoot(
                                     serverId = sId,
                                     serverName = sName,
                                     serverAddress = sAddr,
-                                    backRoute = BeamRoute.Servers,
+                                    allowBack = true,
                                 )
                             },
-                            onAddServerClick = {
-                                addServerBackRoute = BeamRoute.Servers
-                                currentRoute = BeamRoute.AddServer
-                            },
-                            onCompanionImportClick = {
-                                setUpFromDeviceBackRoute = BeamRoute.Servers
-                                currentRoute = BeamRoute.SetUpFromDevice
-                            },
-                            onBackClick = serversBackRoute?.let { back ->
-                                {
-                                    serversBackRoute = null
-                                    currentRoute = back
-                                }
-                            },
+                            onAddServerClick = { pushEntry(BeamNavEntry.AddServer) },
+                            onCompanionImportClick = { pushEntry(BeamNavEntry.SetUpFromDevice) },
+                            onBackClick = if (topEntry.allowBack && navStack.size > 1) navigateBack else null,
                         )
                     }
-                    currentRoute == BeamRoute.Users -> {
-                        val uServerId = resolveActiveTargetServerId()
-                        val uServerName = resolveActiveTargetServerName()
-                        val uServerAddress = resolveActiveTargetServerAddress()
+                    topEntry is BeamNavEntry.Users -> {
+                        val uServerId = topEntry.serverId.ifBlank { state.activeServerId.orEmpty() }
+                        val uServerName = topEntry.serverName.ifBlank { state.activeServerName.orEmpty() }
+                        val uServerAddress = topEntry.serverAddress.ifBlank { state.currentServerAddress.orEmpty() }
                         BeamUsersScreen(
                             contentPadding = PaddingValues(0.dp),
                             serverId = uServerId,
                             serverName = uServerName,
                             serverAddress = uServerAddress,
                             onChangeServerClick = {
-                                serversBackRoute = BeamRoute.Users
-                                currentRoute = BeamRoute.Servers
+                                pushEntry(BeamNavEntry.Servers(allowBack = true))
                             },
                             onAddClick = {
                                 openLoginFor(
@@ -1825,7 +1715,7 @@ fun BeamNavigationRoot(
                             onBrowseOfflineMedia = if (state.sessionMode == SessionMode.SERVER_NEEDS_AUTH) {
                                 {
                                     offlineBrowseEntered = true
-                                    currentRoute = BeamRoute.Downloads
+                                    replaceRoot(BeamNavEntry.Downloads)
                                 }
                             } else {
                                 null
@@ -1833,7 +1723,6 @@ fun BeamNavigationRoot(
                             onLogout = onLogout.takeIf { isServerAuthenticated },
                         )
                     }
-                    else -> Unit
                 }
             }
         }
@@ -1930,7 +1819,7 @@ fun BeamNavigationRoot(
                     onPickPlayer = { showPlayerPicker = true },
                     onOpenSearch = {
                         showNowPlaying = false
-                        currentRoute = BeamRoute.MaSearch
+                        pushEntry(BeamNavEntry.MaSearch)
                     },
                     onOpenParty = { showParty = true },
                     modifier = Modifier.fillMaxSize(),
@@ -1976,7 +1865,6 @@ private fun BeamBottomNavigationRow(
     onSignInClick: () -> Unit = {},
     onNavigate: (BeamRoute) -> Unit,
 ) {
-    val fcastSession = dev.spatialfin.fcast.session.LocalFCastSession.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1995,13 +1883,13 @@ private fun BeamBottomNavigationRow(
                             .union(WindowInsets.displayCutout)
                             .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
                     )
-                    .horizontalScroll(rememberScrollState())
-                    .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 10.dp),
+                    .padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 visibleTabs.forEach { tab ->
                     BeamNavCell(
+                        modifier = Modifier.weight(1f),
                         icon = { tint ->
                             Icon(
                                 imageVector = tab.icon,
@@ -2017,6 +1905,7 @@ private fun BeamBottomNavigationRow(
                 }
                 if (showSignInAction) {
                     BeamNavCell(
+                        modifier = Modifier.weight(1f),
                         icon = { tint ->
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Login,
@@ -2028,22 +1917,6 @@ private fun BeamBottomNavigationRow(
                         label = "Sign in",
                         selected = false,
                         onClick = onSignInClick,
-                    )
-                }
-                if (fcastSession != null) {
-                    val pickedTarget by fcastSession.pickedTarget.collectAsStateWithLifecycle()
-                    BeamNavCell(
-                        icon = { tint ->
-                            Icon(
-                                painter = painterResource(dev.jdtech.jellyfin.core.R.drawable.ic_cast),
-                                contentDescription = "Cast",
-                                modifier = Modifier.size(22.dp),
-                                tint = tint,
-                            )
-                        },
-                        label = "Cast",
-                        selected = pickedTarget != null,
-                        onClick = { fcastSession.showPicker() },
                     )
                 }
             }
@@ -2058,6 +1931,7 @@ private fun BeamNavCell(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val indicatorColor =
         if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
@@ -2069,6 +1943,7 @@ private fun BeamNavCell(
         else MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
         onClick = onClick,
+        modifier = modifier,
         color = Color.Transparent,
         shape = RoundedCornerShape(16.dp),
     ) {

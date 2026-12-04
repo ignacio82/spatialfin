@@ -33,7 +33,7 @@ colors:
   outline: "#73777F"
   outlineVariant: "#C3C6CF"
   scrim: "#000000"
-  # Dark scheme — the default on XR; phone follows system preference.
+  # Dark scheme — default on XR; phone (Beam) and TV are locked dark-only.
   darkPrimary: "#A4C9FE"
   darkOnPrimary: "#00315C"
   darkPrimaryContainer: "#1F4876"
@@ -119,10 +119,14 @@ spacing:
   large: "32dp"
   extraLarge: "64dp"
   orbiterOffset: "20dp"
-  xrPanelWidth: "1792dp"
-  xrPanelHeight: "1008dp"
+  xrPanelWidth: "1400dp"
+  xrPanelHeight: "824dp"
   xrSpawnDistance: "3.5m"
   xrDialogPushback: "125dp"
+  tvRailCollapsedWidth: "68dp"
+  tvRailExpandedWidth: "232dp"
+  tvFocusScale: "1.06"
+  tvFocusBorderWidth: "2dp"
 components:
   spatialPanel:
     backgroundColor: "{colors.darkSurface}"
@@ -146,6 +150,15 @@ components:
     typography: "{typography.title}"
     rounded: "{rounded.medium}"
     padding: "{spacing.medium}"
+  tvNavigationRail:
+    backgroundColor: "{colors.tvBackground}"
+    textColor: "{colors.tvOnBackground}"
+    width: "{spacing.tvRailCollapsedWidth}"
+    expandedWidth: "{spacing.tvRailExpandedWidth}"
+  mediaLogoOrTitle:
+    textColor: "#FFFFFF"
+    typography: "{typography.headline}"
+    maxHeight: "72dp"
   beamVoiceFab:
     backgroundColor: "{colors.primaryContainer}"
     textColor: "{colors.onPrimaryContainer}"
@@ -173,8 +186,8 @@ and subtitles lead; chrome recedes.
 - **Mood:** cool, calm, cinematic. XR and Beam share one blue/gray scheme; TV
   gets a brighter cyan/amber/mint scheme for 10-foot contrast but holds the
   same calm, content-first character.
-- **Theme defaults:** XR is dark-native with optional dynamic color; TV is
-  dark-native and locked to the TV scheme; phone follows the system setting.
+- **Theme defaults:** XR is dark-native with optional dynamic color and Theme selector; Beam (phone) and TV are dark-only (`UnifiedApplication.applyNightMode()`, `BeamTheme`, `TvTheme`) with no non-functional Theme picker.
+- **Unified home & series IA:** All three form factors merge Continue Watching + Next Up into a single `Up Next` row (`HomeRowIds.UP_NEXT`) with `16:9` landscape cards, use semantic 3-shape cards (`16:9` Up Next/episodes/network shares/video plugins, `2:3` movies/shows/video Latest, `1:1` music/audio/Music Assistant), render ClearLogos via Foundation-only `MediaLogoOrTitle` with automatic typographic fallback, and browse series episodes inline on Show & Episode screens (`SeriesSeasonBrowser`, no intermediate Season screen). <!-- updated 2026-12-03: unified opinionated UI refresh -->
 - **Voice-first parity:** XR, Beam, and TV all surface the same AI assistant
   (`HomeVoiceController`). Visual affordances for listening / processing /
   answered / error states must render identically in intent across surfaces.
@@ -197,12 +210,9 @@ SpatialFin ships **two** color schemes built on Material 3:
   above are the source of truth. <!-- updated 2026-11-24: TvTheme relocated to :shell:tv -->
 
 Scheme application per form factor:
-- **Phone (Beam):** follows the system light/dark preference.
-- **XR:** dark-scheme-first. Dynamic color (Material You) is optionally
-  user-enabled via `SpatialFinTheme(dynamicColor = state.isDynamicColors)` in
-  `UnifiedMainActivity.kt`, which wins over the declared palette when on.
-- **TV:** always uses the `TvColorScheme` — dynamic color is disabled and the
-  shared dark scheme is not used.
+- **Phone (Beam):** dark-only (`BeamTheme` over `#0A0D12` canvas, edge-to-edge heroes behind transparent status bar, zero root 80dp blur).
+- **XR:** dark-scheme-first with optional Theme selector (`DeviceType.XR`) and Dynamic color (Material You) via `SpatialFinTheme(dynamicColor = state.isDynamicColors)` in `UnifiedMainActivity.kt`.
+- **TV:** always uses `TvColorScheme` over `#06111B` canvas — dynamic color is disabled and the shared dark scheme is not used. <!-- updated 2026-12-03: dark-only BeamTheme/TvTheme -->
 
 **Translucent XR surfaces** draw from `darkSurface` at 85–92% opacity so
 passthrough / video backgrounds remain perceivable behind orbiters and side
@@ -246,40 +256,32 @@ ad-hoc dimensions between tiers — drop to the next token down.
 
 ### XR (primary)
 
-- **Main panel:** `1792dp × 1008dp` (16:9 cinematic).
+- **Main panel:** `1400dp × 824dp` browsing panel in Full Space (`UnifiedMainActivity.kt`).
 - **Spawn distance:** panel centers ~**1.75 m** from the user.
 - **Vertical offset:** center ~**5° below eye level**.
 - **FOV budget:** keep interactive content within the central **41°**.
 - **Depth range:** panels between **0.75 m** and **5 m**.
-- **Orbiters:** `20dp` offset from their parent panel. **One per panel** unless
-  there is a very strong reason — content fatigue is real.
+- **Orbiters:** `CenterStart(offset = DpVolumeOffset(x = 20.dp))` left `NavigationRail` orbiter (scrollable for `0.5x` scale, stays visible in Full Space Search). **At most one orbiter per browsing panel** (`MaMiniPlayer` renders in `NavigationRoot`'s `BottomEnd` overlay stack; `SpatialPlayerScreen`'s 3-orbiter player HUD exception is preserved). `HomeHeader` is retired in favor of rail triggers and an inline error/retry banner.
 - **Movement:** apply `MovableComponent` to the root entity only; children
   (subtitle panel, orbiters) follow via `setParent`.
 
 ### Phone (Beam Pro / Pixel)
 
-- Standard Material 3 responsive scaffold (compact / medium / expanded).
+- Standard Material 3 responsive scaffold (`Compact` `<600dp`, `Medium` `600–839dp`, `Expanded` `>=840dp`) with `Scaffold(contentWindowInsets = WindowInsets(0))` so `Home`, `Show`, and `Detail` heroes bleed edge-to-edge to `y = 0` while preserving bottom nav / mini-player insets.
+- Fixed non-scrolling 5-tab `BeamBottomNavigationRow` on compact phones (`Home`, `Search`, `Downloads`, `Sources`, `Settings`); `Cast` + `Server/Profile` sit in a Home top-right overlay clearing the top-center `BeamVoiceFeedbackOverlay`.
+- `BeamLandscapeCard` (`16:9`, `248dp` Compact / `288dp` Medium/Expanded) for `Up Next`, lazy `LazyVerticalGrid(GridCells.Adaptive(...))` for `BeamLibraryScreen`, and typed `@Serializable BeamNavEntry` backstack.
 - Mic FAB is the primary assistant affordance. Voice feedback chip is anchored
   **top-center** so it never sits under the FAB.
 - Recommendation results render in a **bottom sheet** that routes taps through
   `BeamPlayerActivity.createIntentForSpatialItem`. Do not fall back to
   transcript→Search.
-- Safe-area: respect system bars; edge-to-edge with contrast scrims on video.
 
 ### TV (10-foot)
 
-- Safe area: respect Leanback overscan. Current screens use ad-hoc paddings
-  (e.g. `(start=32, end=48, top=24, bottom=12)` on the outer scaffold,
-  `padding(48.dp)` on the home shelf). A centralized `TvDimens` token set is
-  a future want — don't hand-tune new surfaces to asymmetric paddings until
-  then; prefer `spacing.default` (24dp) / `spacing.large` (32dp).
-- Focus is king: every interactive element must have a visible focus state
-  (scale, outline, or elevation change). Tween animations at ~120ms — see the
-  performance rule below.
-- Grids are row-chunked (`items(rows, key = …)`). Always key list items or
-  focus state is lost on scroll recycle.
-- Nested prefetch tuned to `LazyListPrefetchStrategy(4)` in
-  `rememberTvShelfListState()` so new shelves don't pop as the user D-pads down.
+- **Centralized tokens (`TvDimens.kt`):** `TV_FOCUS_SCALE = 1.06f`, `TV_FOCUS_RING = 2.dp`, `TV_RADIUS_CARD = 16.dp`, `TV_CANVAS_DARK = #06111B`, `TvFocusTween = tween(120)`. Zero `.shadow()` / `CardDefaults.glow` GPU glow passes on Mali-G31 SoCs.
+- **Z-overlay left rail (`TvNavigationRail`):** `68dp` collapsed gutter + `graphicsLayer`-animated `232dp` expanded overlay (`tween(120)`) over scrim with `<= 8` `44dp` rows inside `492dp` safe height; auto-hides on all secondary/two-pane routes (`Search`, `Settings`, `Detail`, `Show`, `Person`, `Library` collection grid, etc.). Unified 6-level `TvBackPrecedence` handles modals -> row arrange -> library grid scroll-to-top -> pop secondary -> focus left rail -> Home/exit.
+- **Single-canvas hero (`TvHomeHero`):** Edge-to-edge `960×540` backdrop into `#06111B`, zero blur, manual D-pad stepping only (no 5s auto-rotation, zero per-slide `TvItemDetailViewModel` HTTP requests). `TvAmbientBackground` is suppressed on hero routes (`Home`, `Show`, `Detail`).
+- **Shelf cache window:** `rememberTvShelfCacheWindow()` (`LazyLayoutCacheWindow(aheadFraction = 1f, behindFraction = 0.5f)`) with keyed lazy items (`key = { it.id }`) and `focusRestorer()` on shelves and content pane. <!-- updated 2026-12-03: XR CenterStart orbiter, Beam edge-to-edge heroes, TV Z-overlay rail & TvDimens -->
 
 ## Elevation & Depth
 
@@ -327,10 +329,12 @@ Beam mic FAB.
 
 | Component | Form factor | Notes |
 |---|---|---|
-| `spatialPanel` | XR | Core 2D canvas in 3D space. Cinema-scale (1792×1008). |
+| `spatialPanel` | XR | Core 2D canvas in 3D space (`1400×824dp` browsing panel). |
 | `spatialDialog` | XR | Pushes parent panel back `125dp`. No nested dialogs. |
-| `orbiter` | XR | `TopAppBar` / `NavigationRail` adapt automatically. One per panel. |
-| `tvMediaCard` | TV | Poster + title + metadata. D-pad focusable; scales via `animateFloatAsState(animationSpec = tween(120))`. Title → `TitleMedium`, metadata → `BodySmall` / `LabelSmall`. |
+| `orbiter` | XR | Full Space `NavigationRail` anchored `CenterStart(20dp)`. `<= 1` per browsing panel. |
+| `tvMediaCard` | TV | Semantic `16:9` / `2:3` / `1:1` cards (`TvCards.kt`) with `1.06f` focus scale + `2dp` border (`tween(120)`), zero GPU glow. |
+| `tvNavigationRail` | TV | `68dp` collapsed gutter + `232dp` `graphicsLayer` Z-overlay panel (`TvNavigationRail.kt`), auto-hidden on secondary/two-pane routes. |
+| `mediaLogoOrTitle` | XR / Phone / TV | Foundation-only ClearLogo + automatic typographic fallback (`:core:ui`). |
 | `beamVoiceFab` | Phone | Primary assistant affordance. Tapping while busy cancels listening / processing / TTS. |
 | `beamVoiceFeedbackOverlay` | Phone | Voice feedback state indicator. Anchored top-center. |
 | `subtitlePanel` | XR | Transparent overlay, libass-rendered. Remove from composition when empty. |

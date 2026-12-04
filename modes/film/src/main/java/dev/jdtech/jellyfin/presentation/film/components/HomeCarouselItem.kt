@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -39,9 +38,9 @@ fun HomeCarouselItem(
 ) {
     val colorStops =
         arrayOf(
-            0.0f to Color.Black.copy(alpha = 0.1f),
-            0.5f to Color.Black.copy(alpha = 0.5f),
-            1f to Color.Black.copy(alpha = 0.6f),
+            0.0f to Color.Black.copy(alpha = 0.08f),
+            0.5f to Color.Black.copy(alpha = 0.48f),
+            1f to Color.Black.copy(alpha = 0.72f),
         )
     val genres =
         when (item) {
@@ -50,15 +49,20 @@ fun HomeCarouselItem(
             else -> emptyList()
         }
     val genresLabel = genres.joinToString()
+    val backdropRequest =
+        rememberSizedImageRequest(
+            uri = item.images.backdrop ?: item.images.primary,
+            slot = ImageSlotSize.CAROUSEL_CARD,
+        )
 
     Box(
         modifier =
-            Modifier.aspectRatio(1.77f).clip(MaterialTheme.shapes.large).clickable {
+            Modifier.aspectRatio(16f / 9f).clip(MaterialTheme.shapes.large).clickable {
                 onAction(HomeAction.OnItemClick(item))
             },
     ) {
         AsyncImage(
-            model = item.images.backdrop,
+            model = backdropRequest,
             placeholder = ColorPainter(MaterialTheme.colorScheme.surfaceContainer),
             contentDescription = null,
             contentScale = ContentScale.Crop,
@@ -68,7 +72,7 @@ fun HomeCarouselItem(
             drawRect(brush = Brush.verticalGradient(colorStops = colorStops))
         }
         Column(
-            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.small),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.extraSmall),
             modifier =
                 Modifier.padding(
                         horizontal = MaterialTheme.spacings.default,
@@ -76,38 +80,25 @@ fun HomeCarouselItem(
                     )
                     .align(Alignment.BottomStart),
         ) {
-            if (displayRatings) {
-                Box(
-                    modifier = Modifier.heightIn(min = 24.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (item.ratings.isNotEmpty()) {
-                        RatingsRow(ratings = item.ratings)
-                    }
-                }
+            if (displayRatings && item.ratings.isNotEmpty()) {
+                RatingsRow(ratings = item.ratings)
             }
 
-            Box(
-                modifier = Modifier.heightIn(min = 20.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (genresLabel.isNotBlank()) {
-                    Text(
-                        text = genresLabel,
-                        color = Color.LightGray,
-                        overflow = TextOverflow.Ellipsis,
-                        maxLines = 1,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
+            if (genresLabel.isNotBlank()) {
+                Text(
+                    text = genresLabel,
+                    color = Color.LightGray,
+                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 1,
+                    style = MaterialTheme.typography.labelMedium,
+                )
             }
-            Text(
-                text = item.name,
-                color = Color.White,
-                overflow = TextOverflow.Ellipsis,
-                minLines = 2,
-                maxLines = 2,
-                style = MaterialTheme.typography.titleLarge,
+            MediaLogoOrTitle(
+                logoUri = item.images.logo ?: item.images.showLogo,
+                title = item.name,
+                textStyle = MaterialTheme.typography.titleLarge.copy(color = Color.White),
+                maxHeight = 52.dp,
+                maxWidth = 260.dp,
             )
         }
     }

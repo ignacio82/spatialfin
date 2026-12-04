@@ -1,6 +1,5 @@
 package dev.jdtech.jellyfin.settings.domain
 
-import android.content.SharedPreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -8,8 +7,8 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * Exercises [HomeRowPreferences] against an in-memory [SharedPreferences] that
- * notifies listeners on `apply()`, the way the platform does.
+ * Exercises [HomeRowPreferences] against an in-memory [FakeSharedPreferences] that
+ * notifies listeners on `apply()`, including the full `Up Next` one-shot migration matrix.
  */
 class HomeRowPreferencesTest {
     private lateinit var prefs: FakeSharedPreferences
@@ -19,7 +18,7 @@ class HomeRowPreferencesTest {
     private val movies = HomeRowIds.latest("22222222-2222-2222-2222-222222222222")
 
     private val onScreen =
-        listOf(HomeRowIds.SUGGESTIONS, HomeRowIds.CONTINUE_WATCHING, HomeRowIds.NEXT_UP, music, movies)
+        listOf(HomeRowIds.SUGGESTIONS, HomeRowIds.UP_NEXT, music, movies)
 
     @Before
     fun setUp() {
@@ -33,9 +32,10 @@ class HomeRowPreferencesTest {
 
         assertFalse(homeRows.isVisible(music))
         assertTrue(homeRows.isVisible(movies))
-        assertEquals(listOf(HomeRowIds.SUGGESTIONS, HomeRowIds.CONTINUE_WATCHING, HomeRowIds.NEXT_UP, movies),
-            homeRows.layout.value.arrange(onScreen) { it })
-        // Survives a process restart: a fresh instance reads the same blob.
+        assertEquals(
+            listOf(HomeRowIds.SUGGESTIONS, HomeRowIds.UP_NEXT, movies),
+            homeRows.layout.value.arrange(onScreen) { it },
+        )
         assertFalse(HomeRowPreferences(AppPreferences(prefs)).isVisible(music))
     }
 
@@ -44,11 +44,11 @@ class HomeRowPreferencesTest {
         homeRows.move(movies, onScreen, up = true)
 
         assertEquals(
-            listOf(HomeRowIds.SUGGESTIONS, HomeRowIds.CONTINUE_WATCHING, HomeRowIds.NEXT_UP, movies, music),
+            listOf(HomeRowIds.SUGGESTIONS, HomeRowIds.UP_NEXT, movies, music),
             homeRows.layout.value.arrange(onScreen) { it },
         )
         assertEquals(
-            listOf(HomeRowIds.SUGGESTIONS, HomeRowIds.CONTINUE_WATCHING, HomeRowIds.NEXT_UP, movies, music),
+            listOf(HomeRowIds.SUGGESTIONS, HomeRowIds.UP_NEXT, movies, music),
             HomeRowPreferences(AppPreferences(prefs)).layout.value.order,
         )
     }
@@ -131,6 +131,90 @@ class HomeRowPreferencesTest {
     }
 
     @Test
+    fun `hiding and unhiding UP_NEXT dual-writes legacy booleans and survives restart without snap-back`() {
+        val appPrefs = AppPreferences(prefs)
+        assertTrue(homeRows.isVisible(HomeRowIds.UP_NEXT))
+
+        homeRows.setVisible(HomeRowIds.UP_NEXT, false)
+        assertFalse(homeRows.isVisible(HomeRowIds.UP_NEXT))
+        assertFalse(appPrefs.getValue(appPrefs.homeContinueWatching))
+        assertFalse(appPrefs.getValue(appPrefs.homeNextUp))
+
+        val restartedHidden = HomeRowPreferences(AppPreferences(prefs))
+        assertFalse(restartedHidden.isVisible(HomeRowIds.UP_NEXT))
+
+        restartedHidden.setVisible(HomeRowIds.UP_NEXT, true)
+        assertTrue(restartedHidden.isVisible(HomeRowIds.UP_NEXT))
+        assertTrue(appPrefs.getValue(appPrefs.homeContinueWatching))
+        assertTrue(appPrefs.getValue(appPrefs.homeNextUp))
+
+        val restartedVisible = HomeRowPreferences(AppPreferences(prefs))
+        assertTrue(restartedVisible.isVisible(HomeRowIds.UP_NEXT))
+    }
+
+    @Test
+    fun `migration merges continue-only and next_up-only orders at earliest non-negative index`() {
+        // Case 1: continue-only in order
+        val p1 = FakeSharedPreferences()
+        val app1 = AppPreferences(p1)
+        app1.setValue(
+            app1.homeRowLayout,
+            """{"order":["suggestions","continue","latest:m"],"hidden":[]}""",
+        )
+        val migrated1 = HomeRowPreferences(app1)
+        assertEquals(listOf("suggestions", HomeRowIds.UP_NEXT, "latest:m"), migrated1.layout.value.order)
+        assertTrue(migrated1.isVisible(HomeRowIds.UP_NEXT))
+
+        // Case 2: next_up-only in order (continue missing -> indexOf == -1 must be filtered out)
+        val p2 = FakeSharedPreferences()
+        val app2 = AppPreferences(p2)
+        app2.setValue(
+            app2.homeRowLayout,
+            """{"order":["latest:m","next_up","suggestions"],"hidden":[]}""",
+        )
+        val migrated2 = HomeRowPreferences(app2)
+        assertEquals(listOf("latest:m", HomeRowIds.UP_NEXT, "suggestions"), migrated2.layout.value.order)
+
+        // Case 3: both present, next_up before continue -> up_next lands at earliest index
+        val p3 = FakeSharedPreferences()
+        val app3 = AppPreferences(p3)
+        app3.setValue(
+            app3.homeRowLayout,
+            """{"order":["suggestions","next_up","latest:m","continue"],"hidden":[]}""",
+        )
+        val migrated3 = HomeRowPreferences(app3)
+        assertEquals(listOf("suggestions", HomeRowIds.UP_NEXT, "latest:m"), migrated3.layout.value.order)
+    }
+
+    @Test
+    fun `migration preserves visibility on split hidden flags and hides only when both off`() {
+        // Split: continue off, next_up on -> UP_NEXT stays visible and strips legacy hidden IDs
+        val pSplit = FakeSharedPreferences()
+        val appSplit = AppPreferences(pSplit)
+        appSplit.setValue(appSplit.homeContinueWatching, false)
+        appSplit.setValue(appSplit.homeNextUp, true)
+        appSplit.setValue(appSplit.homeRowLayout, """{"order":[],"hidden":["continue"]}""")
+        val splitRows = HomeRowPreferences(appSplit)
+        assertTrue(splitRows.isVisible(HomeRowIds.UP_NEXT))
+        assertFalse(HomeRowIds.LEGACY_CONTINUE_WATCHING in splitRows.layout.value.hidden)
+        assertTrue(splitRows.layout.value.restorableHiddenRows().none { it.first == HomeRowIds.LEGACY_CONTINUE_WATCHING })
+
+        // Both off (one via boolean, one via JSON hidden) -> UP_NEXT hidden
+        val pBothOff = FakeSharedPreferences()
+        val appBothOff = AppPreferences(pBothOff)
+        appBothOff.setValue(appBothOff.homeContinueWatching, false)
+        appBothOff.setValue(appBothOff.homeNextUp, true)
+        appBothOff.setValue(appBothOff.homeRowLayout, """{"order":[],"hidden":["next_up"]}""")
+        val bothOffRows = HomeRowPreferences(appBothOff)
+        assertFalse(bothOffRows.isVisible(HomeRowIds.UP_NEXT))
+        assertEquals(listOf(HomeRowIds.UP_NEXT to "Up Next"), bothOffRows.layout.value.restorableHiddenRows())
+
+        // Re-enabling after migration must NOT snap back on restart
+        bothOffRows.setVisible(HomeRowIds.UP_NEXT, true)
+        assertTrue(HomeRowPreferences(AppPreferences(pBothOff)).isVisible(HomeRowIds.UP_NEXT))
+    }
+
+    @Test
     fun `hiding suggestions row hides it and persists in layout and preferences`() {
         assertTrue(homeRows.isVisible(HomeRowIds.SUGGESTIONS))
 
@@ -138,9 +222,7 @@ class HomeRowPreferencesTest {
 
         assertFalse(homeRows.isVisible(HomeRowIds.SUGGESTIONS))
         assertFalse(AppPreferences(prefs).getValue(AppPreferences(prefs).homeSuggestions))
-        // Verify it is recorded in the layout's hidden set as well
         assertTrue(homeRows.layout.value.hidden.contains(HomeRowIds.SUGGESTIONS))
-        // Survives a fresh instance / restart: reads both boolean and storedHidden
         val restarted = HomeRowPreferences(AppPreferences(prefs))
         assertFalse(restarted.isVisible(HomeRowIds.SUGGESTIONS))
         assertTrue(restarted.layout.value.hidden.contains(HomeRowIds.SUGGESTIONS))
@@ -181,7 +263,6 @@ class HomeRowPreferencesTest {
         homeRows.setVisible(HomeRowIds.SUGGESTIONS, false)
         assertFalse(homeRows.isVisible(HomeRowIds.SUGGESTIONS))
 
-        // When companion sync provides home_suggestions = "true", it must not be applied
         val applied = appPrefs.applyCompanionPreference("home_suggestions", "true")
         assertFalse(applied)
         assertFalse(homeRows.isVisible(HomeRowIds.SUGGESTIONS))

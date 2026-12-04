@@ -29,10 +29,16 @@ sealed interface EpisodeAction {
 
     data class NavigateToPerson(val personId: UUID) : EpisodeAction
 
+    data class NavigateToShow(val showId: UUID) : EpisodeAction
+
     data class NavigateToSeason(val seasonId: UUID) : EpisodeAction
 
-    /** A sibling in the "More from this season" row was picked. */
+    /** A sibling in the inline season browser was picked (handled in-place by EpisodeScreen). */
     data class NavigateToEpisode(val episodeId: UUID) : EpisodeAction
+
+    data class SelectSeason(val seasonId: UUID) : EpisodeAction
+
+    data object RetrySeasonEpisodes : EpisodeAction
 
     data class SelectSource(val index: Int) : EpisodeAction
 

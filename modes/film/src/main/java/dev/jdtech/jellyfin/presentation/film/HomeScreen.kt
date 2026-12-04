@@ -66,8 +66,8 @@ import dev.jdtech.jellyfin.presentation.components.ErrorDialog
 import dev.jdtech.jellyfin.presentation.components.FinishSetupCard
 import dev.jdtech.jellyfin.presentation.components.HiddenHomeRowsCard
 import dev.jdtech.jellyfin.presentation.components.HomeRowArrangeState
+import dev.jdtech.jellyfin.presentation.film.components.Direction
 import dev.jdtech.jellyfin.presentation.film.components.HomeCarousel
-import dev.jdtech.jellyfin.presentation.film.components.HomeHeader
 import dev.jdtech.jellyfin.presentation.film.components.HomeSection
 import dev.jdtech.jellyfin.presentation.film.components.HomeSkeleton
 import dev.jdtech.jellyfin.presentation.film.components.HomeView
@@ -178,19 +178,6 @@ private fun HomeScreenLayout(
     val paddingBottom = safePadding.bottom + MaterialTheme.spacings.default
 
     val itemsPadding = PaddingValues(start = paddingStart, end = paddingEnd)
-    val visibleHomeSections = remember(state) { 
-        val filtered = state.filteredForUniqueHomeItems()
-        Timber.d(
-            "Visible sections: SUG=%s RES=%s NEXT=%s UNV=%d OFF=%d VIEW=%d",
-            filtered.suggestionsSection != null,
-            filtered.resumeSection != null,
-            filtered.nextUpSection != null,
-            filtered.universalPluginSections.size,
-            filtered.offlineLibrarySections.size,
-            filtered.views.size,
-        )
-        filtered
-    }
     val statusCardModel = remember(state) { state.toStatusCardModel() }
     val finishSetupItems =
         buildList {
@@ -207,7 +194,7 @@ private fun HomeScreenLayout(
             }
         }
 
-    val contentPaddingTop = safePadding.top + 88.dp
+    val contentPaddingTop = safePadding.top + MaterialTheme.spacings.small
 
     var showErrorDialog by rememberSaveable { mutableStateOf(false) }
     val showServerSelectionSheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
@@ -229,7 +216,7 @@ private fun HomeScreenLayout(
     val suggestionsTitle = stringResource(FilmR.string.suggestions)
     val naturalRows =
         buildList<FilmHomeRow> {
-            visibleHomeSections.suggestionsSection?.let { section ->
+            state.suggestionsSection?.let { section ->
                 add(
                     FilmHomeRow(HomeRowIds.SUGGESTIONS) { arrangeState ->
                         HomeCarousel(
@@ -243,11 +230,12 @@ private fun HomeScreenLayout(
                     }
                 )
             }
-            visibleHomeSections.resumeSection?.let { section ->
+            state.upNextSection?.let { section ->
                 add(
-                    FilmHomeRow(HomeRowIds.CONTINUE_WATCHING) { arrangeState ->
+                    FilmHomeRow(HomeRowIds.UP_NEXT) { arrangeState ->
                         HomeSection(
                             section = section.homeSection,
+                            direction = Direction.HORIZONTAL,
                             displayRatings = displayRatings,
                             itemsPadding = itemsPadding,
                             onAction = onAction,
@@ -256,24 +244,12 @@ private fun HomeScreenLayout(
                     }
                 )
             }
-            visibleHomeSections.nextUpSection?.let { section ->
-                add(
-                    FilmHomeRow(HomeRowIds.NEXT_UP) { arrangeState ->
-                        HomeSection(
-                            section = section.homeSection,
-                            displayRatings = displayRatings,
-                            itemsPadding = itemsPadding,
-                            onAction = onAction,
-                            arrangeState = arrangeState,
-                        )
-                    }
-                )
-            }
-            visibleHomeSections.musicAssistantSections.forEach { section ->
+            state.musicAssistantSections.forEach { section ->
                 add(
                     FilmHomeRow(section.rowId) { arrangeState ->
                         HomeSection(
                             section = section.homeSection,
+                            direction = Direction.SQUARE,
                             itemsPadding = itemsPadding,
                             onAction = onAction,
                             // Long-press an MA card → actions (add to playlist/queue,
@@ -284,7 +260,7 @@ private fun HomeScreenLayout(
                     }
                 )
             }
-            visibleHomeSections.offlineLibrarySections.forEach { section ->
+            state.offlineLibrarySections.forEach { section ->
                 add(
                     FilmHomeRow(section.rowId) { arrangeState ->
                         HomeSection(
@@ -297,7 +273,7 @@ private fun HomeScreenLayout(
                     }
                 )
             }
-            visibleHomeSections.views.forEach { view ->
+            state.views.forEach { view ->
                 add(
                     FilmHomeRow(view.rowId) { arrangeState ->
                         HomeView(
@@ -315,6 +291,7 @@ private fun HomeScreenLayout(
                     FilmHomeRow(section.rowId) { arrangeState ->
                         HomeSection(
                             section = section.homeSection,
+                            direction = Direction.HORIZONTAL,
                             displayRatings = displayRatings,
                             itemsPadding = itemsPadding,
                             onAction = onAction,
@@ -324,7 +301,7 @@ private fun HomeScreenLayout(
                     }
                 )
             }
-            visibleHomeSections.universalPluginSections.forEach { section ->
+            state.universalPluginSections.forEach { section ->
                 val firstItem =
                     section.homeSection.items.firstOrNull()
                         as? dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem
@@ -415,6 +392,51 @@ private fun HomeScreenLayout(
                         )
                     }
                 }
+                state.error?.let { loadError ->
+                    item(key = "home_error_banner") {
+                        OutlinedCard(
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .padding(start = paddingStart, end = paddingEnd),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = "Couldn't refresh home",
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        text = loadError.message,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                androidx.compose.material3.TextButton(
+                                    onClick = { showErrorDialog = true },
+                                ) {
+                                    Text("Details")
+                                }
+                                FilledTonalButton(
+                                    onClick = { onAction(HomeAction.OnRetryClick) },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                    )
+                                    Spacer(modifier = Modifier.width(MaterialTheme.spacings.extraSmall))
+                                    Text("Retry")
+                                }
+                            }
+                        }
+                    }
+                }
                 // The shape of the home, not a spinner: the first paint already
                 // has the shelf geometry in place, so nothing jumps when the real
                 // rows land. Suppressed once anything is on screen — a refresh
@@ -423,9 +445,10 @@ private fun HomeScreenLayout(
                     item(key = "home_skeleton") {
                         HomeSkeleton(
                             modifier = Modifier.padding(start = paddingStart, end = paddingEnd),
-                            // Matches ItemCard(Direction.HORIZONTAL) + HomeSection's LazyRow.
-                            cardWidth = 360.dp,
-                            cardAspect = 1.77f,
+                            firstRowCardWidth = 360.dp,
+                            firstRowCardAspect = 16f / 9f,
+                            cardWidth = 176.dp,
+                            cardAspect = 2f / 3f,
                             cardShape = MaterialTheme.shapes.small,
                             cardSpacing = MaterialTheme.spacings.default,
                             // The XR home opens on the Suggestions carousel, not a hero.
@@ -479,19 +502,6 @@ private fun HomeScreenLayout(
         }
     }
 
-    HomeHeader(
-        serverName = state.server?.name ?: "",
-        isLoading = state.isLoading,
-        isError = state.error != null,
-        onServerClick = { showServerSelectionBottomSheet = true },
-        onErrorClick = { showErrorDialog = true },
-        onRetryClick = { onAction(HomeAction.OnRetryClick) },
-        onSearchClick = { onAction(HomeAction.OnSearchClick) },
-        onUserClick = { onAction(HomeAction.OnSettingsClick) },
-        onCloseClick = { onAction(HomeAction.OnCloseClick) },
-        modifier = Modifier.padding(start = paddingStart, top = paddingTop, end = paddingEnd),
-    )
-
     if (showServerSelectionBottomSheet) {
         ServerSelectionBottomSheet(
             currentServerId = state.server?.id ?: "",
@@ -528,7 +538,7 @@ private fun HomeScreenLayoutPreview() {
                 HomeState(
                     server = dummyServer,
                     suggestionsSection = dummyHomeSuggestions,
-                    resumeSection = dummyHomeSection,
+                    upNextSection = dummyHomeSection,
                     views = persistentListOf(dummyHomeView),
                     error = dev.jdtech.jellyfin.film.presentation.home.HomeLoadError("Failed to load data"),
                 ),
@@ -621,16 +631,6 @@ private fun HomeStatusCard(
     }
 }
 
-private data class FilteredHomeSections(
-    val suggestionsSection: HomeItem.Suggestions?,
-    val resumeSection: HomeItem.Section?,
-    val nextUpSection: HomeItem.Section?,
-    val universalPluginSections: List<HomeItem.Section>,
-    val musicAssistantSections: List<HomeItem.Section>,
-    val offlineLibrarySections: List<HomeItem.Section>,
-    val views: List<HomeItem.ViewItem>,
-)
-
 private fun HomeState.toStatusCardModel(nowMs: Long = System.currentTimeMillis()): HomeStatusCardModel? {
     val recentSyncResult =
         syncStatus.lastAttemptAtEpochMs?.let { nowMs - it <= 5 * 60_000L } == true
@@ -688,84 +688,4 @@ private fun HomeState.toStatusCardModel(nowMs: Long = System.currentTimeMillis()
         }
         else -> null
     }
-}
-
-private fun HomeState.filteredForUniqueHomeItems(): FilteredHomeSections {
-    val seenKeys = mutableSetOf<String>()
-
-    fun List<SpatialFinItem>.filterUniqueForSection(sectionLabel: String): List<SpatialFinItem> {
-        val deduplicated = deduplicateMovieVersions()
-        return deduplicated.filter { item ->
-            val uniqueKey = item.movieVersionGroupKey() ?: item.id.toString()
-            val isNew = seenKeys.add(uniqueKey)
-            isNew
-        }
-    }
-
-    val filteredSuggestions =
-        suggestionsSection
-            ?.let { section ->
-                section.items
-                    .filterUniqueForSection("suggestions")
-                    .takeIf { it.isNotEmpty() }
-                    ?.let { items -> section.copy(items = items) }
-            }
-
-    val filteredResume =
-        resumeSection
-            ?.let { section ->
-                section.homeSection.items
-                    .filterUniqueForSection("resume")
-                    .takeIf { it.isNotEmpty() }
-                    ?.let { items -> section.copy(homeSection = section.homeSection.copy(items = items)) }
-            }
-
-    val filteredNextUp =
-        nextUpSection
-            ?.let { section ->
-                section.homeSection.items
-                    .filterUniqueForSection("next_up")
-                    .takeIf { it.isNotEmpty() }
-                    ?.let { items -> section.copy(homeSection = section.homeSection.copy(items = items)) }
-            }
-
-    val filteredUniversalPluginSections =
-        universalPluginSections.mapNotNull { section ->
-            section.homeSection.items
-                .takeIf { it.isNotEmpty() }
-                ?.let { items -> section.copy(homeSection = section.homeSection.copy(items = items)) }
-        }
-
-    val filteredMusicAssistantSections =
-        musicAssistantSections.mapNotNull { section ->
-            section.homeSection.items
-                .takeIf { it.isNotEmpty() }
-                ?.let { items -> section.copy(homeSection = section.homeSection.copy(items = items)) }
-        }
-
-    val filteredOfflineLibrarySections =
-        offlineLibrarySections.mapNotNull { section ->
-            section.homeSection.items
-                .filterUniqueForSection("offline:${section.homeSection.name}")
-                .takeIf { it.isNotEmpty() }
-                ?.let { items -> section.copy(homeSection = section.homeSection.copy(items = items)) }
-        }
-
-    val filteredViews =
-        views.mapNotNull { viewItem ->
-            viewItem.view.items
-                .filterUniqueForSection("view:${viewItem.view.name}")
-                .takeIf { it.isNotEmpty() }
-                ?.let { items -> viewItem.copy(view = viewItem.view.copy(items = items)) }
-        }
-
-    return FilteredHomeSections(
-        suggestionsSection = filteredSuggestions,
-        resumeSection = filteredResume,
-        nextUpSection = filteredNextUp,
-        universalPluginSections = filteredUniversalPluginSections,
-        musicAssistantSections = filteredMusicAssistantSections,
-        offlineLibrarySections = filteredOfflineLibrarySections,
-        views = filteredViews,
-    )
 }

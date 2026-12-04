@@ -95,16 +95,10 @@ class PluginSettingsViewModel @Inject constructor(
         _plugins.value = installedPlugins
         _jellyfinRows.value = listOf(
             JellyfinHomeRowUi(
-                key = "continue",
-                name = "Continue Watching",
-                description = "Resume movies and episodes you already started.",
-                enabled = homeRowPreferences.isVisible(HomeRowIds.CONTINUE_WATCHING)
-            ),
-            JellyfinHomeRowUi(
-                key = "nextUp",
-                name = "Next Up",
-                description = "Continue watching shows from the next unwatched episode.",
-                enabled = homeRowPreferences.isVisible(HomeRowIds.NEXT_UP)
+                key = HomeRowIds.UP_NEXT,
+                name = "Up Next",
+                description = "Resume in-progress movies and episodes, plus the next unwatched episode of shows you follow.",
+                enabled = homeRowPreferences.isVisible(HomeRowIds.UP_NEXT)
             ),
             JellyfinHomeRowUi(
                 key = "suggestions",
@@ -184,8 +178,7 @@ class PluginSettingsViewModel @Inject constructor(
 
     fun updateJellyfinHomeRow(key: String, enabled: Boolean) {
         val rowId = when (key) {
-            "continue" -> HomeRowIds.CONTINUE_WATCHING
-            "nextUp" -> HomeRowIds.NEXT_UP
+            HomeRowIds.UP_NEXT, "continue", "nextUp" -> HomeRowIds.UP_NEXT
             "suggestions" -> HomeRowIds.SUGGESTIONS
             "latest" -> HomeRowIds.ALL_LATEST
             else -> null

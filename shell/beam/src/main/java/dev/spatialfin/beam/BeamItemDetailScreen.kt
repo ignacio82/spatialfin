@@ -112,17 +112,18 @@ fun BeamItemDetailScreen(
     val jellyfinAudioDispatcher = LocalAudioPlaybackDispatcher.current
     val scope = rememberCoroutineScope()
     val setBackground = LocalBeamBackground.current
-    var showDownloadDialog by rememberSaveable(itemId) { mutableStateOf(false) }
-    var showPlaybackOptions by rememberSaveable(itemId) { mutableStateOf(false) }
-    var showOverflow by rememberSaveable(itemId) { mutableStateOf(false) }
-    var showEditExternalIds by rememberSaveable(itemId) { mutableStateOf(false) }
-    var showDeleteConfirm by rememberSaveable(itemId) { mutableStateOf(false) }
-    var showAudioTrackDialog by rememberSaveable(itemId) { mutableStateOf(false) }
-    var showSubtitleTrackDialog by rememberSaveable(itemId) { mutableStateOf(false) }
-    var selectedSourceIndex by rememberSaveable(itemId) { mutableStateOf(0) }
-    var selectedAudioStreamIndex by rememberSaveable(itemId, selectedSourceIndex) { mutableStateOf<Int?>(null) }
-    var selectedSubtitleStreamIndex by rememberSaveable(itemId, selectedSourceIndex) { mutableStateOf<Int?>(null) }
-    var subtitlesDisabled by rememberSaveable(itemId, selectedSourceIndex) { mutableStateOf(false) }
+    var activeItemId by rememberSaveable(itemId) { mutableStateOf(itemId) }
+    var showDownloadDialog by rememberSaveable(activeItemId) { mutableStateOf(false) }
+    var showPlaybackOptions by rememberSaveable(activeItemId) { mutableStateOf(false) }
+    var showOverflow by rememberSaveable(activeItemId) { mutableStateOf(false) }
+    var showEditExternalIds by rememberSaveable(activeItemId) { mutableStateOf(false) }
+    var showDeleteConfirm by rememberSaveable(activeItemId) { mutableStateOf(false) }
+    var showAudioTrackDialog by rememberSaveable(activeItemId) { mutableStateOf(false) }
+    var showSubtitleTrackDialog by rememberSaveable(activeItemId) { mutableStateOf(false) }
+    var selectedSourceIndex by rememberSaveable(activeItemId) { mutableStateOf(0) }
+    var selectedAudioStreamIndex by rememberSaveable(activeItemId, selectedSourceIndex) { mutableStateOf<Int?>(null) }
+    var selectedSubtitleStreamIndex by rememberSaveable(activeItemId, selectedSourceIndex) { mutableStateOf<Int?>(null) }
+    var subtitlesDisabled by rememberSaveable(activeItemId, selectedSourceIndex) { mutableStateOf(false) }
 
     // The same configuration the in-player selector reads, so the chips promise
     // what playback will actually do.
@@ -130,7 +131,7 @@ fun BeamItemDetailScreen(
         viewModel.appPreferences.languagePreferences(context)
     }
 
-    LaunchedEffect(itemId) {
+    LaunchedEffect(activeItemId) {
         viewModel.deletedEvents.collect { ok ->
             val msg = if (ok) "Deleted" else "Delete failed"
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -144,12 +145,12 @@ fun BeamItemDetailScreen(
         }
     }
 
-    LaunchedEffect(itemId) {
-        viewModel.load(itemId)
+    LaunchedEffect(activeItemId) {
+        viewModel.load(activeItemId)
     }
 
-    LaunchedEffect(itemId, state.item?.id) {
-        val currentItem = state.item?.takeIf { it.id == itemId } ?: return@LaunchedEffect
+    LaunchedEffect(activeItemId, state.item?.id) {
+        val currentItem = state.item?.takeIf { it.id == activeItemId } ?: return@LaunchedEffect
         downloaderViewModel.update(currentItem)
         setBackground(beamBackdropArtwork(currentItem))
     }
@@ -165,7 +166,7 @@ fun BeamItemDetailScreen(
         }
     }
 
-    state.item?.takeIf { it.id == itemId }?.let { itemData ->
+    state.item?.takeIf { it.id == activeItemId }?.let { itemData ->
         if (itemData is SpatialFinShow) {
             LaunchedEffect(itemData.id) {
                 onOpenShow(itemData.id)
@@ -206,7 +207,7 @@ fun BeamItemDetailScreen(
         }
     }
 
-    val currentItem = state.item?.takeIf { it.id == itemId }
+    val currentItem = state.item?.takeIf { it.id == activeItemId }
 
     // Resolved once, above the list: the hero chips, the Play buttons and the
     // two track dialogs must all act on the same answer, and deriving it more
@@ -244,7 +245,7 @@ fun BeamItemDetailScreen(
                     ErrorCard(
                         title = "Couldn't load this item",
                         body = state.error?.localizedMessage ?: "Unknown error",
-                        onRetry = { viewModel.load(itemId) },
+                        onRetry = { viewModel.load(activeItemId) },
                     )
                 }
             }
@@ -281,6 +282,7 @@ fun BeamItemDetailScreen(
 
                 BeamTwoPaneDetailLayout(
                     contentPadding = contentPadding,
+                    scrollResetKey = activeItemId,
                     heroPane = {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             BeamDetailHeroCard(
@@ -436,13 +438,6 @@ fun BeamItemDetailScreen(
                                                     onOpenShow(itemData.seriesId)
                                                 },
                                             )
-                                            androidx.compose.material3.DropdownMenuItem(
-                                                text = { Text("Go to season") },
-                                                onClick = {
-                                                    showOverflow = false
-                                                    onOpenSeason(itemData.seasonId)
-                                                },
-                                            )
                                         }
                                         if (itemData is SpatialFinMovie ||
                                             itemData is SpatialFinShow ||
@@ -544,6 +539,18 @@ fun BeamItemDetailScreen(
                                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
                                 )
                             }
+                            if (itemData is SpatialFinEpisode && itemData.seriesName.isNotBlank()) {
+                                TextButton(
+                                    onClick = { onOpenShow(itemData.seriesId) },
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                ) {
+                                    Text(
+                                        text = itemData.seriesName,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
                             Text(
                                 text = itemData.overview.ifBlank { "No overview available." },
                                 style = MaterialTheme.typography.bodyMedium,
@@ -554,8 +561,8 @@ fun BeamItemDetailScreen(
                     },
                     bodyContent = {
                         // Chapters sit above the cast (as on TV) so the rows that lead
-                        // away from this item — season siblings, "More like this" — come
-                        // straight after the people, the Fladder order.
+                        // away from this item — inline season browser, "More like this" — come
+                        // straight after the people.
                         if (itemData.chapters.isNotEmpty()) {
                             item {
                                 BeamChaptersRow(
@@ -586,12 +593,18 @@ fun BeamItemDetailScreen(
                                 BeamCastAndCrew(actors = actors, onOpenPerson = onOpenPerson)
                             }
                         }
-                        if (itemData is SpatialFinEpisode && state.related.seasonEpisodes.isNotEmpty()) {
-                            item(key = "season-episodes") {
-                                BeamSeasonEpisodesRow(
-                                    current = itemData,
-                                    episodes = state.related.seasonEpisodes,
-                                    onOpenEpisode = { sibling -> onOpenItem(sibling.id) },
+                        if (itemData is SpatialFinEpisode) {
+                            item(key = "inline-season-browser") {
+                                dev.jdtech.jellyfin.presentation.film.components.InlineSeasonEpisodeBrowser(
+                                    state = state.seriesBrowser,
+                                    onSelectSeason = { seasonId -> viewModel.selectSeason(seasonId) },
+                                    onEpisodeClick = { sibling ->
+                                        activeItemId = sibling.id
+                                    },
+                                    onRetry = { viewModel.retryActiveSeason() },
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    highlightedEpisodeId = itemData.id,
+                                    showSeasonActions = false,
                                 )
                             }
                         }

@@ -92,6 +92,7 @@ jobs:
           :companion:protocol:test \
           :companion:wear:testDebugUnitTest \
           :core:testLibreDebugUnitTest \
+          :core:ui:testDebugUnitTest \
           :data:testDebugUnitTest \
           :fcast:testDebugUnitTest \
           :modes:film:testDebugUnitTest \
@@ -103,7 +104,9 @@ jobs:
           :player:xr:testDebugUnitTest \
           :plugins:testLibreDebugUnitTest \
           :settings:testDebugUnitTest \
-          :setup:testDebugUnitTest
+          :setup:testDebugUnitTest \
+          :shell:beam:testDebugUnitTest \
+          :shell:tv:testDebugUnitTest
 
     - name: Android Lint (gated on new issues via committed baseline)
       run: bash .github/scripts/run-gradle-with-retry.sh :app:unified:lintLibreDebug

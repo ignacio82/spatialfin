@@ -29,24 +29,15 @@ class DetailRelatedRowsTest {
         dummyMovie.copy(id = UUID.randomUUID(), name = name, originalTitle = null, productionYear = year)
 
     @Test
-    fun `episode gets its whole season including itself and never asks for similar`() = runTest {
+    fun `episode delegates season browsing to SeriesSeasonBrowser and never asks for similar`() = runTest {
         val current = episode(2)
-        val season = listOf(episode(1), current, episode(3))
-        coEvery { repository.getEpisodes(current.seriesId, current.seasonId, limit = any()) } returns season
 
         val rows = repository.loadDetailRelatedRows(current)
 
-        assertEquals(season, rows.seasonEpisodes)
+        assertTrue(rows.seasonEpisodes.isEmpty())
         assertTrue(rows.similar.isEmpty())
+        coVerify(exactly = 0) { repository.getEpisodes(any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { repository.getSimilarItems(any(), any()) }
-    }
-
-    @Test
-    fun `a season holding only the current episode has nothing to offer`() = runTest {
-        val current = episode(1)
-        coEvery { repository.getEpisodes(any(), any(), limit = any()) } returns listOf(current)
-
-        assertTrue(repository.loadDetailRelatedRows(current).seasonEpisodes.isEmpty())
     }
 
     @Test

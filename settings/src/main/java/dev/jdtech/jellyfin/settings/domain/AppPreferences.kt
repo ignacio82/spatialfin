@@ -149,7 +149,18 @@ class AppPreferences(
 
     // Cache
     val imageCache = Preference("pref_image_cache", true)
-    val imageCacheSize = Preference("pref_image_cache_size", 20)
+    val imageCacheSize = Preference("pref_image_cache_size", 64)
+
+    /**
+     * Returns the effective Coil disk cache size in MB: if the user has not explicitly saved
+     * a value for [imageCacheSize], or if the stored value is `<= 0`, falls back to [defaultMb]
+     * (32 MB on TV, 64 MB on Phone/XR).
+     */
+    fun effectiveImageCacheSizeMb(defaultMb: Int): Int {
+        if (!sharedPreferences.contains(imageCacheSize.backendName)) return defaultMb
+        val persisted = getValue(imageCacheSize)
+        return if (persisted <= 0) defaultMb else persisted
+    }
 
     // Sorting
     val sortBy = Preference("pref_sort_by", "SortName")

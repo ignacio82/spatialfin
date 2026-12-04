@@ -6,11 +6,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.jdtech.jellyfin.core.R as CoreR
 import dev.jdtech.jellyfin.database.ServerDatabaseDao
 import dev.jdtech.jellyfin.film.R as FilmR
 import dev.jdtech.jellyfin.models.CollectionType
 import dev.jdtech.jellyfin.models.HomeItem
 import dev.jdtech.jellyfin.models.HomeSection
+import dev.jdtech.jellyfin.models.SpatialFinEpisode
+import dev.jdtech.jellyfin.models.SpatialFinItem
 import dev.jdtech.jellyfin.models.SpatialFinMovie
 import dev.jdtech.jellyfin.models.SpatialFinShow
 import dev.jdtech.jellyfin.models.UiText
@@ -32,8 +35,10 @@ import javax.inject.Inject
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import dev.jdtech.jellyfin.sendspin.receiver.SendspinReceiverSession
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,6 +51,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
@@ -98,10 +104,8 @@ constructor(
     val rowLayout = homeRowPreferences.layout
 
     private val uuidSuggestions = UUID.fromString("31e47044-9b79-4bb0-99d0-0e477ed65420")
-    private val uuidContinueWatching =
+    private val uuidUpNext =
         UUID(4937169328197226115, -4704919157662094443) // 44845958-8326-4e83-beb4-c4f42e9eeb95
-    private val uuidNextUp =
-        UUID(1783371395749072194, -6164625418200444295) // 18bfced5-f237-4d42-aa72-d9d7fed19279
     private val uuidOfflineFavorites =
         UUID.fromString("efad1d86-fc13-4d17-8204-44f6b35456ce")
     private val uuidOfflineMovies =
@@ -109,8 +113,7 @@ constructor(
     private val uuidOfflineShows =
         UUID.fromString("78482034-8cc1-47a9-9ff1-0ecb1da759f4")
 
-    private val uiTextContinueWatching = UiText.StringResource(FilmR.string.continue_watching)
-    private val uiTextNextUp = UiText.StringResource(FilmR.string.next_up)
+    private val uiTextUpNext = UiText.StringResource(CoreR.string.up_next)
     private val uiTextOfflineFavorites =
         UiText.StringResource(FilmR.string.offline_favorites)
     private val uiTextOfflineMovies =
@@ -122,16 +125,12 @@ constructor(
 
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when {
-            key == appPreferences.homeSuggestions.backendName ||
-            key == appPreferences.homeContinueWatching.backendName ||
-            key == appPreferences.homeNextUp.backendName ||
-            key == appPreferences.homeLatest.backendName ||
-            key == appPreferences.homeRowLayout.backendName ||
             key == appPreferences.displayRatings.backendName ||
-            key == appPreferences.displayExtraInfo.backendName ||
-            (key != null && key.startsWith("home_ma_")) -> {
+            key == appPreferences.displayExtraInfo.backendName -> {
                 homeStateCache.invalidate()
-                loadData(forceRefresh = true)
+                if (hasLoadedData) {
+                    loadData(forceRefresh = true)
+                }
             }
             else -> {
                 if (appPreferences.isNetworkShareHomeVisiblePreferenceKey(key)) {
@@ -152,7 +151,24 @@ constructor(
         observeNetworkShareChanges()
         observePluginSettingsChanges()
         observeMusicAssistantRemote()
+        observeHomeRowLayout()
         appPreferences.sharedPreferences.registerOnSharedPreferenceChangeListener(preferenceListener)
+    }
+
+    private fun observeHomeRowLayout() {
+        viewModelScope.launch {
+            var previousHidden = homeRowPreferences.layout.value.hidden
+            homeRowPreferences.layout.drop(1).collect { layout ->
+                val visibilityChanged = layout.hidden != previousHidden
+                previousHidden = layout.hidden
+                if (visibilityChanged) {
+                    homeStateCache.invalidate()
+                    if (hasLoadedData) {
+                        loadData(forceRefresh = true)
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -207,8 +223,7 @@ constructor(
                         it.copy(
                             server = null,
                             suggestionsSection = null,
-                            resumeSection = null,
-                            nextUpSection = null,
+                            upNextSection = null,
                             views = persistentListOf(),
                             libraries = persistentListOf(),
                             offlineLibrarySections = persistentListOf(),
@@ -227,8 +242,7 @@ constructor(
                         it.copy(
                             server = null,
                             suggestionsSection = null,
-                            resumeSection = null,
-                            nextUpSection = null,
+                            upNextSection = null,
                             views = persistentListOf(),
                             libraries = persistentListOf(),
                             offlineLibrarySections = persistentListOf(),
@@ -255,8 +269,7 @@ constructor(
                     _state.update {
                         it.copy(
                             suggestionsSection = null,
-                            resumeSection = null,
-                            nextUpSection = null,
+                            upNextSection = null,
                             views = persistentListOf(),
                             libraries = persistentListOf(),
                             musicAssistantSections = persistentListOf(),
@@ -313,9 +326,9 @@ constructor(
                 try {
                     serverId?.let { loadServerName(it) }
 
-                    loadResumeItems()
-                    loadNextUpItems()
-                    if (connectionMonitor.shouldUseOfflineRepository()) {
+                    val isOffline = connectionMonitor.shouldUseOfflineRepository()
+                    loadAboveTheFoldFeed(isOffline = isOffline)
+                    if (isOffline) {
                         _state.update {
                             it.copy(
                                 suggestionsSection = null,
@@ -336,9 +349,8 @@ constructor(
                         }
                         cacheCurrentHome(serverId)
                     } else {
-                        loadSuggestions()
                         // Resolve the main loading spinner as soon as the above-the-fold
-                        // content (resume / next-up / suggestions) is in. loadViews()
+                        // content (up next / suggestions) is in. loadViews()
                         // does N+1 API calls (one per library for latest media) and was
                         // blocking first paint by 200-500ms on slow TV connections.
                         // Universal plugins can be much slower, especially signed-in
@@ -444,75 +456,108 @@ constructor(
         }
     }
 
-    private suspend fun loadSuggestions() {
-        Timber.i("Loading suggestions")
-        if (!homeRowPreferences.isVisible(HomeRowIds.SUGGESTIONS)) {
-            _state.emit(_state.value.copy(suggestionsSection = null))
-            return
+    private suspend fun loadAboveTheFoldFeed(isOffline: Boolean) {
+        val startNs = System.nanoTime()
+        val upNextVisible = homeRowPreferences.isVisible(HomeRowIds.UP_NEXT)
+        val suggestionsVisible = !isOffline && homeRowPreferences.isVisible(HomeRowIds.SUGGESTIONS)
+
+        var resumeResult: Result<List<SpatialFinItem>>? = null
+        var nextUpResult: Result<List<SpatialFinEpisode>>? = null
+        var suggestionsResult: Result<List<SpatialFinItem>>? = null
+
+        supervisorScope {
+            val resumeDeferred =
+                if (upNextVisible) {
+                    async { runCatching { repository.getResumeItems() } }
+                } else {
+                    null
+                }
+            val nextUpDeferred =
+                if (upNextVisible) {
+                    async { runCatching { repository.getNextUp() } }
+                } else {
+                    null
+                }
+            val suggestionsDeferred =
+                if (suggestionsVisible) {
+                    async { runCatching { repository.getSuggestions() } }
+                } else {
+                    null
+                }
+
+            resumeResult = resumeDeferred?.await()
+            nextUpResult = nextUpDeferred?.await()
+            suggestionsResult = suggestionsDeferred?.await()
         }
 
-        val items = repository.getSuggestions()
-
-        val section =
-            if (items.isEmpty()) {
-                null
-            } else {
-                HomeItem.Suggestions(id = uuidSuggestions, items = items)
+        // Propagate coroutine cancellation cleanly.
+        listOfNotNull(resumeResult, nextUpResult, suggestionsResult).forEach { result ->
+            result.exceptionOrNull()?.let { error ->
+                if (error is CancellationException) throw error
             }
-
-        _state.emit(_state.value.copy(suggestionsSection = section))
-    }
-
-    private suspend fun loadResumeItems() {
-        Timber.i("Loading resume items")
-        if (!homeRowPreferences.isVisible(HomeRowIds.CONTINUE_WATCHING)) {
-            _state.emit(_state.value.copy(resumeSection = null))
-            return
         }
 
-        val resumeItems = repository.getResumeItems()
+        val attempted = listOfNotNull(resumeResult, nextUpResult, suggestionsResult)
+        if (!isOffline && attempted.isNotEmpty() && attempted.all { it.isFailure }) {
+            throw attempted.first().exceptionOrNull()!!
+        }
 
-        val section =
-            if (resumeItems.isEmpty()) {
+        val resumeItems = resumeResult?.getOrElse { error ->
+            Timber.tag("HomeFeed").w(error, "getResumeItems failed")
+            emptyList()
+        }.orEmpty()
+        val nextUpItems = nextUpResult?.getOrElse { error ->
+            Timber.tag("HomeFeed").w(error, "getNextUp failed")
+            emptyList()
+        }.orEmpty()
+        val suggestionItems = suggestionsResult?.getOrElse { error ->
+            Timber.tag("HomeFeed").w(error, "getSuggestions failed")
+            emptyList()
+        }.orEmpty()
+
+        val mergedUpNext =
+            if (upNextVisible) mergeUpNextItems(resumeItems, nextUpItems) else emptyList()
+
+        val upNextSection =
+            if (mergedUpNext.isEmpty()) {
                 null
             } else {
                 HomeItem.Section(
                     HomeSection(
-                        id = uuidContinueWatching,
-                        name = uiTextContinueWatching,
-                        items = resumeItems,
-                        rowId = HomeRowIds.CONTINUE_WATCHING,
+                        id = uuidUpNext,
+                        name = uiTextUpNext,
+                        items = mergedUpNext,
+                        rowId = HomeRowIds.UP_NEXT,
                     )
                 )
             }
 
-        _state.emit(_state.value.copy(resumeSection = section))
-    }
-
-    private suspend fun loadNextUpItems() {
-        Timber.i("Loading next up items")
-        if (!homeRowPreferences.isVisible(HomeRowIds.NEXT_UP)) {
-            _state.emit(_state.value.copy(nextUpSection = null))
-            return
-        }
-
-        val nextUpItems = repository.getNextUp()
-
-        val section =
-            if (nextUpItems.isEmpty()) {
+        val suggestionsSection =
+            if (!suggestionsVisible || suggestionItems.isEmpty()) {
                 null
             } else {
-                HomeItem.Section(
-                    HomeSection(
-                        id = uuidNextUp,
-                        name = uiTextNextUp,
-                        items = nextUpItems,
-                        rowId = HomeRowIds.NEXT_UP,
-                    )
-                )
+                HomeItem.Suggestions(id = uuidSuggestions, items = suggestionItems)
             }
 
-        _state.emit(_state.value.copy(nextUpSection = section))
+        _state.update { current ->
+            current.copy(
+                upNextSection = upNextSection,
+                suggestionsSection = suggestionsSection,
+            )
+        }
+
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        Timber.tag("HomeFeed")
+            .i(
+                "Loaded above-the-fold feed in %dms (offline=%s, upNext=%d, suggestions=%d, resumeOk=%s, nextUpOk=%s, suggestionsOk=%s)",
+                elapsedMs,
+                isOffline,
+                mergedUpNext.size,
+                suggestionItems.size,
+                resumeResult?.isSuccess ?: "skipped",
+                nextUpResult?.isSuccess ?: "skipped",
+                suggestionsResult?.isSuccess ?: "skipped",
+            )
     }
 
     /**

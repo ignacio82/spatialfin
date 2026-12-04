@@ -1,12 +1,12 @@
 package dev.jdtech.jellyfin.film.presentation.home
 
+import androidx.compose.runtime.Immutable
 import dev.jdtech.jellyfin.models.HomeItem
 import dev.jdtech.jellyfin.models.Server
 import dev.jdtech.jellyfin.models.SpatialFinCollection
 import dev.jdtech.jellyfin.offline.OfflineSyncStatus
 import dev.jdtech.jellyfin.settings.domain.HomeRowIds
 import dev.jdtech.jellyfin.settings.domain.HomeRowLayout
-import androidx.compose.runtime.Immutable
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -15,8 +15,7 @@ import kotlinx.collections.immutable.toImmutableList
 data class HomeState(
     val server: Server? = null,
     val suggestionsSection: HomeItem.Suggestions? = null,
-    val resumeSection: HomeItem.Section? = null,
-    val nextUpSection: HomeItem.Section? = null,
+    val upNextSection: HomeItem.Section? = null,
     val universalPluginSections: ImmutableList<HomeItem.Section> = persistentListOf(),
     val musicAssistantSections: ImmutableList<HomeItem.Section> = persistentListOf(),
     val offlineLibrarySections: ImmutableList<HomeItem.Section> = persistentListOf(),
@@ -67,22 +66,24 @@ val HomeItem.NetworkShareSection.rowId: String
 
 /**
  * Applies the user's saved row layout to a freshly loaded — or cached — home
- * state: hidden rows are dropped and the remaining rows within each family are
- * put into the saved order. Cross-family ordering is applied by each shell when
- * it flattens these fields into one list, since only the shell knows which rows
- * it actually renders.
+ * state: hidden rows are dropped, the remaining rows within each family are
+ * put into the saved order, and cross-row / movie-version deduplication is
+ * applied via [deduplicatedForDisplay]. Cross-family ordering is applied by
+ * each shell when it flattens these fields into one list.
  */
 fun HomeState.arrangedBy(layout: HomeRowLayout): HomeState =
     copy(
-        suggestionsSection = suggestionsSection?.takeIf { layout.isVisible(HomeRowIds.SUGGESTIONS) },
-        resumeSection = resumeSection?.takeIf { layout.isVisible(HomeRowIds.CONTINUE_WATCHING) },
-        nextUpSection = nextUpSection?.takeIf { layout.isVisible(HomeRowIds.NEXT_UP) },
-        universalPluginSections =
-            layout.arrange(universalPluginSections) { it.rowId }.toImmutableList(),
-        musicAssistantSections =
-            layout.arrange(musicAssistantSections) { it.rowId }.toImmutableList(),
-        offlineLibrarySections =
-            layout.arrange(offlineLibrarySections) { it.rowId }.toImmutableList(),
-        networkShareSections = layout.arrange(networkShareSections) { it.rowId }.toImmutableList(),
-        views = layout.arrange(views) { it.rowId }.toImmutableList(),
-    )
+            suggestionsSection =
+                suggestionsSection?.takeIf { layout.isVisible(HomeRowIds.SUGGESTIONS) },
+            upNextSection = upNextSection?.takeIf { layout.isVisible(HomeRowIds.UP_NEXT) },
+            universalPluginSections =
+                layout.arrange(universalPluginSections) { it.rowId }.toImmutableList(),
+            musicAssistantSections =
+                layout.arrange(musicAssistantSections) { it.rowId }.toImmutableList(),
+            offlineLibrarySections =
+                layout.arrange(offlineLibrarySections) { it.rowId }.toImmutableList(),
+            networkShareSections =
+                layout.arrange(networkShareSections) { it.rowId }.toImmutableList(),
+            views = layout.arrange(views) { it.rowId }.toImmutableList(),
+        )
+        .deduplicatedForDisplay()

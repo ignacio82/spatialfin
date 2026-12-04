@@ -8,12 +8,15 @@ import androidx.lifecycle.viewModelScope
 import dev.jdtech.jellyfin.settings.R
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import dev.jdtech.jellyfin.settings.domain.FakeSharedPreferences
+import dev.jdtech.jellyfin.settings.domain.HomeRowIds
+import dev.jdtech.jellyfin.settings.domain.HomeRowPreferences
 import dev.jdtech.jellyfin.settings.domain.llm.DownloadState
 import dev.jdtech.jellyfin.settings.domain.llm.LlmDownloadManager
 import dev.jdtech.jellyfin.settings.domain.llm.ModelState
 import dev.jdtech.jellyfin.settings.presentation.enums.DeviceType
 import dev.jdtech.jellyfin.settings.presentation.models.PreferenceCategory
 import dev.jdtech.jellyfin.settings.presentation.models.PreferenceSelect
+import dev.jdtech.jellyfin.settings.presentation.models.PreferenceSwitch
 import dev.jdtech.jellyfin.settings.voice.VoiceTelemetryStore
 import io.mockk.every
 import io.mockk.mockk
@@ -43,6 +46,7 @@ class SettingsViewModelTest {
     private lateinit var prefs: FakeSharedPreferences
     private lateinit var xrPrefs: FakeSharedPreferences
     private lateinit var appPreferences: AppPreferences
+    private lateinit var homeRowPreferences: HomeRowPreferences
     private lateinit var context: Context
     private lateinit var voiceTelemetryStore: VoiceTelemetryStore
     private lateinit var downloadManager: LlmDownloadManager
@@ -58,6 +62,7 @@ class SettingsViewModelTest {
             isMainProcess = true,
             isDebuggable = true,
         )
+        homeRowPreferences = HomeRowPreferences(appPreferences)
 
         val resources = mockk<Resources>(relaxed = true)
         val configuration = mockk<Configuration>(relaxed = true)
@@ -92,6 +97,7 @@ class SettingsViewModelTest {
     private fun createViewModel(): SettingsViewModel =
         SettingsViewModel(
             appPreferences = appPreferences,
+            homeRowPreferences = homeRowPreferences,
             context = context,
             voiceTelemetryStore = voiceTelemetryStore,
             downloadManager = downloadManager,
@@ -189,9 +195,27 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `preference listener registers on init, refreshes state, and unregisters onCleared`() = runTest {
+    fun `interface settings exposes single Display Up Next switch wired through HomeRowPreferences`() = runTest {
         val vm = createViewModel()
-        assertEquals(1, prefs.listenerCount())
+        vm.loadPreferences(intArrayOf(R.string.settings_category_interface), DeviceType.XR, isServerAuthenticated = true)
+        val interfacePrefs = vm.awaitContaining(R.string.home_up_next).preferenceGroups.flatMap { it.preferences }
+
+        assertNull(interfacePrefs.find { it.nameStringResource == R.string.home_continue_watching })
+        assertNull(interfacePrefs.find { it.nameStringResource == R.string.home_next_up })
+        val upNextSwitch = interfacePrefs.find { it.nameStringResource == R.string.home_up_next } as PreferenceSwitch
+        assertTrue(upNextSwitch.value)
+
+        vm.onAction(SettingsAction.OnUpdate(upNextSwitch.copy(value = false)))
+        assertFalse(homeRowPreferences.isVisible(HomeRowIds.UP_NEXT))
+        assertFalse(appPreferences.getValue(appPreferences.homeContinueWatching))
+        assertFalse(appPreferences.getValue(appPreferences.homeNextUp))
+    }
+
+    @Test
+    fun `preference listener registers on init, refreshes state, and unregisters onCleared`() = runTest {
+        val baselineListeners = prefs.listenerCount()
+        val vm = createViewModel()
+        assertEquals(baselineListeners + 1, prefs.listenerCount())
 
         vm.loadPreferences(intArrayOf(R.string.title_settings), DeviceType.XR, isServerAuthenticated = false)
         assertEquals("", vm.awaitContaining(R.string.settings_category_servers).companionSyncStatus)
@@ -203,7 +227,7 @@ class SettingsViewModelTest {
         val onClearedMethod = vm.javaClass.getDeclaredMethod("onCleared")
         onClearedMethod.isAccessible = true
         onClearedMethod.invoke(vm)
-        assertEquals(0, prefs.listenerCount())
+        assertEquals(baselineListeners, prefs.listenerCount())
     }
 
     @Test

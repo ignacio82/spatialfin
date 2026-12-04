@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import dev.jdtech.jellyfin.core.diagnostics.CrashContextSnapshot
 import java.io.BufferedWriter
 import java.io.Closeable
 import java.io.File
@@ -44,6 +45,8 @@ object DiagnosticsExport {
             writer.appendLine("App version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
             writer.appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
             writer.appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
+            writer.appendLine()
+            writer.append(CrashContextSnapshot.format())
             writer.appendLine()
             writer.appendLine(throwable.stackTraceToString())
             writer.flush()

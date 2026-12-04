@@ -56,12 +56,12 @@ import dev.jdtech.jellyfin.film.presentation.episode.EpisodeState
 import dev.jdtech.jellyfin.film.presentation.episode.EpisodeViewModel
 import dev.jdtech.jellyfin.presentation.film.components.ActorsRow
 import dev.jdtech.jellyfin.presentation.film.components.ExtraInfoText
+import dev.jdtech.jellyfin.presentation.film.components.InlineSeasonEpisodeBrowser
 import dev.jdtech.jellyfin.presentation.film.components.ItemButtonsBar
 import dev.jdtech.jellyfin.presentation.film.components.ItemHeader
 import dev.jdtech.jellyfin.presentation.film.components.ItemTopBar
 import dev.jdtech.jellyfin.presentation.film.components.OverviewText
 import dev.jdtech.jellyfin.presentation.film.components.RatingsRow
-import dev.jdtech.jellyfin.presentation.film.components.SeasonEpisodesRow
 import dev.jdtech.jellyfin.film.domain.LanguagePreferences
 import dev.jdtech.jellyfin.film.domain.detailHeroMetadata
 import dev.jdtech.jellyfin.film.domain.languagePreferences
@@ -84,8 +84,7 @@ fun EpisodeScreen(
     navigateBack: () -> Unit,
     navigateHome: () -> Unit,
     navigateToPerson: (personId: UUID) -> Unit,
-    navigateToSeason: (seasonId: UUID) -> Unit,
-    navigateToEpisode: (episodeId: UUID) -> Unit,
+    navigateToShow: (showId: UUID) -> Unit,
     onPlay: (PlayRequest) -> Unit,
     viewModel: EpisodeViewModel = hiltViewModel(),
     downloaderViewModel: DownloaderViewModel = hiltViewModel(),
@@ -93,10 +92,11 @@ fun EpisodeScreen(
     val context = LocalContext.current
     val isOfflineMode = LocalOfflineMode.current
 
+    var activeEpisodeId by rememberSaveable(episodeId) { mutableStateOf(episodeId) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val downloaderState by downloaderViewModel.state.collectAsStateWithLifecycle()
 
-    LaunchedEffect(true) { viewModel.loadEpisode(episodeId = episodeId) }
+    LaunchedEffect(activeEpisodeId) { viewModel.loadEpisode(episodeId = activeEpisodeId) }
 
     LaunchedEffect(state.episode) {
         state.episode?.let { episode -> downloaderViewModel.update(episode) }
@@ -105,13 +105,13 @@ fun EpisodeScreen(
     ObserveAsEvents(downloaderViewModel.events) { event ->
         when (event) {
             is DownloaderEvent.Successful -> {
-                viewModel.loadEpisode(episodeId = episodeId)
+                viewModel.loadEpisode(episodeId = activeEpisodeId)
             }
             is DownloaderEvent.Deleted -> {
                 if (isOfflineMode) {
                     navigateBack()
                 } else {
-                    viewModel.loadEpisode(episodeId = episodeId)
+                    viewModel.loadEpisode(episodeId = activeEpisodeId)
                 }
             }
         }
@@ -124,6 +124,7 @@ fun EpisodeScreen(
     }
 
     EpisodeScreenLayout(
+        activeEpisodeId = activeEpisodeId,
         state = state,
         downloaderState = downloaderState,
         initialMaxBitrate = initialMaxBitrate,
@@ -169,7 +170,7 @@ fun EpisodeScreen(
                     // live in the app's playback launcher (the PlayRequest seam).
                     onPlay(
                         PlayRequest.LibraryItem(
-                            itemId = episodeId,
+                            itemId = activeEpisodeId,
                             itemKind = BaseItemKind.EPISODE.serialName,
                             item = episode,
                             startFromBeginning = action.startFromBeginning,
@@ -191,8 +192,10 @@ fun EpisodeScreen(
                 is EpisodeAction.OnBackClick -> navigateBack()
                 is EpisodeAction.OnHomeClick -> navigateHome()
                 is EpisodeAction.NavigateToPerson -> navigateToPerson(action.personId)
-                is EpisodeAction.NavigateToSeason -> navigateToSeason(action.seasonId)
-                is EpisodeAction.NavigateToEpisode -> navigateToEpisode(action.episodeId)
+                is EpisodeAction.NavigateToShow -> navigateToShow(action.showId)
+                is EpisodeAction.NavigateToEpisode -> {
+                    activeEpisodeId = action.episodeId
+                }
                 else -> Unit
             }
             viewModel.onAction(action)
@@ -204,6 +207,7 @@ fun EpisodeScreen(
 
 @Composable
 internal fun EpisodeScreenLayout(
+    activeEpisodeId: UUID? = null,
     state: EpisodeState,
     downloaderState: DownloaderState,
     initialMaxBitrate: Long,
@@ -220,12 +224,19 @@ internal fun EpisodeScreenLayout(
     val paddingBottom = safePadding.bottom + MaterialTheme.spacings.default
 
     val scrollState = rememberScrollState()
+    val resolvedEpisodeKey = activeEpisodeId ?: state.episode?.id
+
+    LaunchedEffect(resolvedEpisodeKey) {
+        if (resolvedEpisodeKey != null) {
+            scrollState.scrollTo(0)
+        }
+    }
 
     // Pre-playback track picks — see TrackSelectionChips. Resolved through
     // detailHeroMetadata so the chips and the Play intent cannot disagree.
-    var selectedAudioStreamIndex by rememberSaveable(state.episode?.id, state.selectedSourceIndex) { mutableStateOf<Int?>(null) }
-    var selectedSubtitleStreamIndex by rememberSaveable(state.episode?.id, state.selectedSourceIndex) { mutableStateOf<Int?>(null) }
-    var subtitlesDisabled by rememberSaveable(state.episode?.id, state.selectedSourceIndex) { mutableStateOf(false) }
+    var selectedAudioStreamIndex by rememberSaveable(resolvedEpisodeKey, state.selectedSourceIndex) { mutableStateOf<Int?>(null) }
+    var selectedSubtitleStreamIndex by rememberSaveable(resolvedEpisodeKey, state.selectedSourceIndex) { mutableStateOf<Int?>(null) }
+    var subtitlesDisabled by rememberSaveable(resolvedEpisodeKey, state.selectedSourceIndex) { mutableStateOf(false) }
     val trackHero = state.episode?.detailHeroMetadata(
         languagePreferences = languagePreferences,
         selectedAudioStreamIndex = selectedAudioStreamIndex,
@@ -439,16 +450,19 @@ internal fun EpisodeScreenLayout(
                         },
                         contentPadding = PaddingValues(start = paddingStart, end = paddingEnd),
                     )
+                    Spacer(Modifier.height(MaterialTheme.spacings.medium))
                 }
-                if (state.related.seasonEpisodes.isNotEmpty()) {
-                    if (state.actors.isNotEmpty()) Spacer(Modifier.height(MaterialTheme.spacings.medium))
-                    SeasonEpisodesRow(
-                        current = episode,
-                        episodes = state.related.seasonEpisodes,
-                        onEpisodeClick = { sibling -> onAction(EpisodeAction.NavigateToEpisode(sibling.id)) },
-                        contentPadding = PaddingValues(start = paddingStart, end = paddingEnd),
-                    )
-                }
+                InlineSeasonEpisodeBrowser(
+                    state = state.seriesBrowser,
+                    onSelectSeason = { seasonId -> onAction(EpisodeAction.SelectSeason(seasonId)) },
+                    onEpisodeClick = { sibling ->
+                        onAction(EpisodeAction.NavigateToEpisode(sibling.id))
+                    },
+                    onRetry = { onAction(EpisodeAction.RetrySeasonEpisodes) },
+                    contentPadding = PaddingValues(start = paddingStart, end = paddingEnd),
+                    highlightedEpisodeId = episode.id,
+                    showSeasonActions = false,
+                )
                 Spacer(Modifier.height(paddingBottom))
             }
         } ?: run { CircularProgressIndicator(modifier = Modifier.align(Alignment.Center)) }
@@ -462,7 +476,7 @@ internal fun EpisodeScreenLayout(
             Spacer(modifier = Modifier.width(4.dp))
             state.episode?.let { episode ->
                 Button(
-                    onClick = { onAction(EpisodeAction.NavigateToSeason(episode.seasonId)) },
+                    onClick = { onAction(EpisodeAction.NavigateToShow(episode.seriesId)) },
                     modifier = Modifier.alpha(0.7f),
                     colors =
                         ButtonDefaults.buttonColors(
@@ -470,15 +484,11 @@ internal fun EpisodeScreenLayout(
                             contentColor = Color.White,
                         ),
                 ) {
-                    episode.seasonName?.let { seasonName -> Text(seasonName) }
-                        ?: run {
-                            Text(
-                                stringResource(
-                                    CoreR.string.season_number,
-                                    episode.parentIndexNumber,
-                                )
-                            )
-                        }
+                    Text(
+                        text = episode.seriesName.ifBlank { stringResource(CoreR.string.seasons) },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

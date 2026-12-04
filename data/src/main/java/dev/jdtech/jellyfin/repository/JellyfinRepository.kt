@@ -128,6 +128,8 @@ interface JellyfinRepository {
         offline: Boolean = false,
     ): List<SpatialFinEpisode>
 
+    suspend fun getDownloadedEpisodes(showId: UUID): List<SpatialFinEpisode> = emptyList()
+
     /**
      * @param mediaSourceId REQUIRED for [audioStreamIndex] / [subtitleStreamIndex] to have
      *   any effect. Jellyfin only applies a requested stream index to the media source the

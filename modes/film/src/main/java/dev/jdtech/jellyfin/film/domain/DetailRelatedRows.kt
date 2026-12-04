@@ -37,17 +37,6 @@ private const val SEASON_EPISODE_LIMIT = 200
  */
 suspend fun JellyfinRepository.loadDetailRelatedRows(item: SpatialFinItem): DetailRelatedRows =
     when (item) {
-        is SpatialFinEpisode -> {
-            val episodes =
-                orEmptyOnFailure("season episodes for ${item.id}") {
-                    getEpisodes(
-                        seriesId = item.seriesId,
-                        seasonId = item.seasonId,
-                        limit = SEASON_EPISODE_LIMIT,
-                    )
-                }
-            DetailRelatedRows(seasonEpisodes = episodes.takeIf { it.size > 1 }.orEmpty())
-        }
         is SpatialFinMovie,
         is SpatialFinShow -> {
             val similar =

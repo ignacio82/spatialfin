@@ -1,13 +1,9 @@
 package dev.jdtech.jellyfin.film.presentation.season
 
-import dev.jdtech.jellyfin.models.SpatialFinEpisode
-import dev.jdtech.jellyfin.models.SpatialFinSeason
-import dev.jdtech.jellyfin.utils.BulkDownloadResult
+import java.util.UUID
 
 data class SeasonState(
-    val season: SpatialFinSeason? = null,
-    val episodes: List<SpatialFinEpisode> = emptyList(),
+    val resolvedShowId: UUID? = null,
+    val isLoading: Boolean = true,
     val error: Exception? = null,
-    val isQueuingBulkDownload: Boolean = false,
-    val bulkDownloadResult: BulkDownloadResult? = null,
 )

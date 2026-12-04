@@ -160,6 +160,7 @@
     <string name="about">About</string>
     <string name="home">Home</string>
     <string name="home_suggestions">Display suggestions</string>
+    <string name="home_up_next">Display Up Next</string>
     <string name="home_continue_watching">Display continue watching</string>
     <string name="home_next_up">Display next up</string>
     <string name="home_latest">Display latest items</string>

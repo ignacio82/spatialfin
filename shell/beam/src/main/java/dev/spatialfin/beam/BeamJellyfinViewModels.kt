@@ -1,6 +1,5 @@
 package dev.spatialfin.beam
 
-import androidx.compose.foundation.lazy.items
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -9,6 +8,8 @@ import dev.jdtech.jellyfin.api.SeerrMediaInfo
 import dev.jdtech.jellyfin.api.SeerrSearchResult
 import dev.jdtech.jellyfin.core.presentation.downloader.BulkDownloadState
 import dev.jdtech.jellyfin.film.domain.DetailRelatedRows
+import dev.jdtech.jellyfin.film.domain.SeriesBrowserState
+import dev.jdtech.jellyfin.film.domain.SeriesSeasonBrowser
 import dev.jdtech.jellyfin.film.domain.loadDetailRelatedRows
 import dev.jdtech.jellyfin.models.BulkDownloadSettings
 import dev.jdtech.jellyfin.models.CollectionType
@@ -38,9 +39,6 @@ import kotlinx.coroutines.launch
 
 /**
  * Library / item-detail / show / season / search ViewModels and their UI states.
- *
- * Split out of BeamJellyfinScreens.kt, which had grown past 4000 lines. Same
- * package, so nothing here changed except its file.
  */
 data class BeamLibraryState(
     val title: String = "",
@@ -57,26 +55,30 @@ constructor(
 ) : ViewModel() {
     private val _state = MutableStateFlow(BeamLibraryState())
     val state = _state.asStateFlow()
+    private var loadJob: Job? = null
 
     fun load(parentId: UUID, title: String, type: CollectionType) {
-        viewModelScope.launch {
-            _state.emit(_state.value.copy(isLoading = true, error = null, title = title))
-            val includeTypes = type.browsableItemKinds(foldersFirst = true)
-            val recursive = false
+        loadJob?.cancel()
+        loadJob =
+            viewModelScope.launch {
+                _state.emit(_state.value.copy(isLoading = true, error = null, title = title))
+                val includeTypes = type.browsableItemKinds(foldersFirst = true)
+                val recursive = false
 
-            runCatching {
-                repository.getItems(
-                    parentId = parentId,
-                    includeTypes = includeTypes,
-                    recursive = recursive,
-                    limit = 100,
-                )
-            }.onSuccess { items ->
-                _state.emit(BeamLibraryState(title = title, items = items, isLoading = false))
-            }.onFailure { error ->
-                _state.emit(BeamLibraryState(title = title, isLoading = false, error = error))
+                runCatching {
+                    repository.getItems(
+                        parentId = parentId,
+                        includeTypes = includeTypes,
+                        recursive = recursive,
+                        limit = 100,
+                    )
+                }.onSuccess { items ->
+                    _state.emit(BeamLibraryState(title = title, items = items, isLoading = false))
+                }.onFailure { error ->
+                    if (error is CancellationException) throw error
+                    _state.emit(BeamLibraryState(title = title, isLoading = false, error = error))
+                }
             }
-        }
     }
 }
 
@@ -84,6 +86,7 @@ data class BeamItemDetailState(
     val item: SpatialFinItem? = null,
     val availableVersions: List<SpatialFinMovie> = emptyList(),
     val related: DetailRelatedRows = DetailRelatedRows(),
+    val seriesBrowser: SeriesBrowserState = SeriesBrowserState(),
     val isLoading: Boolean = false,
     val error: Throwable? = null,
 )
@@ -100,21 +103,79 @@ constructor(
 
     private val _state = MutableStateFlow(BeamItemDetailState())
     val state = _state.asStateFlow()
+
+    private val seriesSeasonBrowser = SeriesSeasonBrowser(repository, viewModelScope)
+
+    private var loadJob: Job? = null
     private var relatedJob: Job? = null
 
-    fun load(itemId: UUID) {
+    init {
         viewModelScope.launch {
-            _state.emit(BeamItemDetailState(isLoading = true))
-            runCatching { repository.getItem(itemId) }
-                .onSuccess { item ->
-                    val versions = if (item is SpatialFinMovie) loadAvailableVersions(item) else emptyList()
-                    _state.emit(BeamItemDetailState(item = item, availableVersions = versions, isLoading = false))
-                    item?.let(::loadRelated)
-                }
-                .onFailure { error ->
-                    _state.emit(BeamItemDetailState(isLoading = false, error = error))
-                }
+            seriesSeasonBrowser.state.collect { browserState ->
+                _state.update { it.copy(seriesBrowser = browserState) }
+            }
         }
+    }
+
+    fun load(itemId: UUID) {
+        loadJob?.cancel()
+        relatedJob?.cancel()
+
+        val current = _state.value
+        val isNewItem = current.item?.id != itemId
+        if (isNewItem) {
+            // Preserve the season browser state synchronously when swapping to another episode;
+            // non-episodes clear it once loaded.
+            _state.value =
+                BeamItemDetailState(
+                    seriesBrowser = current.seriesBrowser,
+                    isLoading = true,
+                )
+        } else {
+            _state.update { it.copy(isLoading = true, error = null) }
+        }
+
+        loadJob =
+            viewModelScope.launch {
+                try {
+                    val item = repository.getItem(itemId)
+                    val versions = if (item is SpatialFinMovie) loadAvailableVersions(item) else emptyList()
+                    if (item !is SpatialFinEpisode) {
+                        seriesSeasonBrowser.reset()
+                    }
+                    _state.update { existing ->
+                        existing.copy(
+                            item = item,
+                            availableVersions = versions,
+                            related = if (isNewItem) DetailRelatedRows() else existing.related,
+                            isLoading = false,
+                            error = null,
+                        )
+                    }
+                    when (item) {
+                        is SpatialFinEpisode -> {
+                            seriesSeasonBrowser.loadSeries(
+                                seriesId = item.seriesId,
+                                preferredSeasonId = item.seasonId,
+                            )
+                        }
+                        null -> Unit
+                        else -> loadRelated(item)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (error: Exception) {
+                    _state.update { it.copy(isLoading = false, error = error) }
+                }
+            }
+    }
+
+    fun selectSeason(seasonId: UUID) {
+        seriesSeasonBrowser.selectSeason(seasonId)
+    }
+
+    fun retryActiveSeason() {
+        seriesSeasonBrowser.retryActiveSeason()
     }
 
     /** Off the critical path: the hero renders first, the rows fill in after. */
@@ -145,6 +206,9 @@ constructor(
                 if (current.played) repository.markAsUnplayed(current.id)
                 else repository.markAsPlayed(current.id)
             }
+            if (current is SpatialFinEpisode) {
+                seriesSeasonBrowser.invalidateSeason(current.seasonId)
+            }
             load(current.id)
         }
     }
@@ -153,8 +217,6 @@ constructor(
         val current = _state.value.item ?: return
         viewModelScope.launch {
             runCatching { repository.refreshItemMetadata(current.id) }
-            // Metadata refresh is async on the server side — give it a few seconds then
-            // reload the detail page to pick up the refreshed fields.
             kotlinx.coroutines.delay(3_000L)
             load(current.id)
         }
@@ -163,6 +225,7 @@ constructor(
     /** Emits true via [_deletedChannel] on success so the screen can pop back. */
     private val _deletedChannel = kotlinx.coroutines.channels.Channel<Boolean>(kotlinx.coroutines.channels.Channel.BUFFERED)
     val deletedEvents = _deletedChannel.receiveAsFlow()
+
     fun deleteItem() {
         val current = _state.value.item ?: return
         viewModelScope.launch {
@@ -191,6 +254,7 @@ data class BeamShowState(
     val seasons: List<SpatialFinSeason> = emptyList(),
     val downloadedEpisodes: List<SpatialFinEpisode> = emptyList(),
     val nextUp: SpatialFinEpisode? = null,
+    val seriesBrowser: SeriesBrowserState = SeriesBrowserState(),
     val related: DetailRelatedRows = DetailRelatedRows(),
     val isLoading: Boolean = false,
     val error: Throwable? = null,
@@ -206,62 +270,89 @@ constructor(
 ) : ViewModel() {
     private val _state = MutableStateFlow(BeamShowState())
     val state = _state.asStateFlow()
-    private var relatedJob: Job? = null
 
-    fun load(showId: UUID) {
+    private val seriesSeasonBrowser = SeriesSeasonBrowser(repository, viewModelScope)
+
+    private var loadJob: Job? = null
+    private var relatedJob: Job? = null
+    private var activeShowId: UUID? = null
+    private var requestedInitialSeasonId: UUID? = null
+
+    init {
         viewModelScope.launch {
-            _state.emit(BeamShowState(isLoading = true))
-            runCatching {
-                val show = repository.getShow(showId)
-                val seasons = repository.getSeasons(showId)
-                val offlineSeasons =
-                    runCatching { repository.getSeasons(showId, offline = true) }
-                        .getOrDefault(emptyList())
-                val downloadedEpisodes =
-                    offlineSeasons
-                        .flatMap { season ->
-                            runCatching {
-                                repository.getEpisodes(
-                                    seriesId = showId,
-                                    seasonId = season.id,
-                                    offline = true,
-                                )
-                            }.getOrDefault(emptyList())
-                        }
-                        .filter { it.isDownloaded() }
-                val nextUp =
-                    repository.getNextUp(showId).firstOrNull()
-                        ?: downloadedEpisodes.firstOrNull { !it.played }
-                        ?: downloadedEpisodes.firstOrNull()
-                LoadedShow(
-                    show = show,
-                    seasons = seasons.ifEmpty { offlineSeasons }.distinctBy { it.id },
-                    downloadedEpisodes = downloadedEpisodes.distinctBy { it.id },
-                    nextUp = nextUp,
-                )
-            }.onSuccess { loaded ->
-                _state.emit(
-                    BeamShowState(
-                        show = loaded.show,
-                        seasons = loaded.seasons,
-                        downloadedEpisodes = loaded.downloadedEpisodes,
-                        nextUp = loaded.nextUp,
-                        isLoading = false,
+            seriesSeasonBrowser.state.collect { browserState ->
+                _state.update {
+                    it.copy(
+                        seriesBrowser = browserState,
+                        seasons = browserState.seasons,
                     )
-                )
-                loadRelated(loaded.show)
-            }.onFailure { error ->
-                _state.emit(BeamShowState(isLoading = false, error = error))
+                }
             }
         }
     }
 
-    private data class LoadedShow(
-        val show: SpatialFinShow,
-        val seasons: List<SpatialFinSeason>,
-        val downloadedEpisodes: List<SpatialFinEpisode>,
-        val nextUp: SpatialFinEpisode?,
-    )
+    fun load(showId: UUID, initialSeasonId: UUID? = null) {
+        val isNewShow = activeShowId != showId
+        activeShowId = showId
+        if (initialSeasonId != null) {
+            requestedInitialSeasonId = initialSeasonId
+        } else if (isNewShow) {
+            requestedInitialSeasonId = null
+        }
+
+        loadJob?.cancel()
+        if (isNewShow) {
+            relatedJob?.cancel()
+            seriesSeasonBrowser.reset()
+            _state.value = BeamShowState(isLoading = true)
+        } else {
+            _state.update { it.copy(isLoading = true, error = null) }
+        }
+
+        loadJob =
+            viewModelScope.launch {
+                try {
+                    val show = repository.getShow(showId)
+                    val downloadedEpisodes =
+                        runCatching { repository.getDownloadedEpisodes(showId) }
+                            .getOrDefault(emptyList())
+                            .distinctBy { it.id }
+                    val nextUp =
+                        runCatching { repository.getNextUp(showId).firstOrNull() }.getOrNull()
+                            ?: downloadedEpisodes.firstOrNull { !it.played }
+                            ?: downloadedEpisodes.firstOrNull()
+                    _state.update { existing ->
+                        existing.copy(
+                            show = show,
+                            downloadedEpisodes = downloadedEpisodes,
+                            nextUp = nextUp,
+                            isLoading = false,
+                            error = null,
+                        )
+                    }
+                    seriesSeasonBrowser.loadSeries(
+                        seriesId = showId,
+                        preferredSeasonId = requestedInitialSeasonId,
+                        fallbackNextUpSeasonId = nextUp?.seasonId,
+                        forceRefresh = !isNewShow,
+                    )
+                    loadRelated(show)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (error: Exception) {
+                    _state.update { it.copy(isLoading = false, error = error) }
+                }
+            }
+    }
+
+    fun selectSeason(seasonId: UUID) {
+        requestedInitialSeasonId = seasonId
+        seriesSeasonBrowser.selectSeason(seasonId)
+    }
+
+    fun retryActiveSeason() {
+        seriesSeasonBrowser.retryActiveSeason()
+    }
 
     private fun loadRelated(show: SpatialFinShow) {
         relatedJob?.cancel()
@@ -279,7 +370,7 @@ constructor(
                 if (current.favorite) repository.unmarkAsFavorite(current.id)
                 else repository.markAsFavorite(current.id)
             }
-            load(current.id)
+            load(current.id, initialSeasonId = _state.value.seriesBrowser.selectedSeasonId)
         }
     }
 
@@ -290,7 +381,36 @@ constructor(
                 if (current.played) repository.markAsUnplayed(current.id)
                 else repository.markAsPlayed(current.id)
             }
-            load(current.id)
+            seriesSeasonBrowser.invalidateSeason(null)
+            load(current.id, initialSeasonId = _state.value.seriesBrowser.selectedSeasonId)
+        }
+    }
+
+    fun markActiveSeasonWatched() {
+        val currentShowId = _state.value.show?.id ?: return
+        val seasonId = _state.value.seriesBrowser.selectedSeasonId ?: return
+        viewModelScope.launch {
+            runCatching { repository.markAsPlayed(seasonId) }
+            seriesSeasonBrowser.invalidateSeason(seasonId)
+            load(currentShowId, initialSeasonId = seasonId)
+        }
+    }
+
+    fun downloadActiveSeason(unwatchedOnly: Boolean, settings: BulkDownloadSettings) {
+        val candidates =
+            _state.value.seriesBrowser.activeEpisodes.filter { ep ->
+                !ep.isDownloaded() && (!unwatchedOnly || !ep.played)
+            }
+        if (candidates.isEmpty()) return
+        viewModelScope.launch {
+            _state.update { it.copy(bulkDownload = BulkDownloadState(isQueuing = true)) }
+            val result =
+                runCatching { downloader.downloadItems(candidates, settings) }
+                    .getOrElse { BulkDownloadResult(0, 0, candidates.size) }
+            _state.update {
+                it.copy(bulkDownload = BulkDownloadState(isQueuing = false, result = result))
+            }
+            seriesSeasonBrowser.invalidateSeason(_state.value.seriesBrowser.selectedSeasonId)
         }
     }
 
@@ -316,12 +436,10 @@ constructor(
     }
 }
 
-data class BeamSeasonState(
-    val season: SpatialFinSeason? = null,
-    val episodes: List<SpatialFinEpisode> = emptyList(),
-    val isLoading: Boolean = false,
+data class BeamSeasonRedirectState(
+    val resolvedShowId: UUID? = null,
+    val isLoading: Boolean = true,
     val error: Throwable? = null,
-    val bulkDownload: BulkDownloadState = BulkDownloadState(),
 )
 
 @HiltViewModel
@@ -329,45 +447,25 @@ class BeamSeasonViewModel
 @Inject
 constructor(
     private val repository: JellyfinRepository,
-    private val downloader: Downloader,
 ) : ViewModel() {
-    private val _state = MutableStateFlow(BeamSeasonState())
+    private val _state = MutableStateFlow(BeamSeasonRedirectState())
     val state = _state.asStateFlow()
+    private var resolveJob: Job? = null
 
-    fun load(seasonId: UUID) {
-        viewModelScope.launch {
-            _state.emit(BeamSeasonState(isLoading = true))
-            runCatching {
-                val season = repository.getSeason(seasonId)
-                val episodes =
-                    repository.getEpisodes(seriesId = season.seriesId, seasonId = seasonId, limit = 200)
-                        .ifEmpty {
-                            repository.getEpisodes(
-                                seriesId = season.seriesId,
-                                seasonId = seasonId,
-                                offline = true,
-                            )
-                        }
-                        .distinctBy { it.id }
-                season to episodes
-            }.onSuccess { (season, episodes) ->
-                _state.emit(BeamSeasonState(season = season, episodes = episodes, isLoading = false))
-            }.onFailure { error ->
-                _state.emit(BeamSeasonState(isLoading = false, error = error))
+    fun resolveShowId(seasonId: UUID) {
+        resolveJob?.cancel()
+        _state.value = BeamSeasonRedirectState(isLoading = true)
+        resolveJob =
+            viewModelScope.launch {
+                try {
+                    val season = repository.getSeason(seasonId)
+                    _state.value = BeamSeasonRedirectState(resolvedShowId = season.seriesId, isLoading = false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (error: Exception) {
+                    _state.value = BeamSeasonRedirectState(isLoading = false, error = error)
+                }
             }
-        }
-    }
-
-    fun downloadEpisodes(episodes: List<SpatialFinEpisode>, settings: BulkDownloadSettings) {
-        viewModelScope.launch {
-            _state.update { it.copy(bulkDownload = BulkDownloadState(isQueuing = true)) }
-            val result = downloader.downloadItems(episodes, settings)
-            _state.update { it.copy(bulkDownload = BulkDownloadState(isQueuing = false, result = result)) }
-        }
-    }
-
-    fun clearBulkDownloadResult() {
-        _state.update { it.copy(bulkDownload = it.bulkDownload.copy(result = null)) }
     }
 }
 
@@ -448,23 +546,29 @@ constructor(
     fun requestSeerrItem(item: SeerrSearchResult, is4k: Boolean) {
         val mediaId = item.mediaId ?: return
         viewModelScope.launch {
-            val success = seerrApi.createRequest(item.mediaType, mediaId, is4k, item.tvdbId)
-            if (success) {
-                _state.emit(
-                    _state.value.copy(
-                        seerrItems =
-                            _state.value.seerrItems.map { existing ->
-                                if (existing.mediaId == mediaId && existing.mediaType == item.mediaType) {
-                                    existing.copy(
-                                        mediaInfo = existing.mediaInfo?.copy(status = 2)
-                                            ?: SeerrMediaInfo(status = 2)
-                                    )
-                                } else {
-                                    existing
-                                }
-                            }
+            val success =
+                runCatching {
+                    seerrApi.createRequest(
+                        mediaType = item.mediaType,
+                        tmdbId = mediaId,
+                        is4k = is4k,
+                        tvdbId = item.tvdbId,
                     )
-                )
+                }.getOrDefault(false)
+            if (success) {
+                _state.update { current ->
+                    current.copy(
+                        seerrItems = current.seerrItems.map { existing ->
+                            if (existing.mediaId == mediaId && existing.mediaType == item.mediaType) {
+                                existing.copy(
+                                    mediaInfo = (existing.mediaInfo ?: SeerrMediaInfo(status = 2)).copy(status = 2)
+                                )
+                            } else {
+                                existing
+                            }
+                        }
+                    )
+                }
             }
         }
     }

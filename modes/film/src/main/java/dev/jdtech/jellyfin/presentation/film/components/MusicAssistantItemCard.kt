@@ -36,6 +36,13 @@ fun MusicAssistantItemCard(
         when (direction) {
             Direction.HORIZONTAL -> 360
             Direction.VERTICAL -> 220
+            Direction.SQUARE -> 220
+        }
+    val cardHeight =
+        when (direction) {
+            Direction.HORIZONTAL -> (width / 1.77f).toInt().dp
+            Direction.VERTICAL -> (width * 1.5f).toInt().dp
+            Direction.SQUARE -> width.dp
         }
         
     val metadata = buildMusicAssistantMetadata(item)
@@ -48,7 +55,7 @@ fun MusicAssistantItemCard(
     ) {
         ElevatedCard(shape = MaterialTheme.shapes.small, onClick = { onClick(item) }) {
             Box(
-                modifier = Modifier.fillMaxWidth().height((width * 1.5).toInt().dp),
+                modifier = Modifier.fillMaxWidth().height(cardHeight),
                 contentAlignment = Alignment.Center
             ) {
                 // Placeholder since we don't have image rendering set up for MA yet

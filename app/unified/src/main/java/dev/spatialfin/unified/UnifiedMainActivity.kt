@@ -49,7 +49,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -650,6 +652,11 @@ class UnifiedMainActivity : AppCompatActivity() {
                     }
                 }
                 var renderedSpaceMode by remember(spaceController) { mutableStateOf<XrSpaceMode?>(null) }
+                LaunchedEffect(lockState) {
+                    if (lockState == AppLockManager.LockState.LOCKED) {
+                        renderedSpaceMode = null
+                    }
+                }
 
                 // Exclusive LOCKED surface: unmount all shells, voice controllers, and media panels.
                 if (lockState == AppLockManager.LockState.LOCKED) {
@@ -679,6 +686,12 @@ class UnifiedMainActivity : AppCompatActivity() {
                         }
                     }
                     return@CompositionLocalProvider
+                }
+
+                LaunchedEffect(state.sessionMode) {
+                    dev.jdtech.jellyfin.core.diagnostics.CrashContextSnapshot.updateContext(
+                        sessionMode = state.sessionMode.name,
+                    )
                 }
 
                 // Strictly below LOCKED gate: startup permissions (XR only, post-onboarding), sync, and intent consumers.
@@ -1019,8 +1032,9 @@ class UnifiedMainActivity : AppCompatActivity() {
     ) {
         val graceHook = LocalSystemModalGraceHook.current
 
-        // Two-frame HOME <-> FULL space serialization so SaveableStateProvider("xr_nav_host")
-        // flushes savedStates cleanly before the incoming applier mounts.
+        // Serialize HOME <-> FULL space transitions on the actual outgoing xr_nav_host unmount
+        // so SaveableStateProvider("xr_nav_host") flushes savedStates cleanly before the incoming
+        // space mounts (SpatialPanel's SpatialComposeView uses DisposeOnDetachedFromWindow).
         val targetSpaceMode =
             if (spaceUiState.mode == XrSpaceMode.FULL && spaceUiState.spatialUiAvailable) {
                 XrSpaceMode.FULL
@@ -1028,11 +1042,21 @@ class UnifiedMainActivity : AppCompatActivity() {
                 XrSpaceMode.HOME
             }
         LaunchedEffect(targetSpaceMode) {
-            if (renderedSpaceMode != null && renderedSpaceMode != targetSpaceMode) {
-                onRenderedSpaceModeChange(null)
-                withFrameNanos { }
+            if (renderedSpaceMode != targetSpaceMode) {
+                if (renderedSpaceMode != null) {
+                    onRenderedSpaceModeChange(null)
+                }
+                if (observerState.navHostMountTracker.activeMounts.value > 0) {
+                    val cleared = observerState.navHostMountTracker.awaitAllUnmounted()
+                    if (!cleared) {
+                        Timber.w(
+                            "XrContent: timed out waiting for outgoing xr_nav_host unmount (active=%d)",
+                            observerState.navHostMountTracker.activeMounts.value,
+                        )
+                    }
+                }
+                onRenderedSpaceModeChange(targetSpaceMode)
             }
-            onRenderedSpaceModeChange(targetSpaceMode)
         }
 
         val latestSessionMode = rememberUpdatedState(state.sessionMode)
@@ -1195,7 +1219,12 @@ class UnifiedMainActivity : AppCompatActivity() {
                             true
                         }
                         is SpatialFinSeason -> {
-                            navController.navigate(SeasonRoute(seasonId = item.id.toString()))
+                            navController.navigate(
+                                ShowRoute(
+                                    showId = item.seriesId.toString(),
+                                    initialSeasonId = item.id.toString(),
+                                )
+                            )
                             true
                         }
                         is SpatialFinEpisode -> {
@@ -1527,6 +1556,11 @@ class UnifiedMainActivity : AppCompatActivity() {
                 MaPlayDispatcher(xrContext, maSession, maServiceClient)
             }
 
+            LaunchedEffect(Unit) {
+                dev.jdtech.jellyfin.core.diagnostics.CrashContextSnapshot.updateContext(
+                    xrSpaceMode = XrSpaceMode.HOME.name,
+                )
+            }
             NavigationRoot(
                 navController = navController,
                 navGraph = navGraph,
@@ -1736,6 +1770,9 @@ class UnifiedMainActivity : AppCompatActivity() {
             }
         }
 
+        val activityComposeView = LocalView.current
+        val panelComposeViewRef = remember { mutableStateOf<AbstractComposeView?>(null) }
+
         Subspace {
             SpatialPanel(
                 modifier =
@@ -1744,6 +1781,21 @@ class UnifiedMainActivity : AppCompatActivity() {
                         .height((XR_APP_PANEL_HEIGHT_DP * savedAppPanelScale).dp)
                         .movable()
             ) {
+                val panelInnerView = LocalView.current
+                DisposableEffect(panelInnerView) {
+                    val panelComposeView =
+                        generateSequence<Any>(panelInnerView) {
+                            (it as? android.view.View)?.parent
+                        }
+                            .filterIsInstance<AbstractComposeView>()
+                            .firstOrNull { it !== activityComposeView }
+                    panelComposeViewRef.value = panelComposeView
+                    onDispose {
+                        if (panelComposeViewRef.value === panelComposeView) {
+                            panelComposeViewRef.value = null
+                        }
+                    }
+                }
                 val spatialCtx = LocalContext.current
                 val spatialDispatcher = remember(spatialCtx) {
                     MaPlayDispatcher(spatialCtx, maSession, maServiceClient)
@@ -1793,6 +1845,11 @@ class UnifiedMainActivity : AppCompatActivity() {
                             }
                         }
                 ) {
+                    LaunchedEffect(Unit) {
+                        dev.jdtech.jellyfin.core.diagnostics.CrashContextSnapshot.updateContext(
+                            xrSpaceMode = XrSpaceMode.FULL.name,
+                        )
+                    }
                     NavigationRoot(
                         navController = navController,
                         navGraph = navGraph,
@@ -1822,6 +1879,21 @@ class UnifiedMainActivity : AppCompatActivity() {
                                 null
                             },
                         onVoiceClick = onVoiceClick,
+                        maMiniPlayerOverlay =
+                            if (maOverlayAllowed) {
+                                {
+                                    CompositionLocalProvider(
+                                        LocalMaPlayDispatcher provides spatialDispatcher
+                                    ) {
+                                        dev.spatialfin.unified.music.MaMiniPlayer(
+                                            session = maSession,
+                                            onExpand = { showSpatialNowPlaying = true },
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                     )
                     VoiceControlOverlay(
                         state = voiceState,
@@ -1844,27 +1916,6 @@ class UnifiedMainActivity : AppCompatActivity() {
                                     items = ctx.items,
                                     onSelect = onSelectRecommendation,
                                     onDismiss = onDismissRecommendation,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (maOverlayAllowed) {
-                    CompositionLocalProvider(LocalMaPlayDispatcher provides spatialDispatcher) {
-                        Orbiter(
-                            position = OrbiterPosition.BottomCenter(
-                                offset = DpVolumeOffset(
-                                    x = 0.dp,
-                                    y = 32.dp,
-                                    z = OrbiterDefaults.Elevation,
-                                ),
-                            ),
-                        ) {
-                            Column {
-                                dev.spatialfin.unified.music.MaMiniPlayer(
-                                    session = maSession,
-                                    onExpand = { showSpatialNowPlaying = true },
                                 )
                             }
                         }
@@ -1941,6 +1992,24 @@ class UnifiedMainActivity : AppCompatActivity() {
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // Declared after Subspace so Compose runs its onDispose BEFORE Subspace tears down
+        // PanelEntity: SpatialComposeView uses ViewCompositionStrategy.DisposeOnDetachedFromWindow,
+        // which may not fire synchronously during a FULL -> HOME transition. Disposing it here
+        // flushes SaveableStateProvider("xr_nav_host") immediately and prevents a leaked subcomposition.
+        DisposableEffect(Unit) {
+            onDispose {
+                val panelView = panelComposeViewRef.value
+                panelComposeViewRef.value = null
+                if (panelView != null && panelView !== activityComposeView) {
+                    Timber.d("FullSpaceContent: synchronously disposing SpatialPanel ComposeView")
+                    runCatching { panelView.disposeComposition() }
+                        .onFailure {
+                            Timber.w(it, "FullSpaceContent: failed to dispose SpatialPanel ComposeView")
+                        }
                 }
             }
         }

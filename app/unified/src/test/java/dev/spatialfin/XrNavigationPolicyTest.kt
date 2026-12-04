@@ -298,6 +298,17 @@ class XrNavigationPolicyTest {
             listOf(localTab, networkTab, downloadsTab, sourcesTab, settingsTab),
             offlineAllowed,
         )
+
+        val authenticatedOnline =
+            xrNavigationItems(
+                sessionMode = SessionMode.SERVER_AUTHENTICATED,
+                isOfflineMode = false,
+                offlineBrowseEntered = false,
+            )
+        assertEquals(
+            listOf(homeTab, mediaTab, downloadsTab, sourcesTab, settingsTab),
+            authenticatedOnline,
+        )
     }
 
     @Test

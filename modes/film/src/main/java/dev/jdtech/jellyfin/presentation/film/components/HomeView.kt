@@ -30,10 +30,10 @@ import androidx.compose.ui.unit.dp
 import dev.jdtech.jellyfin.core.R as CoreR
 import dev.jdtech.jellyfin.film.R as FilmR
 import dev.jdtech.jellyfin.film.presentation.home.HomeAction
+import dev.jdtech.jellyfin.models.CollectionType
 import dev.jdtech.jellyfin.models.SpatialFinCollection
 import dev.jdtech.jellyfin.models.SpatialFinImages
 import dev.jdtech.jellyfin.models.HomeItem
-import dev.jdtech.jellyfin.models.deduplicateMovieVersions
 import dev.jdtech.jellyfin.presentation.components.HomeRowArrangeSlot
 import dev.jdtech.jellyfin.presentation.components.HomeRowArrangeState
 import dev.jdtech.jellyfin.presentation.components.homeRowArrangeHandle
@@ -48,7 +48,16 @@ fun HomeView(
     modifier: Modifier = Modifier,
     arrangeState: HomeRowArrangeState? = null,
 ) {
-    val visibleItems = view.view.items.deduplicateMovieVersions()
+    val visibleItems = view.view.items
+    val cardDirection =
+        when (view.view.type) {
+            CollectionType.Music,
+            CollectionType.Books,
+            CollectionType.Playlists -> Direction.SQUARE
+            CollectionType.HomeVideos,
+            CollectionType.MusicVideos -> Direction.HORIZONTAL
+            else -> Direction.VERTICAL
+        }
     Column(modifier = modifier) {
         Box(modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp).padding(itemsPadding)) {
             // Shelf title — design's accent tick + title.
@@ -108,7 +117,7 @@ fun HomeView(
             items(visibleItems, key = { it.id }) { item ->
                 ItemCard(
                     item = item,
-                    direction = Direction.VERTICAL,
+                    direction = cardDirection,
                     displayRatings = displayRatings,
                     onClick = { onAction(HomeAction.OnItemClick(item)) },
                 )

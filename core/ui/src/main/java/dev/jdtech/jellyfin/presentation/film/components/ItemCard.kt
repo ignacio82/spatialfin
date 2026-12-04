@@ -49,6 +49,7 @@ fun ItemCard(
         when (direction) {
             Direction.HORIZONTAL -> 360
             Direction.VERTICAL -> 220
+            Direction.SQUARE -> 220
         }
     Column(
         modifier =
@@ -100,11 +101,9 @@ fun ItemCard(
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.extraSmall)) {
-            if (displayRatings) {
+            if (displayRatings && item.ratings.isNotEmpty()) {
                 Box(modifier = Modifier.heightIn(min = 24.dp), contentAlignment = Alignment.CenterStart) {
-                    if (item.ratings.isNotEmpty()) {
-                        RatingsRow(ratings = item.ratings.take(2))
-                    }
+                    RatingsRow(ratings = item.ratings.take(2))
                 }
             }
             Text(

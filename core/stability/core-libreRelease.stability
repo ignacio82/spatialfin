@@ -71,28 +71,36 @@ public fun dev.jdtech.jellyfin.core.presentation.components.PlayerPauseOverlay(v
     - minimal: STABLE (primitive type)
 
 @Composable
+public fun dev.jdtech.jellyfin.core.util.rememberQrBitmap(content: kotlin.String, size: kotlin.Int): androidx.compose.ui.graphics.ImageBitmap?
+  skippable: false
+  restartable: false
+  params:
+    - content: STABLE (String is immutable)
+    - size: STABLE (primitive type)
+
+@Composable
 public fun dev.jdtech.jellyfin.models.UiText.DynamicString.asString(): kotlin.String
-  skippable: true
-  restartable: true
+  skippable: false
+  restartable: false
   params:
 
 @Composable
 public fun dev.jdtech.jellyfin.models.UiText.StringResource.asString(): kotlin.String
-  skippable: true
-  restartable: true
+  skippable: false
+  restartable: false
   params:
 
 @Composable
 public fun dev.jdtech.jellyfin.models.UiText.asString(): kotlin.String
-  skippable: true
-  restartable: true
+  skippable: false
+  restartable: false
   params:
 
 @Composable
 public fun dev.jdtech.jellyfin.utils.ObserveAsEvents(flow: kotlinx.coroutines.flow.Flow<T of dev.jdtech.jellyfin.utils.ObserveAsEvents>, onEvent: kotlin.Function1<T of dev.jdtech.jellyfin.utils.ObserveAsEvents, kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
-    - flow: RUNTIME (requires runtime check)
+    - flow: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - onEvent: STABLE (function type)
 

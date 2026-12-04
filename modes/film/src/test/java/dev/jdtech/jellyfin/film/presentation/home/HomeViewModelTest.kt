@@ -218,6 +218,8 @@ class HomeViewModelTest {
             val repo = mockk<JellyfinRepository>(relaxed = true)
             val failure = IOException("Connection refused")
             coEvery { repo.getResumeItems() } throws failure
+            coEvery { repo.getNextUp() } throws failure
+            coEvery { repo.getSuggestions() } throws failure
 
             val monitor = mockk<ServerConnectionMonitor>(relaxed = true) {
                 every { shouldUseOfflineRepository() } returns false
@@ -233,5 +235,40 @@ class HomeViewModelTest {
             awaitCondition { vm.state.value.error != null }
 
             verify(atLeast = 1) { monitor.markServerInaccessible(7L) }
+        }
+
+    @Test
+    fun `supervisorScope isolates partial failure when getNextUp throws while getResumeItems succeeds`() =
+        runTest(testDispatcher) {
+            val userId = UUID.randomUUID()
+            val sessionFlow = MutableStateFlow(
+                SessionState(
+                    isLoading = false,
+                    sessionMode = SessionMode.SERVER_AUTHENTICATED,
+                    activeServerId = "srv-1",
+                    activeUserId = userId,
+                    sessionEpoch = 9L,
+                ),
+            )
+            val resumedMovie = sampleMovie()
+            val repo = mockk<JellyfinRepository>(relaxed = true)
+            coEvery { repo.getResumeItems() } returns listOf(resumedMovie)
+            coEvery { repo.getNextUp() } throws IOException("Transient nextUp error")
+            coEvery { repo.getSuggestions() } returns emptyList()
+
+            val monitor = mockk<ServerConnectionMonitor>(relaxed = true) {
+                every { shouldUseOfflineRepository() } returns false
+            }
+
+            val vm = buildViewModel(
+                sessionFlow = sessionFlow,
+                repository = repo,
+                connectionMonitor = monitor,
+            )
+            vm.loadData(forceRefresh = true)
+            awaitCondition { !vm.state.value.isLoading && vm.state.value.upNextSection != null }
+
+            assertNull(vm.state.value.error)
+            assertEquals(listOf(resumedMovie.id), vm.state.value.upNextSection?.homeSection?.items?.map { it.id })
         }
 }

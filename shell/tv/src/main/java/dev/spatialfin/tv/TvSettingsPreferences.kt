@@ -54,6 +54,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import dev.spatialfin.unified.deviceCapabilities
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +67,8 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dagger.hilt.android.EntryPointAccessors
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
+import dev.jdtech.jellyfin.settings.domain.HomeRowIds
+import dev.jdtech.jellyfin.settings.domain.HomeRowPreferences
 import dev.jdtech.jellyfin.settings.domain.models.Preference
 import dev.jdtech.jellyfin.settings.presentation.enums.QualityOption
 import dev.jdtech.jellyfin.core.llm.LlmManagerEntryPoint
@@ -86,7 +89,7 @@ internal val TV_SETTINGS_CATEGORIES = listOf(
     TvSettingsCategoryDef("playback", "Playback", "Quality, seek, chapters"),
     TvSettingsCategoryDef("subtitles", "Subtitles", "Size, color, background"),
     TvSettingsCategoryDef("language", "Language", "Preferred audio & subtitles"),
-    TvSettingsCategoryDef("interface", "Interface", "Theme, home sections, display"),
+    TvSettingsCategoryDef("interface", "Interface", "Home sections and display"),
     TvSettingsCategoryDef("voice", "Voice assistant", "Commands, voice, & on-device AI"),
     TvSettingsCategoryDef("security", "Security", "App lock & encryption"),
     TvSettingsCategoryDef("seerr", "Jellyseerr", "Request integration"),
@@ -114,6 +117,7 @@ private data class TvPrefChanges(
 @Composable
 internal fun TvSettingsPreferences(
     appPreferences: AppPreferences,
+    homeRowPreferences: HomeRowPreferences,
     isServerAuthenticated: Boolean,
     hasServers: Boolean,
     onOpenSetUpFromDevice: () -> Unit,
@@ -212,7 +216,7 @@ internal fun TvSettingsPreferences(
                 "playback" -> TvPlaybackPrefs(appPreferences, prefChanges)
                 "subtitles" -> TvSubtitlePrefs(appPreferences, prefChanges)
                 "language" -> TvLanguagePrefs(appPreferences, prefChanges)
-                "interface" -> TvInterfacePrefs(appPreferences, prefChanges)
+                "interface" -> TvInterfacePrefs(appPreferences, homeRowPreferences, prefChanges)
                 "voice" -> TvVoicePrefs(appPreferences, prefChanges)
                 "security" -> TvSecurityPrefs(appPreferences, prefChanges)
                 "seerr" -> TvSeerrPrefs(appPreferences, prefChanges)
@@ -979,32 +983,22 @@ private fun TvDiagnosticsPrefs(appPreferences: AppPreferences, prefChanges: TvPr
 }
 
 @Composable
-private fun TvInterfacePrefs(appPreferences: AppPreferences, prefChanges: TvPrefChanges) {
+private fun TvInterfacePrefs(
+    appPreferences: AppPreferences,
+    homeRowPreferences: HomeRowPreferences,
+    prefChanges: TvPrefChanges,
+) {
     TvPrefSectionTitle("Interface")
-    // TV still benefits from theme selection — a bright home screen behind
-    // the settings pane is jarring at night. Dynamic colors are XR-only and
-    // not exposed here.
-    var theme by rememberSaveable { mutableStateOf(appPreferences.getValue(appPreferences.theme).orEmpty().ifBlank { "system" }) }
+    val homeRowLayout by homeRowPreferences.layout.collectAsStateWithLifecycle()
     var homeSuggestions by rememberSaveable { mutableStateOf(appPreferences.getValue(appPreferences.homeSuggestions)) }
-    var homeContinue by rememberSaveable { mutableStateOf(appPreferences.getValue(appPreferences.homeContinueWatching)) }
-    var homeNextUp by rememberSaveable { mutableStateOf(appPreferences.getValue(appPreferences.homeNextUp)) }
     var homeLatest by rememberSaveable { mutableStateOf(appPreferences.getValue(appPreferences.homeLatest)) }
     var extraInfo by rememberSaveable { mutableStateOf(appPreferences.getValue(appPreferences.displayExtraInfo)) }
     var ratings by rememberSaveable { mutableStateOf(appPreferences.getValue(appPreferences.displayRatings)) }
 
     LaunchedEffect(prefChanges.revision) {
         if (prefChanges.revision == 0) return@LaunchedEffect
-        if (prefChanges.matches(appPreferences.theme)) {
-            theme = appPreferences.getValue(appPreferences.theme).orEmpty().ifBlank { "system" }
-        }
         if (prefChanges.matches(appPreferences.homeSuggestions)) {
             homeSuggestions = appPreferences.getValue(appPreferences.homeSuggestions)
-        }
-        if (prefChanges.matches(appPreferences.homeContinueWatching)) {
-            homeContinue = appPreferences.getValue(appPreferences.homeContinueWatching)
-        }
-        if (prefChanges.matches(appPreferences.homeNextUp)) {
-            homeNextUp = appPreferences.getValue(appPreferences.homeNextUp)
         }
         if (prefChanges.matches(appPreferences.homeLatest)) {
             homeLatest = appPreferences.getValue(appPreferences.homeLatest)
@@ -1017,29 +1011,15 @@ private fun TvInterfacePrefs(appPreferences: AppPreferences, prefChanges: TvPref
         }
     }
 
-    TvPrefChoiceRow(
-        title = "Theme",
-        value = theme.replaceFirstChar(Char::uppercase),
-        actions = listOf("System", "Light", "Dark"),
-        onAction = { choice ->
-            theme = choice.lowercase()
-            appPreferences.setValue(appPreferences.theme, theme)
-        },
-    )
     TvPrefSwitchRow(
         title = "Display suggestions",
         checked = homeSuggestions,
         onCheckedChange = { homeSuggestions = it; appPreferences.setValue(appPreferences.homeSuggestions, it) },
     )
     TvPrefSwitchRow(
-        title = "Display continue watching",
-        checked = homeContinue,
-        onCheckedChange = { homeContinue = it; appPreferences.setValue(appPreferences.homeContinueWatching, it) },
-    )
-    TvPrefSwitchRow(
-        title = "Display next up",
-        checked = homeNextUp,
-        onCheckedChange = { homeNextUp = it; appPreferences.setValue(appPreferences.homeNextUp, it) },
+        title = "Display Up Next",
+        checked = homeRowLayout.isVisible(HomeRowIds.UP_NEXT),
+        onCheckedChange = { homeRowPreferences.setVisible(HomeRowIds.UP_NEXT, it) },
     )
     TvPrefSwitchRow(
         title = "Display latest items",
@@ -1153,15 +1133,19 @@ private fun TvNetworkPrefs(appPreferences: AppPreferences, prefChanges: TvPrefCh
 @Composable
 private fun TvCachePrefs(appPreferences: AppPreferences, prefChanges: TvPrefChanges) {
     TvPrefSectionTitle("Cache")
+    val context = LocalContext.current
+    val defaultCacheMb = remember(context) { context.deviceCapabilities().defaultImageCacheSizeMb }
     var enabled by rememberSaveable { mutableStateOf(appPreferences.getValue(appPreferences.imageCache)) }
-    var sizeMb by rememberSaveable { mutableStateOf(appPreferences.getValue(appPreferences.imageCacheSize).toString()) }
+    var sizeMb by rememberSaveable {
+        mutableStateOf(appPreferences.effectiveImageCacheSizeMb(defaultCacheMb).toString())
+    }
     LaunchedEffect(prefChanges.revision) {
         if (prefChanges.revision == 0) return@LaunchedEffect
         if (prefChanges.matches(appPreferences.imageCache)) {
             enabled = appPreferences.getValue(appPreferences.imageCache)
         }
         if (prefChanges.matches(appPreferences.imageCacheSize)) {
-            val stored = appPreferences.getValue(appPreferences.imageCacheSize).toString()
+            val stored = appPreferences.effectiveImageCacheSizeMb(defaultCacheMb).toString()
             if (stored != sizeMb.trim()) sizeMb = stored
         }
     }

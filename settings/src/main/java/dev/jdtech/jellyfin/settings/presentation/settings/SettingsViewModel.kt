@@ -15,6 +15,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.jdtech.jellyfin.settings.R
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
+import dev.jdtech.jellyfin.settings.domain.HomeRowIds
+import dev.jdtech.jellyfin.settings.domain.HomeRowPreferences
 import dev.jdtech.jellyfin.settings.domain.llm.DownloadState
 import dev.jdtech.jellyfin.settings.domain.llm.ModelState
 import dev.jdtech.jellyfin.settings.domain.llm.LlmDownloadManager
@@ -47,6 +49,7 @@ import kotlinx.coroutines.withContext
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val appPreferences: AppPreferences,
+    private val homeRowPreferences: HomeRowPreferences,
     @ApplicationContext private val context: Context,
     private val voiceTelemetryStore: VoiceTelemetryStore,
     private val downloadManager: LlmDownloadManager,
@@ -137,6 +140,7 @@ class SettingsViewModel @Inject constructor(
                                             listOf(
                                                 PreferenceSelect(
                                                     nameStringResource = R.string.theme,
+                                                    supportedDeviceTypes = listOf(DeviceType.XR),
                                                     backendPreference = appPreferences.theme,
                                                     onUpdate = { value ->
                                                         viewModelScope.launch {
@@ -165,14 +169,9 @@ class SettingsViewModel @Inject constructor(
                                                         appPreferences.homeSuggestions,
                                                 ),
                                                 PreferenceSwitch(
-                                                    nameStringResource =
-                                                        R.string.home_continue_watching,
+                                                    nameStringResource = R.string.home_up_next,
                                                     backendPreference =
                                                         appPreferences.homeContinueWatching,
-                                                ),
-                                                PreferenceSwitch(
-                                                    nameStringResource = R.string.home_next_up,
-                                                    backendPreference = appPreferences.homeNextUp,
                                                 ),
                                                 PreferenceSwitch(
                                                     nameStringResource = R.string.home_latest,
@@ -1131,16 +1130,21 @@ class SettingsViewModel @Inject constructor(
                                     .map { preference ->
                                         when (preference) {
                                             is PreferenceSwitch -> {
+                                                val resolvedValue =
+                                                    if (preference.nameStringResource == R.string.home_up_next) {
+                                                        homeRowPreferences.isVisible(HomeRowIds.UP_NEXT)
+                                                    } else {
+                                                        appPreferences.getValue(
+                                                            preference.backendPreference
+                                                        )
+                                                    }
                                                 preference.copy(
                                                     enabled =
                                                         preference.enabled &&
                                                             preference.dependencies.all {
                                                                 appPreferences.getValue(it)
                                                             },
-                                                    value =
-                                                        appPreferences.getValue(
-                                                            preference.backendPreference
-                                                        ),
+                                                    value = resolvedValue,
                                                 )
                                             }
                                             is PreferenceSelect -> {
@@ -1183,16 +1187,26 @@ class SettingsViewModel @Inject constructor(
                                                 )
                                             }
                                             is PreferenceIntInput -> {
+                                                val resolvedValue =
+                                                    if (
+                                                        preference.backendPreference.backendName ==
+                                                            appPreferences.imageCacheSize.backendName
+                                                    ) {
+                                                        val defaultMb =
+                                                            if (currentDeviceType == DeviceType.TV) 32 else 64
+                                                        appPreferences.effectiveImageCacheSizeMb(defaultMb)
+                                                    } else {
+                                                        appPreferences.getValue(
+                                                            preference.backendPreference
+                                                        )
+                                                    }
                                                 preference.copy(
                                                     enabled =
                                                         preference.enabled &&
                                                             preference.dependencies.all {
                                                                 appPreferences.getValue(it)
                                                             },
-                                                    value =
-                                                        appPreferences.getValue(
-                                                            preference.backendPreference
-                                                        ),
+                                                    value = resolvedValue,
                                                 )
                                             }
                                             is PreferenceLongInput -> {
@@ -1260,10 +1274,17 @@ class SettingsViewModel @Inject constructor(
             is SettingsAction.OnUpdate -> {
                 when (action.preference) {
                     is PreferenceSwitch -> {
-                        appPreferences.setValue(
-                            action.preference.backendPreference,
-                            action.preference.value,
-                        )
+                        if (action.preference.nameStringResource == R.string.home_up_next) {
+                            homeRowPreferences.setVisible(
+                                HomeRowIds.UP_NEXT,
+                                action.preference.value,
+                            )
+                        } else {
+                            appPreferences.setValue(
+                                action.preference.backendPreference,
+                                action.preference.value,
+                            )
+                        }
                         if (action.preference.backendPreference.backendName ==
                             appPreferences.voiceAssistantGemmaEnabled.backendName) {
                             if (action.preference.value &&
