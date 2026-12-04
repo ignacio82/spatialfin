@@ -1,0 +1,2 @@
+SpatialFin for Wear OS 2.7.79:
+- Maintenance and compatibility update aligned with SpatialFin 2.7.79 stability and Split A/V picker improvements.

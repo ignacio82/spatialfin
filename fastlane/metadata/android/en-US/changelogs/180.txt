@@ -1,0 +1,4 @@
+Stability & Split A/V picker improvements:
+- Fixed a crash when opening TV shows on phones, foldables, and tablets (LocalOfflineMode not defined).
+- Unified Split A/V and Theater Audio (AVR) in the Cast picker: Theater Audio (AVR) now appears under Split A/V alongside other SpatialFin clients as an alternative.
+- Added direct links to the Theater Audio & Split A/V setup guide for easier discovery.

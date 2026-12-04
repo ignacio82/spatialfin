@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,9 +23,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -45,6 +49,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -53,6 +58,40 @@ import dev.jdtech.jellyfin.fcast.protocol.FCAST_DEFAULT_PORT
 import dev.jdtech.jellyfin.fcast.sender.FCastReceiver
 import dev.jdtech.jellyfin.fcast.sender.PickerEntry
 import kotlinx.coroutines.launch
+
+internal const val THEATER_AUDIO_GUIDE_URL = "https://spatialfin.martinez.fyi/guides/theater-audio/"
+
+internal data class CastPickerSectionVisibility(
+    val splitAvActive: Boolean,
+    val showTheaterAudio: Boolean,
+    val showFCast: Boolean,
+    val showSpatialFinSplitClientsHeader: Boolean,
+    val showGoogleCast: Boolean,
+    val showAirPlay: Boolean,
+)
+
+internal fun resolveCastPickerSections(
+    showSplitAvOption: Boolean,
+    splitAvMode: Boolean,
+    allowTheaterAudioProtocol: Boolean,
+    allowFCastProtocol: Boolean,
+    allowGoogleCastProtocol: Boolean,
+    allowAirPlayProtocol: Boolean,
+    hasGoogleCastReceivers: Boolean,
+    hasAirPlayReceivers: Boolean,
+): CastPickerSectionVisibility {
+    val splitAvActive = showSplitAvOption && splitAvMode
+    return CastPickerSectionVisibility(
+        splitAvActive = splitAvActive,
+        // Theater Audio (AVR) is one of the two Split A/V audio-output modes, so only surface
+        // it once Split A/V is enabled (alongside other SpatialFin clients as an alternative).
+        showTheaterAudio = splitAvActive && allowTheaterAudioProtocol,
+        showFCast = allowFCastProtocol,
+        showSpatialFinSplitClientsHeader = splitAvActive && allowFCastProtocol,
+        showGoogleCast = !splitAvActive && allowGoogleCastProtocol && hasGoogleCastReceivers,
+        showAirPlay = !splitAvActive && allowAirPlayProtocol && hasAirPlayReceivers,
+    )
+}
 
 /**
  * Session-aware cast picker. Reads the unified entries list from [CastSessionManager], so
@@ -118,6 +157,20 @@ fun FCastSessionPickerSheet(
     val coroutineScope = rememberCoroutineScope()
 
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    val openTheaterAudioGuide: () -> Unit = {
+        runCatching { uriHandler.openUri(THEATER_AUDIO_GUIDE_URL) }
+    }
+    val sections = resolveCastPickerSections(
+        showSplitAvOption = showSplitAvOption,
+        splitAvMode = splitAvMode,
+        allowTheaterAudioProtocol = showTheaterAudio,
+        allowFCastProtocol = showFCast,
+        allowGoogleCastProtocol = showGoogleCast,
+        allowAirPlayProtocol = showAirPlay,
+        hasGoogleCastReceivers = googleCastReceivers.isNotEmpty(),
+        hasAirPlayReceivers = airPlayReceivers.isNotEmpty(),
+    )
     val recordAudioLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -240,7 +293,10 @@ fun FCastSessionPickerSheet(
                 }
             }
             if (helpVisible) {
-                CastProtocolHelpRow(onDismiss = { helpVisible = false })
+                CastProtocolHelpRow(
+                    onDismiss = { helpVisible = false },
+                    onOpenTheaterAudioGuide = openTheaterAudioGuide,
+                )
             }
             Spacer(Modifier.height(16.dp))
 
@@ -248,9 +304,10 @@ fun FCastSessionPickerSheet(
                 SplitAvToggleRow(
                     enabled = splitAvMode,
                     onToggle = onSplitAvToggle,
+                    onOpenGuide = openTheaterAudioGuide,
                     permissionDenied = splitAvPermissionDenied,
                 )
-                if (splitAvMode && splitAvState == SplitAvController.State.Degraded) {
+                if (sections.splitAvActive && splitAvState == SplitAvController.State.Degraded) {
                     Spacer(Modifier.height(10.dp))
                     SplitAvDegradedRow(
                         onEndSplitAv = {
@@ -261,10 +318,11 @@ fun FCastSessionPickerSheet(
                 Spacer(Modifier.height(20.dp))
             }
 
-            if (showTheaterAudio) {
+            if (sections.showTheaterAudio) {
                 SectionHeader(
                     title = "Theater Audio (AVR)",
-                    subtitle = "Lossless spatialfin-avr room audio with native 1.0000× video lock.",
+                    badge = "Recommended",
+                    subtitle = "Lossless surround & Atmos via spatialfin-avr with native 1.0000× video lock.",
                 )
                 Spacer(Modifier.height(10.dp))
                 if (theaterReceivers.isNotEmpty()) {
@@ -298,25 +356,29 @@ fun FCastSessionPickerSheet(
                 Spacer(Modifier.height(20.dp))
             }
 
-            if (showFCast) {
-                val fcastEntries = if (splitAvMode) {
+            if (sections.showFCast) {
+                val fcastEntries = if (sections.splitAvActive) {
                     entries.filter { SplitAvPolicy.isSplitAvPickerCandidate(it.receiver) }
                 } else {
                     entries
                 }
 
-                if (splitAvMode) {
+                if (sections.showSpatialFinSplitClientsHeader) {
                     SectionHeader(
-                        title = "FCast (SpatialFin)",
-                        subtitle = "Only SpatialFin receivers support Split A/V.",
+                        title = "Other SpatialFin clients",
+                        badge = "Alternative",
+                        subtitle = "Play synced audio on another SpatialFin device (TV, phone, or tablet). First use calibrates sync.",
                     )
                     Spacer(Modifier.height(10.dp))
                 }
 
                 if (fcastEntries.isEmpty() && !isScanning) {
                     Text(
-                        text = if (splitAvMode) "No SpatialFin receivers found. Other confirmed non-SpatialFin receivers are hidden during Split A/V."
-                               else "No receivers found yet. Add one manually below.",
+                        text = if (sections.splitAvActive) {
+                            "No other SpatialFin clients found on your network. Pair a Theater Audio AVR above or add a SpatialFin client manually below."
+                        } else {
+                            "No receivers found yet. Add one manually below."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -339,7 +401,7 @@ fun FCastSessionPickerSheet(
                                 audioLatencyMs = audioLatencies[
                                     "${entry.receiver.host}:${entry.receiver.port}"
                                 ],
-                                showCalibration = splitAvMode,
+                                showCalibration = sections.splitAvActive,
                                 onRecalibrate = {
                                     ensureMicForFCastSplitAv(entry.receiver, true)
                                 },
@@ -349,7 +411,7 @@ fun FCastSessionPickerSheet(
                 }
             }
 
-            if (showGoogleCast && googleCastReceivers.isNotEmpty() && !splitAvMode) {
+            if (sections.showGoogleCast) {
                 Spacer(Modifier.height(20.dp))
                 SectionHeader(
                     title = "Chromecast",
@@ -369,7 +431,7 @@ fun FCastSessionPickerSheet(
                 }
             }
 
-            if (showAirPlay && airPlayReceivers.isNotEmpty() && !splitAvMode) {
+            if (sections.showAirPlay) {
                 Spacer(Modifier.height(20.dp))
                 SectionHeader(
                     title = "AirPlay",
@@ -405,12 +467,15 @@ fun FCastSessionPickerSheet(
 
             // "Add manually" creates an FCast receiver, so hide it whenever FCast is toggled
             // off — otherwise a user who explicitly hid FCast still sees the entry input.
-            if (showFCast) {
+            if (sections.showFCast) {
                 Spacer(Modifier.height(20.dp))
                 HorizontalDivider()
                 Spacer(Modifier.height(16.dp))
 
-                SectionHeader(title = "Add manually", subtitle = null)
+                SectionHeader(
+                    title = if (sections.splitAvActive) "Add SpatialFin client manually" else "Add manually",
+                    subtitle = null,
+                )
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
@@ -508,42 +573,84 @@ private fun SplitAvDegradedRow(
 private fun SplitAvToggleRow(
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
+    onOpenGuide: () -> Unit,
     permissionDenied: Boolean = false,
 ) {
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onToggle(!enabled) },
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        tonalElevation = 1.dp,
+        color = if (enabled) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        border = if (enabled) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+        } else {
+            null
+        },
+        tonalElevation = if (enabled) 0.dp else 1.dp,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Split A/V",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "Video here, audio on the receiver. First use calibrates sync.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (permissionDenied) {
-                    Spacer(Modifier.height(6.dp))
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggle(!enabled) }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Microphone permission required for sync calibration.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                        text = "Split A/V",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
                     )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = if (enabled) {
+                            "Video plays here. Pick a Theater Audio (AVR) room or another SpatialFin client below for audio."
+                        } else {
+                            "Keep video on this device and send audio to a Theater Audio (AVR) room or another SpatialFin client."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (permissionDenied) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Microphone permission required for SpatialFin client sync calibration.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
+                Spacer(Modifier.width(12.dp))
+                Switch(checked = enabled, onCheckedChange = onToggle)
             }
-            Spacer(Modifier.width(12.dp))
-            Switch(checked = enabled, onCheckedChange = onToggle)
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenGuide)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "Theater Audio & Split A/V setup guide",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                    contentDescription = "Open setup guide",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }
@@ -551,15 +658,37 @@ private fun SplitAvToggleRow(
 /**
  * Compact section header used by every protocol section in the picker. The title sits flush-
  * left with no top padding (sections control their own spacing via `Spacer.height(20.dp)`
- * before the header). Subtitle is optional — sections that don't need a one-liner skip it.
+ * before the header). Subtitle and badge are optional — sections that don't need them skip them.
  */
 @Composable
-private fun SectionHeader(title: String, subtitle: String?) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.SemiBold,
-    )
+private fun SectionHeader(
+    title: String,
+    subtitle: String?,
+    badge: String? = null,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (badge != null) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+            ) {
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        }
+    }
     if (subtitle != null) {
         Spacer(Modifier.height(2.dp))
         Text(
@@ -658,7 +787,10 @@ private fun SessionReceiverRow(
  * picker itself. Closed via its own X.
  */
 @Composable
-private fun CastProtocolHelpRow(onDismiss: () -> Unit) {
+private fun CastProtocolHelpRow(
+    onDismiss: () -> Unit,
+    onOpenTheaterAudioGuide: () -> Unit,
+) {
     Spacer(Modifier.height(20.dp))
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -679,6 +811,28 @@ private fun CastProtocolHelpRow(onDismiss: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Split A/V — keep video on this device while routing audio either to a " +
+                    "Theater Audio (spatialfin-avr) room for lossless surround/Atmos, or to " +
+                    "another SpatialFin client over FCast as an alternative.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(Modifier.height(4.dp))
+            TextButton(
+                onClick = onOpenTheaterAudioGuide,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    horizontal = 0.dp, vertical = 2.dp,
+                ),
+            ) {
+                Text("Open Theater Audio & Split A/V guide")
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             Text(
                 text = "FCast — an open casting protocol. SpatialFin → SpatialFin gives the best " +
                     "result (full ASS subtitle styling and Split A/V).",

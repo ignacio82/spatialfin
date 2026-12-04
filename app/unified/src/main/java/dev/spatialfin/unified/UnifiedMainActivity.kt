@@ -788,6 +788,7 @@ class UnifiedMainActivity : AppCompatActivity() {
                 when (deviceClass) {
                     DeviceClass.TV -> {
                         CompositionLocalProvider(
+                            LocalOfflineMode provides state.isOfflineMode,
                             dev.spatialfin.unified.audio.LocalAudioPlaybackDispatcher provides
                                 jellyfinAudioDispatcher,
                             dev.jdtech.jellyfin.presentation.shell.LocalRemoteControlMiniPlayerHost provides
@@ -829,6 +830,7 @@ class UnifiedMainActivity : AppCompatActivity() {
 
                     DeviceClass.PHONE -> {
                         CompositionLocalProvider(
+                            LocalOfflineMode provides state.isOfflineMode,
                             dev.spatialfin.unified.audio.LocalAudioPlaybackDispatcher provides
                                 jellyfinAudioDispatcher,
                             dev.jdtech.jellyfin.presentation.shell.LocalRemoteControlMiniPlayerHost provides

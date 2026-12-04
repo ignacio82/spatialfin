@@ -1,0 +1,3 @@
+Stability & offline-mode fixes for Android TV:
+- Provided offline-mode state consistently across TV and phone/tablet shells to prevent detail screen crashes.
+- Aligned with SpatialFin 2.7.79 Cast picker and Theater Audio improvements.
