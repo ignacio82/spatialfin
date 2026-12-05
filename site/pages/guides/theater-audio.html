@@ -159,6 +159,64 @@ docker compose up -d --build</code></pre>
   <li><strong>Optional Linux HDMI-CEC &amp; Discrete Drift Control:</strong> Because compressed bitstreams cannot be attenuated in software, SpatialFin switches to <strong>Hardware Volume (Soundbar Remote)</strong> automatically—or stepped <strong>HDMI-CEC Volume</strong> (<code>− / + / Mute</code>) when a CEC adapter is passed into Docker. Uncomment <code>- "/dev/cec0:/dev/cec0"</code>, add the host <code>video</code> group GID (typically <code>44</code>) under <code>group_add</code> in <code>docker-compose.yaml</code>, and set <code>SPATIALFIN_AVR_CEC_DEVICE=/dev/cec0</code> (single-room default) or per-output <code>cec_device</code>. If a particular soundbar briefly mutes on discrete IEC 61937 PAUSE/drop drift edits, set <code>SPATIALFIN_AVR_DISABLE_BITSTREAM_EDITS=true</code> (or a comma-separated codec list such as <code>truehd,eac3</code>) to fall back cleanly to the <code>±80 ms</code> resync ceiling.</li>
 </ul>
 
+<h2>Upmix Modes &amp; How to Choose</h2>
+<p>
+  <code>spatialfin-avr</code> includes four live upmix modes that can be switched on the fly from the Theater HUD, Room Settings, or the embedded Web UI without restarting playback. A core safety rule applies to every mode: <strong>upmixing only fills channels that are silent in the source</strong>, so real surround, center, or Atmos height audio already present in a mix is never overwritten.
+</p>
+
+<h3>Available Modes</h3>
+<ul>
+  <li><strong>Native (<code>native</code>):</strong> Bit-accurate playback of the decoded channel layout with zero upmixing. Stereo (<code>2.0</code>) stays on <code>FL</code>/<code>FR</code>, <code>5.1</code> stays on <code>5.1</code>, <code>7.1</code> stays on <code>7.1</code>, and Atmos plays its native objects and heights.</li>
+  <li><strong>All-Channel Stereo (<code>all_channel_stereo</code>):</strong> When surround channels are silent (such as a <code>2.0</code> stereo source), mirrors <code>FL</code> to <code>SL</code>/<code>BL</code> and <code>FR</code> to <code>SR</code>/<code>BR</code> at <code>−3 dB</code>, and adds a gentle mono center fill (<code>FL + FR</code> at <code>−3 dB</code> summed) when <code>FC</code> is silent. Fills the entire room evenly with the full stereo mix without ambience extraction.</li>
+  <li><strong>DTS Height Upmix (<code>dts_height_upmix</code>):</strong> Extracts decorrelated, high-passed, time-delayed side ambience by subtracting correlated center/dialogue energy from <code>FL</code>/<code>FR</code>. On <code>2.0</code> sources, it sends that ambience to <code>SL</code>/<code>SR</code> (and slightly softer to <code>BL</code>/<code>BR</code>) while keeping voices anchored up front; on any non-Atmos mix with silent heights, it feeds conservative overhead ambience (<code>0.42</code> gain) into <code>TFL</code>/<code>TFR</code> and blends surround + ambience into <code>TBL</code>/<code>TBR</code>.</li>
+  <li><strong>Neural Height (<code>neural_height</code>):</strong> Uses the same dialogue-subtracted, decorrelated ambience extraction pipeline as <strong>DTS Height Upmix</strong>, but drives overhead height channels hotter (<code>0.50</code> gain vs. <code>0.42</code>, roughly <code>+1.5 dB</code> more overhead presence) for a more enveloping overhead dome on non-Atmos <code>5.1</code>/<code>7.1</code> mixes.</li>
+</ul>
+
+<h3>Quick Decision Guide</h3>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">What You Are Playing</th>
+        <th scope="col">Recommended Mode</th>
+        <th scope="col">Why</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Critical listening, stereo music, or purist cinema</strong></td>
+        <td><code>Native</code></td>
+        <td>Preserves exact mixing-engineer intent with zero synthetic ambience.</td>
+      </tr>
+      <tr>
+        <td><strong>Background music, parties, podcasts, or casual stereo</strong></td>
+        <td><code>All-Channel Stereo</code></td>
+        <td>Delivers even, full-bodied sound across every ear-level speaker so listeners near the rear hear the complete mix.</td>
+      </tr>
+      <tr>
+        <td><strong>Stereo TV, YouTube, or subtle <code>5.1</code> / <code>7.1</code> movie expansion</strong></td>
+        <td><code>DTS Height Upmix</code></td>
+        <td>Adds natural surround and overhead ambience without pulling dialogue away from the screen or sounding over-processed.</td>
+      </tr>
+      <tr>
+        <td><strong>Action movies or games on non-Atmos <code>5.1</code> / <code>7.1</code> tracks</strong></td>
+        <td><code>Neural Height</code></td>
+        <td>Stronger overhead lift when <code>DTS Height Upmix</code> feels too subtle on your height speakers.</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="callout callout-info">
+  <p class="callout-title">HDMI Bitstream &amp; 7.1 LPCM Behavior</p>
+  <p>
+    <strong>HDMI Bitstream bypasses AVR upmixing:</strong> When <strong>HDMI Output Mode</strong> routes a track as IEC 61937 bitstream (<code>Auto</code> for Atmos/DTS:X or <code>Prefer Bitstream</code>), <code>spatialfin-avr</code> passes the compressed stream straight through, so your soundbar or AV receiver's own surround/upmix mode handles it instead.
+  </p>
+  <p>
+    <strong>7.1 HDMI LPCM has no discrete height PCM channels:</strong> Over 8-channel HDMI LPCM (<code>FL, FR, FC, LFE, SL, SR, BL, BR</code>), <code>DTS Height Upmix</code> and <code>Neural Height</code> still upmix stereo (<code>2.0</code>) sources into surrounds identically, while their overhead height output (<code>TFL/TFR/TBL/TBR</code>) only applies in rooms with discrete height speakers configured (such as multi-channel DAC, SendSpin, or ESP32 height speakers). Because height gain is the only difference between them, both modes sound identical on an 8-channel-only HDMI LPCM output.
+  </p>
+</div>
+
 <h2>Room &amp; Lip-Sync Calibration</h2>
 <ul>
   <li><strong>Auto Speaker Level-Matching:</strong> From Room Calibration on Phone/Beam or Galaxy XR, tap <strong>Start Auto Level-Match</strong> while seated at your main listening position. SpatialFin measures ambient room noise, plays <code>500 Hz – 2 kHz</code> band-limited LR4 pink noise across each configured non-LFE speaker (skipping <code>LFE*</code> subwoofers explicitly), checks SNR (<code>&ge; 15 dB</code>) and mic headroom, and proposes cut-only <code>trim_db</code> offsets (<code>[-12.0, 0.0] dB</code>) with one-tap <strong>Apply Trims</strong> and <strong>Revert</strong>.</li>
