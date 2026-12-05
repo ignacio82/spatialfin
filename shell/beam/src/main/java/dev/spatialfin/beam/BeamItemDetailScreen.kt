@@ -223,7 +223,7 @@ fun BeamItemDetailScreen(
     val resolvedSubtitleStreamIndex = heroMetadata?.subtitleStreamIndex
 
     when {
-        state.isLoading || (currentItem == null && state.error == null) ->
+        (state.isLoading && currentItem == null) || (currentItem == null && state.error == null) ->
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(

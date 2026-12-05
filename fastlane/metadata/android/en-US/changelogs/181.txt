@@ -1,0 +1,4 @@
+Episode browsing & watched status clarity:
+- Watched episodes in the inline season strip on episode and show pages now stand out clearly with a high-contrast Watched pill, dimmed thumbnail, completion bar, and muted title.
+- Updated the "Now viewing" badge icon so checkmarks exclusively indicate watched status.
+- Added live realtime sync so watched status updates immediately on phone, foldable, and tablet episode strips after playback.

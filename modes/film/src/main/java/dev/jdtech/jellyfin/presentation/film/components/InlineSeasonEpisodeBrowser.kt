@@ -1,5 +1,6 @@
 package dev.jdtech.jellyfin.presentation.film.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -44,11 +47,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.jdtech.jellyfin.core.R as CoreR
+import dev.jdtech.jellyfin.core.presentation.components.FloatingProgressBar
 import dev.jdtech.jellyfin.film.domain.SeriesBrowserState
 import dev.jdtech.jellyfin.film.domain.initialScrollIndexFor
 import dev.jdtech.jellyfin.models.SpatialFinEpisode
@@ -359,6 +364,38 @@ fun InlineSeasonEpisodeBrowser(
     }
 }
 
+val WATCHED_EPISODE_ACCENT_COLOR = Color(0xFF6EE4C5)
+
+@Composable
+fun WatchedEpisodePill(modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(99.dp),
+        color = Color(0xDF101620),
+        contentColor = Color.White,
+        border = BorderStroke(1.dp, WATCHED_EPISODE_ACCENT_COLOR.copy(alpha = 0.5f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = null,
+                tint = WATCHED_EPISODE_ACCENT_COLOR,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = stringResource(CoreR.string.watched),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
 @Composable
 private fun InlineEpisodeCard(
     episode: SpatialFinEpisode,
@@ -369,6 +406,7 @@ private fun InlineEpisodeCard(
 ) {
     val shape = MaterialTheme.shapes.small
     val isDownloaded = episode.isDownloaded()
+    val isPlayed = episode.played
     val borderColor =
         when {
             selectionMode && isSelected -> MaterialTheme.colorScheme.primary
@@ -394,15 +432,34 @@ private fun InlineEpisodeCard(
                     ),
         ) {
             ItemPoster(item = episode, direction = Direction.HORIZONTAL)
+            if (isPlayed) {
+                Box(
+                    modifier =
+                        Modifier.matchParentSize()
+                            .background(Color.Black.copy(alpha = 0.36f)),
+                )
+                if (episode.playbackPositionTicks == 0L) {
+                    FloatingProgressBar(
+                        progress = 1f,
+                        modifier =
+                            Modifier.align(Alignment.BottomCenter)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .fillMaxWidth(),
+                        trackColor = Color.Transparent,
+                        progressColor = WATCHED_EPISODE_ACCENT_COLOR.copy(alpha = 0.9f),
+                    )
+                }
+            }
             Row(
                 modifier = Modifier.align(Alignment.TopEnd).padding(MaterialTheme.spacings.small),
                 horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.small),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 when {
                     isDownloaded -> DownloadedBadge()
                     episode.isDownloading() -> DownloadingBadge()
                 }
-                if (episode.played) PlayedBadge()
+                if (isPlayed) WatchedEpisodePill()
             }
             if (selectionMode && !isDownloaded) {
                 Surface(
@@ -428,9 +485,9 @@ private fun InlineEpisodeCard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
+                            imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = null,
-                            modifier = Modifier.height(12.dp),
+                            modifier = Modifier.size(13.dp),
                         )
                         Text(
                             text = stringResource(CoreR.string.now_viewing),
@@ -442,10 +499,14 @@ private fun InlineEpisodeCard(
             }
         }
         Spacer(Modifier.height(MaterialTheme.spacings.extraSmall))
+        val dimWatchedText = isPlayed && !isHighlighted
         Text(
             text = "E${episode.indexNumber} · ${episode.name}",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
+            color =
+                if (dimWatchedText) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -458,14 +519,19 @@ private fun InlineEpisodeCard(
         Text(
             text = subtitle,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color =
+                if (dimWatchedText) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
         if (episode.overview.isNotBlank()) {
             Text(
                 text = episode.overview,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                color =
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                        alpha = if (dimWatchedText) 0.62f else 0.85f,
+                    ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

@@ -1,0 +1,2 @@
+SpatialFin for Wear OS 2.7.80:
+- Maintenance and compatibility update aligned with SpatialFin 2.7.80 episode watched-indicator and live sync improvements.

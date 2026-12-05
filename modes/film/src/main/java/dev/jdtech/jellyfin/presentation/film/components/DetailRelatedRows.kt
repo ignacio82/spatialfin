@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -23,11 +24,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.jdtech.jellyfin.core.R as CoreR
+import dev.jdtech.jellyfin.core.presentation.components.FloatingProgressBar
 import dev.jdtech.jellyfin.film.domain.initialScrollIndexFor
 import dev.jdtech.jellyfin.models.SpatialFinEpisode
 import dev.jdtech.jellyfin.models.SpatialFinItem
@@ -108,6 +111,7 @@ private fun SeasonEpisodeCard(
     onClick: () -> Unit,
 ) {
     val shape = MaterialTheme.shapes.small
+    val isPlayed = episode.played
     Column(
         modifier = Modifier
             .width(280.dp)
@@ -123,15 +127,34 @@ private fun SeasonEpisodeCard(
                 ),
         ) {
             ItemPoster(item = episode, direction = Direction.HORIZONTAL)
+            if (isPlayed) {
+                Box(
+                    modifier =
+                        Modifier.matchParentSize()
+                            .background(Color.Black.copy(alpha = 0.36f)),
+                )
+                if (episode.playbackPositionTicks == 0L) {
+                    FloatingProgressBar(
+                        progress = 1f,
+                        modifier =
+                            Modifier.align(Alignment.BottomCenter)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .fillMaxWidth(),
+                        trackColor = Color.Transparent,
+                        progressColor = WATCHED_EPISODE_ACCENT_COLOR.copy(alpha = 0.9f),
+                    )
+                }
+            }
             Row(
                 modifier = Modifier.align(Alignment.TopEnd).padding(MaterialTheme.spacings.small),
                 horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.small),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 when {
                     episode.isDownloaded() -> DownloadedBadge()
                     episode.isDownloading() -> DownloadingBadge()
                 }
-                if (episode.played) PlayedBadge()
+                if (isPlayed) WatchedEpisodePill()
             }
             if (isCurrent) {
                 NowViewingTag(
@@ -140,16 +163,22 @@ private fun SeasonEpisodeCard(
             }
         }
         Spacer(Modifier.height(MaterialTheme.spacings.extraSmall))
+        val dimWatchedText = isPlayed && !isCurrent
         Text(
             text = episode.name,
             style = MaterialTheme.typography.titleSmall,
+            color =
+                if (dimWatchedText) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = episodeSubtitle(episode),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color =
+                if (dimWatchedText) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
     }

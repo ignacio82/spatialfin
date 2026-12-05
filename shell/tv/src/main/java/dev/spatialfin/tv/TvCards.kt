@@ -602,6 +602,7 @@ internal fun TvEpisodeCard(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val cardShape = RoundedCornerShape(TV_RADIUS_CARD)
+    val isPlayed = episode.played
     val runtime = tvRuntimeLabel(episode.runtimeTicks)
     val fraction = buildPlaybackFraction(episode)
     val episodeNumber = tvEpisodeLabel(episode)
@@ -635,23 +636,49 @@ internal fun TvEpisodeCard(
                 } else {
                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant))
                 }
+                if (isPlayed) {
+                    Box(
+                        modifier =
+                            Modifier.fillMaxSize()
+                                .background(Color.Black.copy(alpha = if (isFocused) 0.14f else 0.42f)),
+                    )
+                }
                 TvEpisodeStillOverlay(episode, isFocused, showInlineDetails = false)
-                fraction?.let {
+                if (isPlayed) {
+                    TvEpisodeWatchedCheckBadge(
+                        modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                    )
+                }
+                if (fraction != null) {
                     FloatingProgressBar(
-                        progress = it,
+                        progress = fraction,
                         modifier =
                             Modifier.fillMaxWidth()
                                 .padding(horizontal = 10.dp, vertical = 10.dp)
                                 .align(Alignment.BottomCenter),
                         progressColor = MaterialTheme.colorScheme.primary,
                     )
+                } else if (isPlayed) {
+                    FloatingProgressBar(
+                        progress = 1f,
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 10.dp)
+                                .align(Alignment.BottomCenter),
+                        trackColor = Color.Transparent,
+                        progressColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.85f),
+                    )
                 }
             }
         }
+        val dimWatchedText = isPlayed && !isCurrent && !isFocused
         val titleColor by
             animateColorAsState(
-                if (isFocused) MaterialTheme.colorScheme.onSurface
-                else MaterialTheme.colorScheme.onSurfaceVariant,
+                when {
+                    isFocused -> MaterialTheme.colorScheme.onSurface
+                    dimWatchedText -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 androidx.compose.animation.core.tween(120),
                 label = "tvEpisodeTitle",
             )
@@ -669,29 +696,32 @@ internal fun TvEpisodeCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (isCurrent) TvNowViewingPill() else TvEpisodeWatchStatusPill(played = episode.played)
+            if (isCurrent) TvNowViewingPill() else TvEpisodeWatchStatusPill(played = isPlayed)
         }
         Row(
             modifier = Modifier.padding(top = 4.dp).fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val metaColor =
+                if (dimWatchedText) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f)
+                else MaterialTheme.colorScheme.onSurfaceVariant
             Text(
                 text = episodeNumber,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = metaColor,
                 maxLines = 1,
             )
             runtime?.let {
                 Text(
                     "•",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    color = metaColor.copy(alpha = 0.8f),
                 )
                 Text(
                     it,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = metaColor,
                 )
             }
         }
@@ -699,12 +729,36 @@ internal fun TvEpisodeCard(
             Text(
                 text = episode.overview,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                color =
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                        alpha = if (dimWatchedText) 0.58f else 0.8f,
+                    ),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 3.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun TvEpisodeWatchedCheckBadge(modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(999.dp)
+    Box(
+        modifier =
+            modifier
+                .size(28.dp)
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.tertiary)
+                .border(1.5.dp, Color(0xCC06111B), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.CheckCircle,
+            contentDescription = stringResource(CoreR.string.watched),
+            tint = MaterialTheme.colorScheme.onTertiary,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
@@ -727,18 +781,20 @@ private fun TvNowViewingPill() {
 private fun TvEpisodeWatchStatusPill(played: Boolean, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(999.dp)
     val containerColor =
-        if (played) MaterialTheme.colorScheme.primary.copy(alpha = 0.92f) else Color(0xCC0D1824)
-    val contentColor = if (played) MaterialTheme.colorScheme.onPrimary else Color(0xFFD7DEE8)
+        if (played) MaterialTheme.colorScheme.tertiaryContainer else Color(0xCC0D1824)
+    val contentColor =
+        if (played) MaterialTheme.colorScheme.onTertiaryContainer else Color(0xFFD7DEE8)
+    val iconTint =
+        if (played) MaterialTheme.colorScheme.tertiary else Color(0xFFD7DEE8)
+    val borderColor =
+        if (played) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+        else Color.White.copy(alpha = 0.18f)
     Row(
         modifier =
             modifier
                 .clip(shape)
                 .background(containerColor)
-                .border(
-                    1.dp,
-                    if (played) Color.Transparent else Color.White.copy(alpha = 0.18f),
-                    shape,
-                )
+                .border(1.dp, borderColor, shape)
                 .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -747,11 +803,11 @@ private fun TvEpisodeWatchStatusPill(played: Boolean, modifier: Modifier = Modif
             imageVector =
                 if (played) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
             contentDescription = null,
-            tint = contentColor,
+            tint = iconTint,
             modifier = Modifier.size(13.dp),
         )
         Text(
-            text = if (played) "Watched" else "Unwatched",
+            text = stringResource(if (played) CoreR.string.watched else CoreR.string.unwatched),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             color = contentColor,

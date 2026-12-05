@@ -22,6 +22,7 @@ import dev.jdtech.jellyfin.models.browsableItemKinds
 import dev.jdtech.jellyfin.models.isDownloaded
 import dev.jdtech.jellyfin.models.movieVersionGroupKey
 import dev.jdtech.jellyfin.models.versionOptionsFrom
+import dev.jdtech.jellyfin.repository.JellyfinRealtimeEvent
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import dev.jdtech.jellyfin.utils.BulkDownloadResult
@@ -29,10 +30,12 @@ import dev.jdtech.jellyfin.utils.Downloader
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -115,6 +118,32 @@ constructor(
                 _state.update { it.copy(seriesBrowser = browserState) }
             }
         }
+        observeRealtimeEvents()
+    }
+
+    @OptIn(FlowPreview::class)
+    private fun observeRealtimeEvents() {
+        viewModelScope.launch {
+            repository.observeRealtimeEvents()
+                .debounce(300)
+                .collect { event ->
+                    val current = _state.value
+                    val currentItem = current.item ?: return@collect
+                    val affectsSeasonStrip =
+                        current.seriesBrowser.activeEpisodes.any { event.affects(it.id) } ||
+                            current.seriesBrowser.selectedSeasonId?.let { event.affects(it) } == true
+                    if (
+                        event.affects(currentItem.id) ||
+                            affectsSeasonStrip ||
+                            event is JellyfinRealtimeEvent.LibraryChanged
+                    ) {
+                        if (currentItem is SpatialFinEpisode) {
+                            seriesSeasonBrowser.invalidateSeason(current.seriesBrowser.selectedSeasonId)
+                        }
+                        load(currentItem.id)
+                    }
+                }
+        }
     }
 
     fun load(itemId: UUID) {
@@ -132,7 +161,7 @@ constructor(
                     isLoading = true,
                 )
         } else {
-            _state.update { it.copy(isLoading = true, error = null) }
+            _state.update { it.copy(error = null) }
         }
 
         loadJob =

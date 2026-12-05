@@ -11,16 +11,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -28,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -40,6 +36,8 @@ import dev.jdtech.jellyfin.core.presentation.components.FloatingProgressBar
 import dev.jdtech.jellyfin.film.domain.initialScrollIndexFor
 import dev.jdtech.jellyfin.models.SpatialFinEpisode
 import dev.jdtech.jellyfin.models.SpatialFinItem
+import dev.jdtech.jellyfin.presentation.film.components.WATCHED_EPISODE_ACCENT_COLOR
+import dev.jdtech.jellyfin.presentation.film.components.WatchedEpisodePill
 import dev.jdtech.jellyfin.presentation.film.components.moreFromSeasonTitle
 
 /**
@@ -91,6 +89,7 @@ private fun BeamSeasonEpisodeCard(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
+    val isPlayed = episode.played
     Column(
         modifier = Modifier.width(196.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -116,7 +115,15 @@ private fun BeamSeasonEpisodeCard(
                     contentScale = ContentScale.Crop,
                 )
             }
-            buildPlaybackFraction(episode)?.let { progress ->
+            if (isPlayed) {
+                Box(
+                    modifier =
+                        Modifier.fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.36f)),
+                )
+            }
+            val progress = buildPlaybackFraction(episode)
+            if (progress != null) {
                 FloatingProgressBar(
                     progress = progress,
                     modifier = Modifier
@@ -125,24 +132,21 @@ private fun BeamSeasonEpisodeCard(
                         .align(Alignment.BottomCenter),
                     progressColor = MaterialTheme.colorScheme.primary,
                 )
-            }
-            if (episode.played) {
-                Box(
+            } else if (isPlayed) {
+                FloatingProgressBar(
+                    progress = 1f,
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .align(Alignment.BottomCenter),
+                    trackColor = Color.Transparent,
+                    progressColor = WATCHED_EPISODE_ACCENT_COLOR.copy(alpha = 0.9f),
+                )
+            }
+            if (isPlayed) {
+                WatchedEpisodePill(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
+                )
             }
             if (isCurrent) {
                 Surface(
@@ -160,10 +164,14 @@ private fun BeamSeasonEpisodeCard(
                 }
             }
         }
+        val dimWatchedText = isPlayed && !isCurrent
         Text(
             text = episode.name,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
+            color =
+                if (dimWatchedText) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -173,7 +181,9 @@ private fun BeamSeasonEpisodeCard(
                 formatRuntime(episode.runtimeTicks),
             ).joinToString(" · "),
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color =
+                if (dimWatchedText) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
     }
