@@ -155,6 +155,7 @@ import java.util.UUID
 class TvPlayerActivity : AppCompatActivity() {
     @javax.inject.Inject lateinit var serverDatabase: dev.jdtech.jellyfin.database.ServerDatabaseDao
     @javax.inject.Inject lateinit var contentKeyManager: dev.jdtech.jellyfin.security.ContentKeyManager
+    @javax.inject.Inject lateinit var usbObjectReader: dev.jdtech.jellyfin.usb.UsbObjectReader
     @javax.inject.Inject lateinit var appLockObserver: dev.spatialfin.unified.applock.AppLockObserver
     companion object {
         private const val EXTRA_ITEM_ID = "itemId"
@@ -730,6 +731,7 @@ class TvPlayerActivity : AppCompatActivity() {
                 ),
                 contentKeyManager = contentKeyManager,
                 database = serverDatabase,
+                usbObjectReader = usbObjectReader,
             )
         val mediaSourceFactory =
             dev.jdtech.jellyfin.player.core.extractor.mkv.SideloadedSubtitleMediaSourceFactory(

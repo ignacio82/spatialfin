@@ -497,6 +497,14 @@ private fun SettingsScreenLayout(
             }
         }
     }
+    val hasSecurityPreferences = remember(state.preferenceGroups) {
+        state.preferenceGroups.any { group ->
+            group.preferences.any { pref ->
+                pref.nameStringResource == SettingsR.string.settings_usb_encrypted_storage_title ||
+                    pref.nameStringResource == SettingsR.string.settings_content_encryption_title
+            }
+        }
+    }
     val safePadding = rememberSafePadding()
     val contentPadding =
         PaddingValues(
@@ -596,6 +604,13 @@ private fun SettingsScreenLayout(
                 if (hasSubtitlePreferences && appPreferences != null && searchQuery.isBlank()) {
                     item {
                         LocalSubtitlePreviewCard.current?.invoke(Modifier.widthIn(max = 860.dp))
+                    }
+                }
+                if (hasSecurityPreferences && searchQuery.isBlank()) {
+                    item {
+                        dev.jdtech.jellyfin.presentation.settings.components.UsbEncryptedStorageSettingsCard(
+                            modifier = Modifier.widthIn(max = 860.dp),
+                        )
                     }
                 }
                 items(filteredGroups) { group ->

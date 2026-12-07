@@ -98,6 +98,7 @@ class MultitaskPlayerActivity : AppCompatActivity() {
 
     @Inject lateinit var preloadCoordinator: PlaybackPreloadCoordinator
     @Inject lateinit var contentKeyManager: dev.jdtech.jellyfin.security.ContentKeyManager
+    @Inject lateinit var usbObjectReader: dev.jdtech.jellyfin.usb.UsbObjectReader
     @Inject lateinit var serverDatabase: dev.jdtech.jellyfin.database.ServerDatabaseDao
     @Inject lateinit var appLockObserver: dev.spatialfin.unified.applock.AppLockObserver
 
@@ -277,6 +278,7 @@ class MultitaskPlayerActivity : AppCompatActivity() {
                 ),
                 contentKeyManager = contentKeyManager,
                 database = serverDatabase,
+                usbObjectReader = usbObjectReader,
             )
         val mediaSourceFactory =
             dev.jdtech.jellyfin.player.core.extractor.mkv.SideloadedSubtitleMediaSourceFactory(

@@ -78,6 +78,7 @@ class XrPlayerSessionCoordinator @Inject constructor(
         val deathRecipient: IBinder.DeathRecipient,
         val pid: Int,
         var permissionPromptPending: Boolean = false,
+        var usbReaderSession: dev.jdtech.jellyfin.usb.UsbReaderBinderSession? = null,
     )
 
     private val lock = Any()
@@ -218,11 +219,15 @@ class XrPlayerSessionCoordinator @Inject constructor(
 
     fun unregisterSession(clientToken: IBinder, isFinishing: Boolean): Boolean {
         if (!appPreferences.isMainProcess) return false
-        val shouldScheduleGraceLock = synchronized(lock) {
+        val removedReg = synchronized(lock) {
             val removed = activeClients.remove(clientToken)
             if (removed != null) {
                 runCatching { removed.token.unlinkToDeath(removed.deathRecipient, 0) }
             }
+            removed
+        }
+        removedReg?.usbReaderSession?.closeAllHandles()
+        val shouldScheduleGraceLock = synchronized(lock) {
             activeClients.isEmpty() && startedMainActivities.isEmpty()
         }
         return if (shouldScheduleGraceLock) {
@@ -297,10 +302,50 @@ class XrPlayerSessionCoordinator @Inject constructor(
         }
     }
 
+    fun getOrCreateUsbReaderBinder(
+        clientToken: IBinder,
+        usbVolumeManager: dev.jdtech.jellyfin.usb.UsbVolumeManager,
+        appLockObserver: dev.spatialfin.unified.applock.AppLockObserver,
+    ): IBinder? {
+        if (!appPreferences.isMainProcess) return null
+        val lockManager = appLockManager.get()
+        lockManager.refreshState()
+        if (lockManager.lockState.value == AppLockManager.LockState.LOCKED) return null
+        return synchronized(lock) {
+            val reg = activeClients[clientToken] ?: return@synchronized null
+            reg.usbReaderSession ?: dev.jdtech.jellyfin.usb.UsbReaderBinderSession(
+                usbVolumeManager = usbVolumeManager,
+                appLockObserver = appLockObserver,
+                isClientTokenActive = { synchronized(lock) { activeClients.containsKey(clientToken) } },
+            ).also { reg.usbReaderSession = it }
+        }
+    }
+
+    fun notifyUsbDetached(volumeId: UUID) {
+        if (!appPreferences.isMainProcess) return
+        val snapshot = synchronized(lock) { activeClients.values.toList() }
+        for (reg in snapshot) {
+            reg.usbReaderSession?.closeAllHandles()
+            val data = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(DESCRIPTOR_CLIENT)
+                data.writeString(volumeId.toString())
+                reg.token.transact(TX_CLIENT_USB_DETACHED, data, null, IBinder.FLAG_ONEWAY)
+            } catch (t: Throwable) {
+                Timber.d(t, "Failed to push TX_CLIENT_USB_DETACHED to :xrplayer client")
+            } finally {
+                data.recycle()
+            }
+        }
+    }
+
     fun forceCloseAllXrClients(expectedEpoch: Long) {
         if (!appPreferences.isMainProcess) return
         val snapshot = synchronized(lock) { activeClients.values.toList() }
         if (snapshot.isEmpty()) return
+        for (reg in snapshot) {
+            reg.usbReaderSession?.closeAllHandles()
+        }
         val targetTokens = snapshot.map { it.token }.toSet()
         val targetPids = snapshot.map { it.pid }.filter { it > 0 && it != Process.myPid() }.toSet()
         for (reg in snapshot) {
@@ -471,9 +516,11 @@ class XrPlayerSessionCoordinator @Inject constructor(
         internal const val TX_SET_PLAYER_MAX_BITRATE = IBinder.FIRST_CALL_TRANSACTION + 8
         internal const val TX_RECORD_VOICE_TELEMETRY = IBinder.FIRST_CALL_TRANSACTION + 9
         internal const val TX_REPORT_STOP_AND_HYGIENE = IBinder.FIRST_CALL_TRANSACTION + 10
+        internal const val TX_GET_USB_READER_BINDER = IBinder.FIRST_CALL_TRANSACTION + 11
 
         internal const val TX_CLIENT_SESSION_UPDATED = IBinder.FIRST_CALL_TRANSACTION + 100
         internal const val TX_CLIENT_FORCE_CLOSE = IBinder.FIRST_CALL_TRANSACTION + 101
+        internal const val TX_CLIENT_USB_DETACHED = IBinder.FIRST_CALL_TRANSACTION + 102
 
         internal const val DEK_STATUS_LOCKED_REJECTED = 0
         internal const val DEK_STATUS_GRANTED = 1
@@ -493,6 +540,29 @@ class XrPlayerSessionService : Service() {
 
     @Inject
     lateinit var coordinator: XrPlayerSessionCoordinator
+
+    @Inject
+    lateinit var usbVolumeManager: dagger.Lazy<dev.jdtech.jellyfin.usb.UsbVolumeManager>
+
+    @Inject
+    lateinit var appLockObserver: dev.spatialfin.unified.applock.AppLockObserver
+
+    private var usbDetachRelayJob: Job? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        usbDetachRelayJob = CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+            usbVolumeManager.get().observeDetachEvents().collect { volumeId ->
+                coordinator.notifyUsbDetached(volumeId)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        usbDetachRelayJob?.cancel()
+        usbDetachRelayJob = null
+        super.onDestroy()
+    }
 
     private val binder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
@@ -683,6 +753,18 @@ class XrPlayerSessionService : Service() {
                     reply?.writeNoException()
                     true
                 }
+                XrPlayerSessionCoordinator.TX_GET_USB_READER_BINDER -> {
+                    data.enforceInterface(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
+                    val token = data.readStrongBinder()
+                    val usbBinder = coordinator.getOrCreateUsbReaderBinder(
+                        clientToken = token,
+                        usbVolumeManager = usbVolumeManager.get(),
+                        appLockObserver = appLockObserver,
+                    )
+                    reply?.writeNoException()
+                    reply?.writeStrongBinder(usbBinder)
+                    true
+                }
                 else -> super.onTransact(code, data, reply, flags)
             }
         }
@@ -738,6 +820,38 @@ object XrPlayerSessionClient {
     @Volatile
     private var shadowPlayerMaxBitrate: Long? = null
 
+    @Volatile
+    private var ipcUsbObjectReader: dev.jdtech.jellyfin.usb.IpcUsbObjectReader? = null
+
+    fun attachIpcUsbObjectReader(reader: dev.jdtech.jellyfin.usb.IpcUsbObjectReader) {
+        ipcUsbObjectReader = reader
+        val binder = activeBinder
+        val token = activeClientToken
+        if (binder != null && binder.isBinderAlive && token != null) {
+            bindExecutor.execute { refreshUsbReaderBinder(binder, token) }
+        }
+    }
+
+    private fun refreshUsbReaderBinder(service: IBinder, token: IBinder) {
+        val reader = ipcUsbObjectReader ?: return
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        try {
+            data.writeInterfaceToken(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
+            data.writeStrongBinder(token)
+            service.transact(XrPlayerSessionCoordinator.TX_GET_USB_READER_BINDER, data, reply, 0)
+            reply.readException()
+            val usbBinder = reply.readStrongBinder()
+            reader.attachRemoteBinder(usbBinder)
+        } catch (t: Throwable) {
+            Timber.w(t, "XrPlayerSessionClient: refreshUsbReaderBinder failed")
+            reader.attachRemoteBinder(null)
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
     fun installMainProcessCoordinator(coordinator: XrPlayerSessionCoordinator) {
         mainProcessCoordinator = coordinator
     }
@@ -780,6 +894,9 @@ object XrPlayerSessionClient {
         if (existing != null && existing.isBinderAlive && existingToken != null) {
             bindExecutor.execute {
                 val res = performRegister(existing, existingToken)
+                if (res is RegisterSessionResult.Registered) {
+                    refreshUsbReaderBinder(existing, existingToken)
+                }
                 flushPendingQueue(existing)
                 callbacks.onRegistered(res)
             }
@@ -801,23 +918,29 @@ object XrPlayerSessionClient {
                 activeBinder = service
                 latch.countDown()
                 val res = performRegister(service, token)
+                if (res is RegisterSessionResult.Registered) {
+                    refreshUsbReaderBinder(service, token)
+                }
                 flushPendingQueue(service)
                 callbacks.onRegistered(res)
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
                 activeBinder = null
+                ipcUsbObjectReader?.attachRemoteBinder(null)
                 callbacks.onBindFailed("service_disconnected")
             }
 
             override fun onBindingDied(name: ComponentName?) {
                 activeBinder = null
+                ipcUsbObjectReader?.attachRemoteBinder(null)
                 latch.countDown()
                 callbacks.onBindFailed("binding_died")
             }
 
             override fun onNullBinding(name: ComponentName?) {
                 activeBinder = null
+                ipcUsbObjectReader?.attachRemoteBinder(null)
                 latch.countDown()
                 callbacks.onBindFailed("null_binding")
             }
@@ -913,6 +1036,7 @@ object XrPlayerSessionClient {
             }
         }
         val conn = activeConnection
+        ipcUsbObjectReader?.attachRemoteBinder(null)
         activeBinder = null
         activeConnection = null
         activeClientToken = null
@@ -1223,6 +1347,14 @@ object XrPlayerSessionClient {
                     XrPlayerSessionCoordinator.TX_CLIENT_FORCE_CLOSE -> {
                         data.enforceInterface(XrPlayerSessionCoordinator.DESCRIPTOR_CLIENT)
                         callbacks.onForceClose()
+                        true
+                    }
+                    XrPlayerSessionCoordinator.TX_CLIENT_USB_DETACHED -> {
+                        data.enforceInterface(XrPlayerSessionCoordinator.DESCRIPTOR_CLIENT)
+                        val volumeIdStr = data.readString().orEmpty()
+                        runCatching { UUID.fromString(volumeIdStr) }.getOrNull()?.let { volId ->
+                            ipcUsbObjectReader?.notifyDetachedFromMain(volId)
+                        }
                         true
                     }
                     else -> super.onTransact(code, data, reply, flags)

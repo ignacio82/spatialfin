@@ -304,6 +304,10 @@ class AppPreferences(
 
     val contentEncryptionEnabled = Preference("pref_content_encryption_enabled", false)
 
+    // Encrypted USB-C external storage
+    val usbEncryptedStorageEnabled = Preference("pref_usb_encrypted_storage_enabled", true)
+    val usbAutoOpenDownloadsOnAttach = Preference("pref_usb_auto_open_downloads_on_attach", false)
+
     // Logging
     val loggingEnabled = Preference("pref_logging_enabled", false)
 

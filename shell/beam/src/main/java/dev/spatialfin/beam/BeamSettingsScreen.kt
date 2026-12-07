@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,12 +16,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
@@ -32,6 +36,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -158,8 +164,8 @@ internal val BEAM_SETTINGS_CATEGORIES = listOf(
     BeamSettingsCategoryDef(
         "security",
         "Security",
-        "App lock, biometrics, encryption",
-        "security lock pin biometric encrypt password",
+        "App lock, encryption, USB-C vault",
+        "security lock pin biometric encrypt password usb thumb drive quantum storage",
     ),
     BeamSettingsCategoryDef(
         "seerr",
@@ -952,6 +958,23 @@ fun BeamSettingsScreen(
                         ),
                         appPreferences = appPreferences,
                     )
+                    BeamPreferenceRow(
+                        preference = PreferenceSwitch(
+                            nameStringResource = SettingsR.string.settings_usb_encrypted_storage_title,
+                            descriptionStringRes = SettingsR.string.settings_usb_encrypted_storage_summary,
+                            backendPreference = appPreferences.usbEncryptedStorageEnabled,
+                        ),
+                        appPreferences = appPreferences,
+                    )
+                    BeamPreferenceRow(
+                        preference = PreferenceSwitch(
+                            nameStringResource = SettingsR.string.settings_usb_auto_open_downloads_title,
+                            descriptionStringRes = SettingsR.string.settings_usb_auto_open_downloads_summary,
+                            backendPreference = appPreferences.usbAutoOpenDownloadsOnAttach,
+                        ),
+                        appPreferences = appPreferences,
+                    )
+                    dev.jdtech.jellyfin.presentation.settings.components.UsbEncryptedStorageSettingsCard()
                 }
             }
         }
@@ -1626,7 +1649,7 @@ private fun BeamSettingSwitchRow(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
@@ -1634,6 +1657,7 @@ private fun BeamSettingSwitchRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BeamSettingChoiceRow(
     title: String,
@@ -1642,12 +1666,42 @@ private fun BeamSettingChoiceRow(
     onAction: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("$title: $value", style = MaterialTheme.typography.bodyLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("$title · $value", style = MaterialTheme.typography.bodyLarge)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             actions.forEach { action ->
-                Button(onClick = { onAction(action) }) {
-                    Text(action)
-                }
+                val selected = action.equals(value, ignoreCase = true)
+                FilterChip(
+                    selected = selected,
+                    onClick = { onAction(action) },
+                    label = {
+                        Text(
+                            text = action,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    },
+                    leadingIcon = if (selected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                )
             }
         }
     }

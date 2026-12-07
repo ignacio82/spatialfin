@@ -8,6 +8,7 @@ import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.PowerManager
 import android.util.Base64
 import androidx.core.app.NotificationCompat
 import androidx.hilt.work.HiltWorker
@@ -31,6 +32,13 @@ import dev.jdtech.jellyfin.security.ContentKeyManager
 import dev.jdtech.jellyfin.session.SessionActivationCoordinator
 import dev.jdtech.jellyfin.session.SessionMode
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
+import dev.jdtech.jellyfin.usb.UsbDetachedIOException
+import dev.jdtech.jellyfin.usb.UsbVolumeLockedIOException
+import dev.jdtech.jellyfin.usb.UsbVolumeManager
+import dev.jdtech.jellyfin.usb.UsbVolumeUri
+import dev.jdtech.jellyfin.usb.scsi.UsbDetachedException
+import dev.jdtech.jellyfin.usb.store.SlabFormatModels
+import dev.jdtech.jellyfin.usb.store.SlabObjectState
 import dev.spatialfin.unified.applock.AppLockManager
 import dev.spatialfin.unified.applock.AppLockObserver
 import java.io.File
@@ -62,6 +70,7 @@ constructor(
     private val sessionActivationCoordinator: SessionActivationCoordinator,
     private val appLockObserver: AppLockObserver,
     private val activeDownloadRegistry: ActiveDownloadRegistry,
+    private val usbVolumeManager: UsbVolumeManager,
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result =
@@ -69,8 +78,10 @@ constructor(
             val taskId = params.inputData.getString(KEY_TASK_ID) ?: return@withContext Result.failure()
             val task = database.getDownloadTaskById(taskId) ?: return@withContext Result.failure()
 
+            val isUsbTask = !task.storageVolumeId.isNullOrBlank() || UsbVolumeUri.isUsbUri(task.finalPath)
             val encryptPrimary =
-                task.kind == DownloadTaskKind.PRIMARY &&
+                !isUsbTask &&
+                    task.kind == DownloadTaskKind.PRIMARY &&
                     appPreferences.getValue(appPreferences.contentEncryptionEnabled)
             val stagingFile = resolveStagingFile(task, encryptPrimary)
 
@@ -124,6 +135,17 @@ constructor(
                 Timber.w("Resumable worker paused before start (token mismatch or revoked) taskId=%s", taskId)
                 pauseTask(taskId, task, "Sign in required to resume download")
                 return@withContext Result.failure()
+            }
+
+            if (isUsbTask) {
+                return@withContext executeUsbDownload(
+                    taskId = taskId,
+                    task = task,
+                    activeServerId = activeServerId,
+                    activeUserId = activeUserId,
+                    activeToken = activeToken,
+                    expectedSessionEpoch = expectedSessionEpoch,
+                )
             }
 
             // Bootstrap Off-mode DEK once and verify DEK availability before setForeground / writes
@@ -839,6 +861,376 @@ constructor(
         return committed
     }
 
+    private suspend fun executeUsbDownload(
+        taskId: String,
+        task: DownloadTaskDto,
+        activeServerId: String,
+        activeUserId: UUID,
+        activeToken: String,
+        expectedSessionEpoch: Long,
+    ): Result {
+        val usbRef = UsbVolumeUri.parse(task.finalPath)
+        if (usbRef == null) {
+            markFailed(taskId, task.bytesDownloaded, task.totalBytes, task.eTag, task.lastModified, "Invalid USB destination")
+            return Result.failure()
+        }
+        val volumeId = usbRef.volumeId
+        val objectId = usbRef.objectId
+
+        if (!usbVolumeManager.isVolumeMounted(volumeId)) {
+            pauseTask(taskId, task, USB_DISCONNECTED_PAUSE_MESSAGE)
+            return Result.failure()
+        }
+        if (usbVolumeManager.hasActiveReaders()) {
+            pauseTask(taskId, task, USB_PLAYBACK_PAUSE_MESSAGE)
+            return Result.retry()
+        }
+
+        setForeground(createForegroundInfo(task.progress, taskId))
+
+        val networkRestriction = currentNetworkRestrictionMessage()
+        if (networkRestriction != null) {
+            pauseTask(taskId, task, networkRestriction)
+            return Result.retry()
+        }
+
+        val requestUrl = task.requestUrl
+        if (requestUrl.isBlank()) {
+            markFailed(taskId, task.bytesDownloaded, task.totalBytes, task.eTag, task.lastModified, "Missing download URL")
+            return Result.failure()
+        }
+
+        val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val wakeLock = powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SpatialFin:UsbDownload")
+            ?.apply { setReferenceCounted(false) }
+        wakeLock?.acquire(USB_WAKELOCK_TIMEOUT_MS)
+
+        val currentJob = coroutineContext.job
+        var activeCall: Call? = null
+        var registryHandle: ActiveDownloadRegistry.Handle? = null
+        val cancelRegistration = currentJob.invokeOnCompletion { cause ->
+            if (cause != null) {
+                runCatching { activeCall?.cancel() }
+            }
+        }
+
+        try {
+            val isTranscoded = task.requestUrl.contains("Static=false", ignoreCase = true)
+            val existingEntry = usbVolumeManager.getObjectEntry(volumeId, objectId)
+            if (existingEntry != null && existingEntry.state == SlabObjectState.COMMITTED) {
+                val committed = finalizeUsbRoomRows(
+                    taskId = taskId,
+                    task = task,
+                    totalBytes = existingEntry.logicalSizeBytes,
+                    eTag = task.eTag,
+                    lastModified = task.lastModified,
+                    expectedSessionEpoch = expectedSessionEpoch,
+                    activeServerId = activeServerId,
+                    activeUserId = activeUserId,
+                )
+                return if (committed) Result.success() else Result.failure()
+            }
+
+            val rawExistingBytes = if (isTranscoded) 0L else (existingEntry?.logicalSizeBytes ?: 0L)
+            val startOffset =
+                rawExistingBytes - (rawExistingBytes % SlabFormatModels.DATA_PAYLOAD_SIZE.toLong())
+
+            val totalKnown = task.totalBytes
+            if (totalKnown != null && totalKnown > 0L) {
+                val remaining = (totalKnown - startOffset).coerceAtLeast(0L)
+                val usableFree = usbVolumeManager.usableFreeBytes(volumeId)
+                if (usableFree < remaining) {
+                    val mbNeeded = remaining / 1_048_576L
+                    val mbAvailable = usableFree / 1_048_576L
+                    val message = "Not enough space on USB drive — need ${mbNeeded} MB, have ${mbAvailable} MB"
+                    markFailed(taskId, startOffset, task.totalBytes, task.eTag, task.lastModified, message)
+                    showLowStorageNotification(params.inputData.getString(KEY_ITEM_TITLE), mbNeeded, mbAvailable)
+                    return Result.failure()
+                }
+            }
+
+            val requestBuilder = Request.Builder().url(requestUrl)
+            requestBuilder.header("Authorization", """MediaBrowser Token="$activeToken"""")
+            requestBuilder.header("X-Emby-Token", activeToken)
+            if (startOffset > 0L && !isTranscoded) {
+                requestBuilder.header("Range", "bytes=$startOffset-")
+                task.eTag?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("If-Range", it) }
+                    ?: task.lastModified?.takeIf { it.isNotBlank() }?.let {
+                        requestBuilder.header("If-Range", it)
+                    }
+            }
+
+            val client = okHttpClient
+                .newBuilderWithSsrfGuard(UrlTargetPolicy.PUBLIC_OR_LAN)
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(120, TimeUnit.SECONDS)
+                .build()
+            val call = client.newCall(requestBuilder.build())
+            activeCall = call
+            val handle = ActiveDownloadRegistry.Handle(
+                taskId = taskId,
+                itemId = task.itemId,
+                serverId = activeServerId,
+                userId = activeUserId,
+                kind = task.kind.name,
+                call = call,
+                job = currentJob,
+            )
+            registryHandle = handle
+            activeDownloadRegistry.register(handle)
+
+            if (isLocked()) {
+                pauseTask(taskId, task, DEK_LOCKED_PAUSE_MESSAGE)
+                return Result.failure()
+            }
+            if (isStopped || !isSessionStillValid(expectedSessionEpoch, activeServerId, activeUserId)) {
+                pauseTask(taskId, task, "Download paused")
+                return Result.failure()
+            }
+
+            val response = try {
+                call.execute()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SafeUrlBlockedException) {
+                markFailed(taskId, startOffset, task.totalBytes, task.eTag, task.lastModified, "Blocked download URL")
+                return Result.failure()
+            } catch (e: IOException) {
+                if (isLocked()) {
+                    pauseTask(taskId, task, DEK_LOCKED_PAUSE_MESSAGE)
+                    return Result.failure()
+                }
+                if (isStopped || call.isCanceled() || !isSessionStillValid(expectedSessionEpoch, activeServerId, activeUserId)) {
+                    pauseTask(taskId, task, "Download paused")
+                    return Result.failure()
+                }
+                markFailed(taskId, startOffset, task.totalBytes, task.eTag, task.lastModified, e.message ?: "Download failed")
+                return Result.retry()
+            }
+
+            response.use { httpResponse ->
+                when {
+                    httpResponse.code == 416 -> {
+                        if (existingEntry != null && existingEntry.logicalSizeBytes > 0L) {
+                            usbVolumeManager.withSingleWriter(volumeId) { volume ->
+                                volume.finalizeObject(objectId, existingEntry.logicalSizeBytes)
+                            }
+                            val committed = finalizeUsbRoomRows(
+                                taskId = taskId,
+                                task = task,
+                                totalBytes = existingEntry.logicalSizeBytes,
+                                eTag = task.eTag,
+                                lastModified = task.lastModified,
+                                expectedSessionEpoch = expectedSessionEpoch,
+                                activeServerId = activeServerId,
+                                activeUserId = activeUserId,
+                            )
+                            return if (committed) Result.success() else Result.failure()
+                        }
+                        markFailed(taskId, startOffset, task.totalBytes, task.eTag, task.lastModified, "Range not satisfiable")
+                        return Result.failure()
+                    }
+                    httpResponse.code == 401 || httpResponse.code == 403 -> {
+                        markFailed(taskId, startOffset, task.totalBytes, task.eTag, task.lastModified, "HTTP ${httpResponse.code}")
+                        return Result.failure()
+                    }
+                    !httpResponse.isSuccessful -> {
+                        markFailed(taskId, startOffset, task.totalBytes, task.eTag, task.lastModified, "HTTP ${httpResponse.code}")
+                        return Result.retry()
+                    }
+                }
+
+                val append = startOffset > 0L && httpResponse.code == 206 && !isTranscoded
+                val effectiveStartOffset = if (append) startOffset else 0L
+                val responseBody = httpResponse.body
+                val responseContentLength = responseBody.contentLength().takeIf { it >= 0L }
+                val totalBytes = if (append) {
+                    responseContentLength?.plus(effectiveStartOffset) ?: task.totalBytes
+                } else {
+                    responseContentLength ?: task.totalBytes
+                }
+                val eTag = httpResponse.header("ETag") ?: task.eTag
+                val lastModified = httpResponse.header("Last-Modified") ?: task.lastModified
+
+                updateTask(
+                    taskId = taskId,
+                    bytesDownloaded = effectiveStartOffset,
+                    totalBytes = totalBytes,
+                    eTag = eTag,
+                    lastModified = lastModified,
+                    status = DownloadManager.STATUS_RUNNING,
+                    progress = progressFor(effectiveStartOffset, totalBytes),
+                    errorMessage = null,
+                )
+
+                val outcome = usbVolumeManager.withSingleWriter(volumeId) { volume ->
+                    val cur = volume.getObject(objectId)
+                    if (cur == null) {
+                        volume.openObjectForWrite(objectId)
+                    } else if (!append && cur.logicalSizeBytes > 0L) {
+                        volume.truncateInProgressObject(objectId)
+                    }
+                    UsbResumableDownloadWriter.streamToVolume(
+                        volume = volume,
+                        objectId = objectId,
+                        startOffsetBytes = effectiveStartOffset,
+                        inputStream = responseBody.byteStream(),
+                        shouldStop = {
+                            isStopped ||
+                                isLocked() ||
+                                !isSessionStillValid(expectedSessionEpoch, activeServerId, activeUserId)
+                        },
+                        shouldPauseForPlayback = { usbVolumeManager.hasActiveReaders() },
+                        onCheckpointCommitted = { committedBytes ->
+                            val prog = progressFor(committedBytes, totalBytes)
+                            updateTask(
+                                taskId = taskId,
+                                bytesDownloaded = committedBytes,
+                                totalBytes = totalBytes,
+                                eTag = eTag,
+                                lastModified = lastModified,
+                                status = DownloadManager.STATUS_RUNNING,
+                                progress = prog,
+                                errorMessage = null,
+                            )
+                            runCatching { setForeground(createForegroundInfo(prog, taskId)) }
+                        },
+                        onProgress = { writtenBytes ->
+                            val prog = progressFor(writtenBytes, totalBytes)
+                            updateTask(
+                                taskId = taskId,
+                                bytesDownloaded = writtenBytes,
+                                totalBytes = totalBytes,
+                                eTag = eTag,
+                                lastModified = lastModified,
+                                status = DownloadManager.STATUS_RUNNING,
+                                progress = prog,
+                                errorMessage = null,
+                            )
+                            runCatching { setForeground(createForegroundInfo(prog, taskId)) }
+                        },
+                    )
+                }
+
+                return when (outcome) {
+                    is UsbResumableDownloadWriter.StreamOutcome.Completed -> {
+                        val committed = finalizeUsbRoomRows(
+                            taskId = taskId,
+                            task = task,
+                            totalBytes = outcome.totalBytesWritten,
+                            eTag = eTag,
+                            lastModified = lastModified,
+                            expectedSessionEpoch = expectedSessionEpoch,
+                            activeServerId = activeServerId,
+                            activeUserId = activeUserId,
+                        )
+                        if (committed) Result.success() else Result.failure()
+                    }
+                    is UsbResumableDownloadWriter.StreamOutcome.PausedForPlayback -> {
+                        updateTask(
+                            taskId = taskId,
+                            bytesDownloaded = outcome.checkpointedBytes,
+                            totalBytes = totalBytes,
+                            eTag = eTag,
+                            lastModified = lastModified,
+                            status = DownloadManager.STATUS_PAUSED,
+                            progress = progressFor(outcome.checkpointedBytes, totalBytes),
+                            errorMessage = USB_PLAYBACK_PAUSE_MESSAGE,
+                        )
+                        Result.retry()
+                    }
+                    is UsbResumableDownloadWriter.StreamOutcome.Cancelled -> {
+                        val reason = if (isLocked()) DEK_LOCKED_PAUSE_MESSAGE else "Download paused"
+                        updateTask(
+                            taskId = taskId,
+                            bytesDownloaded = outcome.checkpointedBytes,
+                            totalBytes = totalBytes,
+                            eTag = eTag,
+                            lastModified = lastModified,
+                            status = DownloadManager.STATUS_PAUSED,
+                            progress = progressFor(outcome.checkpointedBytes, totalBytes),
+                            errorMessage = reason,
+                        )
+                        Result.failure()
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: UsbDetachedException) {
+            Timber.w(e, "USB download paused due to hardware detach taskId=%s", taskId)
+            pauseTask(taskId, database.getDownloadTaskById(taskId) ?: task, USB_DISCONNECTED_PAUSE_MESSAGE)
+            return Result.failure()
+        } catch (e: UsbDetachedIOException) {
+            Timber.w(e, "USB download paused due to volume detach taskId=%s", taskId)
+            pauseTask(taskId, database.getDownloadTaskById(taskId) ?: task, USB_DISCONNECTED_PAUSE_MESSAGE)
+            return Result.failure()
+        } catch (e: UsbVolumeLockedIOException) {
+            Timber.i("USB download paused due to App Lock taskId=%s", taskId)
+            pauseTask(taskId, database.getDownloadTaskById(taskId) ?: task, DEK_LOCKED_PAUSE_MESSAGE)
+            return Result.failure()
+        } catch (e: Exception) {
+            Timber.e(e, "USB download failed taskId=%s", taskId)
+            val latest = database.getDownloadTaskById(taskId) ?: task
+            markFailed(taskId, latest.bytesDownloaded, latest.totalBytes, latest.eTag, latest.lastModified, e.message ?: "USB download failed")
+            return if (runAttemptCount < MAX_AUTO_RETRIES) Result.retry() else Result.failure()
+        } finally {
+            cancelRegistration.dispose()
+            registryHandle?.let { activeDownloadRegistry.unregister(it) }
+            runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
+        }
+    }
+
+    private suspend fun finalizeUsbRoomRows(
+        taskId: String,
+        task: DownloadTaskDto,
+        totalBytes: Long,
+        eTag: String?,
+        lastModified: String?,
+        expectedSessionEpoch: Long,
+        activeServerId: String,
+        activeUserId: UUID,
+    ): Boolean {
+        val committed = activeDownloadRegistry.commitMutex.withLock {
+            if (isStopped || isLocked() || !isSessionStillValid(expectedSessionEpoch, activeServerId, activeUserId)) {
+                return@withLock false
+            }
+            val now = System.currentTimeMillis()
+            // Ensure task is STATUS_RUNNING so finalizeCompletedDownload's state guard succeeds
+            updateTask(
+                taskId = taskId,
+                bytesDownloaded = totalBytes,
+                totalBytes = totalBytes,
+                eTag = eTag,
+                lastModified = lastModified,
+                status = DownloadManager.STATUS_RUNNING,
+                progress = 99,
+                errorMessage = null,
+            )
+            val finalizedRow = database.finalizeCompletedDownload(
+                id = taskId,
+                bytesDownloaded = totalBytes,
+                totalBytes = totalBytes,
+                eTag = eTag,
+                lastModified = lastModified,
+                isEncrypted = true,
+                encryptionIv = null,
+                updatedAt = now,
+            )
+            if (!finalizedRow) return@withLock false
+            if (task.kind == DownloadTaskKind.PRIMARY) {
+                database.setSourcePath(task.sourceId, task.finalPath)
+                database.clearSourceDownloadId(task.sourceId)
+            }
+            true
+        }
+        if (committed) {
+            Timber.i("Resumable worker finalized USB download taskId=%s uri=%s bytes=%d", taskId, task.finalPath, totalBytes)
+            showDownloadCompleteNotification(params.inputData.getString(KEY_ITEM_TITLE))
+        }
+        return committed
+    }
+
     private fun resolveStagingFile(task: DownloadTaskDto, encryptPrimary: Boolean): File =
         if (encryptPrimary) {
             DownloadStagingPaths.privateStagingFile(appContext, task.id)
@@ -1055,6 +1447,9 @@ constructor(
         const val KEY_TASK_ID = "task_id"
         const val KEY_ITEM_TITLE = "item_title"
         const val DEK_LOCKED_PAUSE_MESSAGE = "Paused while App Lock is locked"
+        const val USB_DISCONNECTED_PAUSE_MESSAGE = "USB drive disconnected"
+        const val USB_PLAYBACK_PAUSE_MESSAGE = "Paused during playback"
+        private const val USB_WAKELOCK_TIMEOUT_MS = 30L * 60L * 1000L
         private const val NOTIFICATION_CHANNEL_ID = "resumable_downloads"
         private const val PROGRESS_UPDATE_BYTES = 512L * 1024L
         private const val MAX_AUTO_RETRIES = 5

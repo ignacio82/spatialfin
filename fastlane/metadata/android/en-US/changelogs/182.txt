@@ -1,0 +1,3 @@
+USB-C Post-Quantum Encrypted Storage & UI Polish:
+- Download Jellyfin media directly to USB-C thumb drives with full-drive Hybrid ML-KEM-1024 + X25519 + AES-256-GCM encryption, automatic plug-in detection/mounting, zero onboard staging, Safe Eject, and App Lock key custody.
+- Polished multi-option Settings controls on phones, foldables, and XR with wrapping selection chips, clearer active-state contrast, and improved FAB clearance.

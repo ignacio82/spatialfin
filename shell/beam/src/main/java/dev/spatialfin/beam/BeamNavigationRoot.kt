@@ -2333,7 +2333,7 @@ internal fun BeamScaffoldBody(
         modifier = Modifier
             .fillMaxSize()
             .padding(contentPadding),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(start = 10.dp, top = 6.dp, end = 10.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         content = content,
     )

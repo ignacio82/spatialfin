@@ -79,13 +79,70 @@ fun BeamDownloadsScreen(
     val isCleaningOrphans by viewModel.isCleaningOrphans.collectAsStateWithLifecycle()
     val autoDeleteWatched by viewModel.autoDeleteWatched.collectAsStateWithLifecycle()
     val autoDownloadNextCount by viewModel.autoDownloadNextCount.collectAsStateWithLifecycle()
+    val usbState by viewModel.usbState.collectAsStateWithLifecycle()
+    val usbVolumeLabelsById by viewModel.usbVolumeLabelsById.collectAsStateWithLifecycle()
+    val usbInitError by viewModel.usbInitError.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val fcastSession = dev.spatialfin.fcast.session.LocalFCastSession.current
     val scope = rememberCoroutineScope()
     var pendingDeleteItem by remember { mutableStateOf<SpatialFinItem?>(null) }
+    var showUsbInitDialog by remember { mutableStateOf(false) }
+
+    val mountedVolumeId = (usbState as? dev.jdtech.jellyfin.usb.UsbVolumeState.Mounted)?.volumeId?.toString()
+
+    fun disconnectedUsbLabelFor(item: SpatialFinItem): String? {
+        val usbSource = item.sources.firstOrNull { it.type == dev.jdtech.jellyfin.models.SpatialFinSourceType.USB }
+            ?: return null
+        val hasOnboardLocal = item.sources.any { it.type == dev.jdtech.jellyfin.models.SpatialFinSourceType.LOCAL }
+        if (hasOnboardLocal) return null
+        val volId = usbSource.storageVolumeId ?: return null
+        if (volId == mountedVolumeId) return null
+        return usbVolumeLabelsById[volId] ?: "USB Drive"
+    }
 
     LaunchedEffect(Unit) {
         viewModel.loadItems()
+    }
+
+    if (showUsbInitDialog) {
+        val promptInfo = when (val cur = usbState) {
+            is dev.jdtech.jellyfin.usb.UsbVolumeState.UninitializedDrive -> Triple(
+                listOfNotNull(cur.descriptor.vendor, cur.descriptor.product)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                    .ifBlank { "USB Storage Drive" },
+                cur.capacityBytes,
+                false,
+            )
+            is dev.jdtech.jellyfin.usb.UsbVolumeState.ForgottenDriveDetected -> Triple(
+                listOfNotNull(cur.descriptor.vendor, cur.descriptor.product)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                    .ifBlank { "USB Storage Drive" },
+                cur.capacityBytes,
+                true,
+            )
+            is dev.jdtech.jellyfin.usb.UsbVolumeState.Initializing -> Triple(cur.label, 0L, false)
+            else -> null
+        }
+        if (promptInfo != null) {
+            dev.jdtech.jellyfin.presentation.film.components.UsbDriveInitializeDialog(
+                deviceTitle = promptInfo.first,
+                capacityBytes = promptInfo.second,
+                isForgottenDrive = promptInfo.third,
+                isInitializing = usbState is dev.jdtech.jellyfin.usb.UsbVolumeState.Initializing,
+                errorMessage = usbInitError,
+                onConfirm = { label, setAsDefault ->
+                    viewModel.initializeUsbDrive(label, setAsDefault) {
+                        showUsbInitDialog = false
+                    }
+                },
+                onDismiss = {
+                    viewModel.clearUsbInitError()
+                    showUsbInitDialog = false
+                },
+            )
+        }
     }
 
     pendingDeleteItem?.let { item ->
@@ -157,6 +214,17 @@ fun BeamDownloadsScreen(
                         )
                     }
                 }
+            }
+        }
+        if (usbState !is dev.jdtech.jellyfin.usb.UsbVolumeState.Disconnected) {
+            item {
+                dev.jdtech.jellyfin.presentation.film.components.UsbStorageStatusBanner(
+                    usbState = usbState,
+                    onRequestPermission = { viewModel.requestUsbPermission() },
+                    onOpenInitialize = { showUsbInitDialog = true },
+                    onSafeEject = { viewModel.safeEjectUsbDrive() },
+                    onForget = { viewModel.forgetUsbDrive(it) },
+                )
             }
         }
         if (orphanedReport.totalCount > 0) {
@@ -280,6 +348,7 @@ fun BeamDownloadsScreen(
                     items(section.items, key = { "${section.id}_${it.id}" }) { item ->
                         BeamDownloadedItemCard(
                             item = item,
+                            disconnectedUsbLabel = disconnectedUsbLabelFor(item),
                             onPlay = { launchServerItem(context, fcastSession, scope,item) },
                             onOpen = {
                                 when (item) {
@@ -421,6 +490,7 @@ internal fun BeamServerItemCard(
 @Composable
 internal fun BeamDownloadedItemCard(
     item: SpatialFinItem,
+    disconnectedUsbLabel: String? = null,
     onPlay: () -> Unit,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
@@ -429,7 +499,21 @@ internal fun BeamDownloadedItemCard(
         item = item,
         onClick = onOpen,
         actions = {
-            BeamPrimaryActionButton(label = "Play", onClick = onPlay)
+            if (disconnectedUsbLabel != null) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Text(
+                        text = "Plug in $disconnectedUsbLabel to play",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            } else {
+                BeamPrimaryActionButton(label = "Play", onClick = onPlay)
+            }
             BeamSecondaryActionButton(label = "Details", onClick = onOpen)
             BeamSecondaryActionButton(label = "Delete", onClick = onDelete)
         },

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.jdtech.jellyfin.core.Constants
 import dev.jdtech.jellyfin.core.R as CoreR
+import dev.jdtech.jellyfin.database.ServerDatabaseDao
 import dev.jdtech.jellyfin.downloads.OrphanedDownloadsReport
 import dev.jdtech.jellyfin.film.presentation.collection.CollectionState
 import dev.jdtech.jellyfin.models.CollectionSection
@@ -17,7 +18,11 @@ import dev.jdtech.jellyfin.models.SpatialFinShow
 import dev.jdtech.jellyfin.models.isDownloaded
 import dev.jdtech.jellyfin.models.UiText
 import dev.jdtech.jellyfin.repository.JellyfinRepository
+import dev.jdtech.jellyfin.session.SessionActivationCoordinator
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
+import dev.jdtech.jellyfin.usb.UsbVolumeLifecycleCoordinator
+import dev.jdtech.jellyfin.usb.UsbVolumeManager
+import dev.jdtech.jellyfin.usb.UsbVolumeState
 import dev.jdtech.jellyfin.utils.ActiveDownloadEntry
 import dev.jdtech.jellyfin.utils.Downloader
 import dev.jdtech.jellyfin.utils.DownloadVerificationReport
@@ -42,6 +47,10 @@ constructor(
     private val repository: JellyfinRepository,
     private val downloader: Downloader,
     private val appPreferences: AppPreferences,
+    private val usbVolumeManager: UsbVolumeManager,
+    private val usbVolumeLifecycleCoordinator: UsbVolumeLifecycleCoordinator,
+    private val database: ServerDatabaseDao,
+    private val sessionActivationCoordinator: SessionActivationCoordinator,
 ) : ViewModel() {
     private val _rawSections = MutableStateFlow<List<CollectionSection>>(emptyList())
     private val _searchQuery = MutableStateFlow("")
@@ -105,6 +114,62 @@ constructor(
         appPreferences.getValue(appPreferences.autoDownloadNextEpisodesCount).coerceIn(0, 2),
     )
     val autoDownloadNextCount = _autoDownloadNextCount.asStateFlow()
+
+    val usbState = usbVolumeManager.state
+
+    private val _usbVolumeLabelsById = MutableStateFlow<Map<String, String>>(emptyMap())
+    val usbVolumeLabelsById = _usbVolumeLabelsById.asStateFlow()
+
+    private val _usbInitError = MutableStateFlow<String?>(null)
+    val usbInitError = _usbInitError.asStateFlow()
+
+    fun requestUsbPermission() {
+        usbVolumeLifecycleCoordinator.scanConnectedDevices()
+    }
+
+    fun initializeUsbDrive(label: String, setAsDefault: Boolean, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val snap = sessionActivationCoordinator.sessionState.value
+            val srvId = snap.activeServerId
+            val usrId = snap.activeUserId
+            if (srvId == null || usrId == null) {
+                _usbInitError.value = "Sign in to a Jellyfin server before initializing a USB drive."
+                return@launch
+            }
+            _usbInitError.value = null
+            runCatching {
+                usbVolumeManager.initializeAttachedDrive(
+                    label = label,
+                    setAsDefault = setAsDefault,
+                    serverId = srvId,
+                    userId = usrId,
+                )
+            }.onSuccess {
+                loadItems()
+                withContext(Dispatchers.Main) { onSuccess() }
+            }.onFailure { t ->
+                _usbInitError.value = t.message ?: "Failed to initialize USB drive"
+            }
+        }
+    }
+
+    fun clearUsbInitError() {
+        _usbInitError.value = null
+    }
+
+    fun safeEjectUsbDrive() {
+        viewModelScope.launch(Dispatchers.IO) {
+            usbVolumeManager.safeEject()
+            loadItems()
+        }
+    }
+
+    fun forgetUsbDrive(volumeId: java.util.UUID) {
+        viewModelScope.launch(Dispatchers.IO) {
+            usbVolumeManager.forgetVolume(volumeId)
+            loadItems()
+        }
+    }
 
     init {
         observeRealtimeEvents()
@@ -186,6 +251,13 @@ constructor(
                     appPreferences.getValue(appPreferences.autoDownloadNextEpisodesCount).coerceIn(0, 2),
                 )
                 _storageUsedBytes.emit(downloader.getStorageUsedBytes())
+                _usbVolumeLabelsById.emit(
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            database.getAllUsbVolumes().associate { it.volumeId to it.label }
+                        }.getOrDefault(emptyMap())
+                    }
+                )
                 _orphanedReport.emit(
                     runCatching { downloader.scanOrphanedDownloads() }.getOrDefault(OrphanedDownloadsReport()),
                 )
@@ -323,11 +395,13 @@ constructor(
     }
 
     private suspend fun resolveLocalSources(item: SpatialFinItem): List<dev.jdtech.jellyfin.models.SpatialFinSource> {
-        val attachedLocal = item.sources.filter { it.type == SpatialFinSourceType.LOCAL }
+        val attachedLocal = item.sources.filter {
+            it.type == SpatialFinSourceType.LOCAL || it.type == SpatialFinSourceType.USB
+        }
         if (attachedLocal.isNotEmpty()) return attachedLocal.distinctBy { it.id }
         val fetched = runCatching { repository.getMediaSources(item.id) }.getOrDefault(emptyList())
         return (item.sources + fetched)
             .distinctBy { it.id }
-            .filter { it.type == SpatialFinSourceType.LOCAL }
+            .filter { it.type == SpatialFinSourceType.LOCAL || it.type == SpatialFinSourceType.USB }
     }
 }

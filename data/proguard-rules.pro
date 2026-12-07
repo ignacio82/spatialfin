@@ -59,3 +59,16 @@
 }
 -keep class org.bouncycastle.jcajce.provider.digest.DigestAlgorithmProvider { *; }
 -keep class org.bouncycastle.jcajce.provider.util.AlgorithmProvider { *; }
+
+# BouncyCastle 1.87 lightweight Post-Quantum ML-KEM-1024 (FIPS 203), X25519, and HKDF-SHA-512
+# used by SpatialFin USB encrypted storage.
+-keep class org.bouncycastle.crypto.generators.MLKEM** { *; }
+-keep class org.bouncycastle.crypto.kems.MLKEM** { *; }
+-keep class org.bouncycastle.crypto.params.MLKEM** { *; }
+-keep class org.bouncycastle.pqc.crypto.mlkem.** { *; }
+-keep class org.bouncycastle.crypto.generators.X25519** { *; }
+-keep class org.bouncycastle.crypto.params.X25519** { *; }
+-keep class org.bouncycastle.math.ec.rfc7748.** { *; }
+-keep class org.bouncycastle.crypto.digests.SHA512Digest { *; }
+-keep class org.bouncycastle.crypto.generators.HKDFBytesGenerator { *; }
+-keep class org.bouncycastle.crypto.params.HKDFParameters { *; }

@@ -25,6 +25,9 @@ import dev.jdtech.jellyfin.security.ContentKeyManager
 import dev.jdtech.jellyfin.session.SessionActivationCoordinator
 import dev.jdtech.jellyfin.session.SessionMode
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
+import dev.jdtech.jellyfin.usb.UsbVolumeManager
+import dev.jdtech.jellyfin.usb.UsbVolumeUri
+import dev.jdtech.jellyfin.usb.store.SlabObjectState
 import dev.spatialfin.unified.applock.AppLockManager
 import dev.spatialfin.unified.applock.AppLockObserver
 import java.io.File
@@ -54,6 +57,7 @@ constructor(
     private val appLockObserver: AppLockObserver,
     private val activeDownloadRegistry: ActiveDownloadRegistry,
     private val contentKeyManager: ContentKeyManager,
+    private val usbVolumeManager: UsbVolumeManager,
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result =
@@ -88,6 +92,37 @@ constructor(
             for (task in tasks) {
                 if (!isStillValid(expectedSessionEpoch, activeServerId)) break
                 if (database.resolveDownloadTaskServerId(task) != activeServerId) continue
+                val isUsbTask = !task.storageVolumeId.isNullOrBlank() || UsbVolumeUri.isUsbUri(task.finalPath)
+                if (isUsbTask) {
+                    val ref = UsbVolumeUri.parse(task.finalPath)
+                    if (ref == null || !usbVolumeManager.isVolumeMounted(ref.volumeId)) {
+                        continue
+                    }
+                    checked++
+                    val entry = usbVolumeManager.getObjectEntry(ref.volumeId, ref.objectId)
+                    val usbBroken = entry == null ||
+                        entry.state != SlabObjectState.COMMITTED ||
+                        entry.logicalSizeBytes <= 0L
+                    if (!usbBroken) continue
+                    Timber.w(
+                        "DownloadIntegrityWorker: broken USB taskId=%s uri=%s state=%s",
+                        task.id,
+                        task.finalPath,
+                        entry?.state,
+                    )
+                    runCatching {
+                        requeueBrokenTask(
+                            task = task,
+                            expectedSessionEpoch = expectedSessionEpoch,
+                            activeServerId = activeServerId,
+                            activeUserId = activeUserId,
+                        )
+                    }.onFailure {
+                        Timber.e(it, "DownloadIntegrityWorker: USB requeue failed taskId=%s", task.id)
+                    }
+                    requeued++
+                    continue
+                }
                 if (task.isEncrypted && contentKeyManager.getDekOrNull()?.also { it.fill(0) } == null) {
                     continue
                 }
@@ -195,8 +230,9 @@ constructor(
             if (!isStillValid(expectedSessionEpoch, activeServerId)) return
 
             val now = System.currentTimeMillis()
+            val isUsbTask = !task.storageVolumeId.isNullOrBlank() || UsbVolumeUri.isUsbUri(task.finalPath)
             val resolvedFinalFile =
-                if (task.finalPath.isNotBlank()) {
+                if (!isUsbTask && task.finalPath.isNotBlank()) {
                     DownloadFileAccess.resolveAvailableFinalFile(File(task.finalPath))
                 } else {
                     null
@@ -226,12 +262,14 @@ constructor(
                         task.mediaStreamId?.let { database.setMediaStreamPath(it, effectiveTempPath) }
                 }
             }
-            database.setDownloadTaskEncryption(
-                id = task.id,
-                isEncrypted = false,
-                encryptionIv = null,
-                updatedAt = now,
-            )
+            if (!isUsbTask) {
+                database.setDownloadTaskEncryption(
+                    id = task.id,
+                    isEncrypted = false,
+                    encryptionIv = null,
+                    updatedAt = now,
+                )
+            }
             database.updateDownloadTask(
                 id = task.id,
                 downloadId = task.downloadId,
@@ -245,12 +283,14 @@ constructor(
                 updatedAt = now,
             )
 
-            File(task.finalPath).takeIf(File::exists)?.delete()
-            File("${task.finalPath}.enc.tmp").takeIf(File::exists)?.delete()
-            if (task.tempPath.isNotBlank()) {
-                File(task.tempPath).takeIf(File::exists)?.delete()
+            if (!isUsbTask) {
+                File(task.finalPath).takeIf(File::exists)?.delete()
+                File("${task.finalPath}.enc.tmp").takeIf(File::exists)?.delete()
+                if (task.tempPath.isNotBlank()) {
+                    File(task.tempPath).takeIf(File::exists)?.delete()
+                }
+                DownloadStagingPaths.privateStagingFile(appContext, task.id).takeIf(File::exists)?.delete()
             }
-            DownloadStagingPaths.privateStagingFile(appContext, task.id).takeIf(File::exists)?.delete()
             shouldEnqueue = true
         }
 

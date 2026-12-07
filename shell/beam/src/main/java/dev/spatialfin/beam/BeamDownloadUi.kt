@@ -1,5 +1,7 @@
 package dev.spatialfin.beam
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import android.app.DownloadManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -201,11 +203,23 @@ internal fun BeamDownloadOptionsDialog(
     val sources = remember(item) { item.sources.filter { it.type == SpatialFinSourceType.REMOTE } }
     if (sources.isEmpty()) return
 
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val usbEntryPoint = remember(context) {
+        runCatching { dev.jdtech.jellyfin.usb.getUsbStorageEntryPoint(context) }.getOrNull()
+    }
+    val usbStateFlow = usbEntryPoint?.usbVolumeManager()?.state
+    val usbState = usbStateFlow?.collectAsStateWithLifecycle()?.value
+        ?: dev.jdtech.jellyfin.usb.UsbVolumeState.Disconnected
+    val mountedUsb = usbState as? dev.jdtech.jellyfin.usb.UsbVolumeState.Mounted
+
     var selectedSourceIndex by remember { mutableStateOf(0) }
     var selectedMode by remember { mutableStateOf(DownloadMode.ORIGINAL) }
     var selectedBitrate by remember { mutableStateOf(DEFAULT_DOWNLOAD_BITRATES.first().first) }
     var selectedAudioStreamIndex by remember { mutableStateOf<Int?>(null) }
     var selectedSubtitleStreamIndex by remember { mutableStateOf<Int?>(null) }
+    var selectedTargetVolumeId by remember(mountedUsb?.volumeId) {
+        mutableStateOf(mountedUsb?.volumeId?.toString())
+    }
 
     val selectedSource = sources.getOrNull(selectedSourceIndex) ?: return
     val audioStreams = selectedSource.mediaStreams.filter { it.type == MediaStreamType.AUDIO && it.index != null }
@@ -229,6 +243,7 @@ internal fun BeamDownloadOptionsDialog(
                                 } else {
                                     SubtitleDeliveryMethod.DROP
                                 },
+                            targetVolumeId = selectedTargetVolumeId,
                         )
                     )
                 },
@@ -249,6 +264,22 @@ internal fun BeamDownloadOptionsDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (mountedUsb != null) {
+                    BeamChoiceSection(title = "Storage Location") {
+                        BeamChoiceRow(
+                            selected = selectedTargetVolumeId == mountedUsb.volumeId.toString(),
+                            title = "Encrypted USB: ${mountedUsb.label}",
+                            subtitle = "${formatDownloadFileSize(mountedUsb.usableFreeBytes)} free · Post-Quantum Encrypted",
+                            onClick = { selectedTargetVolumeId = mountedUsb.volumeId.toString() },
+                        )
+                        BeamChoiceRow(
+                            selected = selectedTargetVolumeId == null,
+                            title = "Onboard Storage",
+                            subtitle = "Save to internal device memory.",
+                            onClick = { selectedTargetVolumeId = null },
+                        )
+                    }
+                }
                 if (sources.size > 1) {
                     BeamChoiceSection(title = "Video Version") {
                         sources.forEachIndexed { index, source ->

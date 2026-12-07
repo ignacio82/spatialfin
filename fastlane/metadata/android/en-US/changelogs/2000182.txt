@@ -1,0 +1,2 @@
+SpatialFin for Wear OS 2.7.81:
+- Maintenance and compatibility update aligned with SpatialFin 2.7.81 USB-C post-quantum encrypted storage and Settings UI improvements.

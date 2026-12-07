@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- USB Mass Storage (class 8), SCSI Transparent Command Set (subclass 6), Bulk-Only Transport (protocol 0x50 = 80) -->
+    <usb-device class="8" subclass="6" protocol="80" />
+</resources>

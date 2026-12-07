@@ -59,12 +59,12 @@ suspend fun BaseItemDto.toSpatialFinItem(
 
 fun SpatialFinItem.isDownloading(): Boolean {
     return sources
-        .filter { it.type == SpatialFinSourceType.LOCAL }
+        .filter { it.type == SpatialFinSourceType.LOCAL || it.type == SpatialFinSourceType.USB }
         .any { it.path.endsWith(".download") }
 }
 
 fun SpatialFinItem.isDownloaded(): Boolean {
     return sources
-        .filter { it.type == SpatialFinSourceType.LOCAL }
+        .filter { it.type == SpatialFinSourceType.LOCAL || it.type == SpatialFinSourceType.USB }
         .any { !it.path.endsWith(".download") }
 }

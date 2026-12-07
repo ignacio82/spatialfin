@@ -43,6 +43,7 @@ class BulkDownloadResolutionWorker @AssistedInject constructor(
         val modeString = inputData.getString(KEY_MODE) ?: return Result.failure()
         val mode = runCatching { DownloadMode.valueOf(modeString) }.getOrElse { DownloadMode.ORIGINAL }
         val videoBitrate = inputData.getInt(KEY_VIDEO_BITRATE, -1).takeIf { it != -1 }
+        val targetVolumeId = inputData.getString(KEY_TARGET_VOLUME_ID)?.takeIf { it.isNotBlank() }
 
         for (idString in itemIds) {
             if (isStopped ||
@@ -94,6 +95,7 @@ class BulkDownloadResolutionWorker @AssistedInject constructor(
                 sourceId = source.id,
                 mode = mode,
                 videoBitrate = videoBitrate,
+                targetVolumeId = targetVolumeId,
             )
             downloader.downloadItem(item, request)
         }
@@ -107,5 +109,6 @@ class BulkDownloadResolutionWorker @AssistedInject constructor(
         const val KEY_ITEM_IDS = "item_ids"
         const val KEY_MODE = "mode"
         const val KEY_VIDEO_BITRATE = "video_bitrate"
+        const val KEY_TARGET_VOLUME_ID = "target_volume_id"
     }
 }

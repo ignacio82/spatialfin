@@ -218,6 +218,12 @@ class UnifiedMainActivity : AppCompatActivity() {
     @Inject
     lateinit var wearSessionBus: dev.jdtech.jellyfin.session.ActiveSessionBus
 
+    @Inject
+    lateinit var usbVolumeManager: dev.jdtech.jellyfin.usb.UsbVolumeManager
+
+    @Inject
+    lateinit var usbVolumeLifecycleCoordinator: dev.jdtech.jellyfin.usb.UsbVolumeLifecycleCoordinator
+
     private val llmModelManager: LlmModelManager by lazy(LazyThreadSafetyMode.NONE) {
         modelManager.get()
     }
@@ -250,6 +256,7 @@ class UnifiedMainActivity : AppCompatActivity() {
     private val pendingSearchQuery = MutableStateFlow<String?>(null)
     private val pendingMaActionDeepLink = MutableStateFlow<MaDeepLink.Parsed?>(null)
     private val maUiDeepLink = MutableStateFlow<MaDeepLink.Parsed?>(null)
+    private val pendingOpenUsbInitDialog = MutableStateFlow(false)
 
     override fun startActivity(intent: Intent?, options: Bundle?) {
         XrPlayerSessionClient.notifyPendingLaunch(intent)
@@ -383,7 +390,22 @@ class UnifiedMainActivity : AppCompatActivity() {
         }
         ingestSearchIntent(intent, fromOnCreate = false)
         ingestMaDeepLink(intent, fromOnCreate = false)
+        ingestUsbTrampolineExtras(intent)
         ingestIncomingViewOrPlayIntent(intent, finishAfterLaunch = false)
+    }
+
+    private fun ingestUsbTrampolineExtras(incoming: Intent?) {
+        if (incoming == null) return
+        if (incoming.getBooleanExtra(UsbAttachTrampolineActivity.EXTRA_OPEN_USB_INITIALIZE, false)) {
+            pendingOpenUsbInitDialog.value = true
+            incoming.removeExtra(UsbAttachTrampolineActivity.EXTRA_OPEN_USB_INITIALIZE)
+        }
+        if (incoming.getBooleanExtra(UsbAttachTrampolineActivity.EXTRA_OPEN_DOWNLOADS, false)) {
+            incoming.removeExtra(UsbAttachTrampolineActivity.EXTRA_OPEN_DOWNLOADS)
+        }
+        if (incoming.getBooleanExtra(UsbAttachTrampolineActivity.EXTRA_UNLOCK_FOR_USB, false)) {
+            incoming.removeExtra(UsbAttachTrampolineActivity.EXTRA_UNLOCK_FOR_USB)
+        }
     }
 
     private fun launchViewVideoIntent(incoming: Intent?): Boolean {
@@ -537,6 +559,7 @@ class UnifiedMainActivity : AppCompatActivity() {
 
         ingestSearchIntent(intent, fromOnCreate = true)
         ingestMaDeepLink(intent, fromOnCreate = true)
+        ingestUsbTrampolineExtras(intent)
 
         // Scope Wear browsing and idle remote media launcher strictly to RESUMED + unlocked + authenticated.
         lifecycleScope.launch {
@@ -708,6 +731,74 @@ class UnifiedMainActivity : AppCompatActivity() {
                 LaunchedEffect(state.isLoading, state.sessionMode) {
                     if (!state.isLoading && state.sessionMode == SessionMode.SERVER_AUTHENTICATED) {
                         scheduleUserDataSync()
+                    }
+                }
+
+                val showUsbInitPrompt by pendingOpenUsbInitDialog.collectAsStateWithLifecycle()
+                val usbState by usbVolumeManager.state.collectAsStateWithLifecycle()
+                var usbInitError by remember { mutableStateOf<String?>(null) }
+                val usbInitScope = rememberCoroutineScope()
+                if (showUsbInitPrompt && !state.isLoading && state.sessionMode == SessionMode.SERVER_AUTHENTICATED) {
+                    val promptInfo: Triple<String, Long, Boolean>? = when (val cur = usbState) {
+                        is dev.jdtech.jellyfin.usb.UsbVolumeState.UninitializedDrive -> Triple(
+                            listOfNotNull(cur.descriptor.vendor, cur.descriptor.product)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" ")
+                                .ifBlank { "USB Storage Drive" },
+                            cur.capacityBytes,
+                            false,
+                        )
+                        is dev.jdtech.jellyfin.usb.UsbVolumeState.ForgottenDriveDetected -> Triple(
+                            listOfNotNull(cur.descriptor.vendor, cur.descriptor.product)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" ")
+                                .ifBlank { "USB Storage Drive" },
+                            cur.capacityBytes,
+                            true,
+                        )
+                        is dev.jdtech.jellyfin.usb.UsbVolumeState.Initializing -> Triple(cur.label, 0L, false)
+                        else -> null
+                    }
+                    if (promptInfo != null) {
+                        dev.jdtech.jellyfin.presentation.film.components.UsbDriveInitializeDialog(
+                            deviceTitle = promptInfo.first,
+                            capacityBytes = promptInfo.second,
+                            isForgottenDrive = promptInfo.third,
+                            isInitializing = usbState is dev.jdtech.jellyfin.usb.UsbVolumeState.Initializing,
+                            errorMessage = usbInitError,
+                            onConfirm = { label, setAsDefault ->
+                                val snap = sessionActivationCoordinator.sessionState.value
+                                val srvId = snap.activeServerId
+                                val usrId = snap.activeUserId
+                                if (srvId == null || usrId == null) {
+                                    usbInitError = "Sign in to a Jellyfin server before initializing a USB drive."
+                                } else {
+                                    usbInitError = null
+                                    usbInitScope.launch {
+                                        runCatching {
+                                            usbVolumeManager.initializeAttachedDrive(
+                                                label = label,
+                                                setAsDefault = setAsDefault,
+                                                serverId = srvId,
+                                                userId = usrId,
+                                            )
+                                        }.onSuccess {
+                                            pendingOpenUsbInitDialog.value = false
+                                        }.onFailure { t ->
+                                            usbInitError = t.message ?: "Failed to initialize USB drive"
+                                        }
+                                    }
+                                }
+                            },
+                            onDismiss = {
+                                usbInitError = null
+                                pendingOpenUsbInitDialog.value = false
+                            },
+                        )
+                    } else if (usbState is dev.jdtech.jellyfin.usb.UsbVolumeState.Mounted) {
+                        LaunchedEffect(usbState) {
+                            pendingOpenUsbInitDialog.value = false
+                        }
                     }
                 }
 

@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,6 +65,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dagger.hilt.android.EntryPointAccessors
@@ -342,15 +345,41 @@ private fun TvPrefSwitchRow(title: String, checked: Boolean, onCheckedChange: (B
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TvPrefChoiceRow(title: String, value: String, actions: List<String>, onAction: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("$title · $value", style = MaterialTheme.typography.bodyLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             actions.forEach { action ->
                 val selected = action.equals(value, ignoreCase = true)
-                Button(onClick = { onAction(action) }) {
-                    Text(if (selected) "• $action" else action)
+                Button(
+                    onClick = { onAction(action) },
+                    colors = if (selected) {
+                        ButtonDefaults.colors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            focusedContainerColor = MaterialTheme.colorScheme.primary,
+                            focusedContentColor = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    } else {
+                        ButtonDefaults.colors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            focusedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            focusedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    },
+                ) {
+                    Text(
+                        text = if (selected) "✓ $action" else action,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }
@@ -913,6 +942,379 @@ private fun TvSecurityPrefs(appPreferences: AppPreferences, prefChanges: TvPrefC
         checked = contentEncryption,
         onCheckedChange = { contentEncryption = it; appPreferences.setValue(appPreferences.contentEncryptionEnabled, it) },
     )
+    var usbEncryptedStorage by rememberSaveable {
+        mutableStateOf(appPreferences.getValue(appPreferences.usbEncryptedStorageEnabled))
+    }
+    var usbAutoOpenDownloads by rememberSaveable {
+        mutableStateOf(appPreferences.getValue(appPreferences.usbAutoOpenDownloadsOnAttach))
+    }
+    TvPrefSwitchRow(
+        title = "Encrypted USB-C drive storage",
+        checked = usbEncryptedStorage,
+        onCheckedChange = {
+            usbEncryptedStorage = it
+            appPreferences.setValue(appPreferences.usbEncryptedStorageEnabled, it)
+        },
+    )
+    TvPrefSwitchRow(
+        title = "Open Downloads when USB drive attaches",
+        checked = usbAutoOpenDownloads,
+        onCheckedChange = {
+            usbAutoOpenDownloads = it
+            appPreferences.setValue(appPreferences.usbAutoOpenDownloadsOnAttach, it)
+        },
+    )
+    TvUsbEncryptedStorageCard()
+}
+
+private val TV_USB_LABEL_PRESETS = listOf(
+    "SpatialFin USB",
+    "Media Drive",
+    "Travel USB",
+    "Cinema Vault",
+)
+
+/**
+ * Android TV (Leanback 10-foot) USB-C Post-Quantum Encrypted Drive card built exclusively
+ * with `androidx.tv.material3` tokens and D-pad focusable buttons.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TvUsbEncryptedStorageCard() {
+    val context = LocalContext.current
+    val entryPoint = remember(context) {
+        runCatching { dev.jdtech.jellyfin.usb.getUsbStorageEntryPoint(context) }.getOrNull()
+    } ?: return
+    val usbVolumeManager = remember(entryPoint) { entryPoint.usbVolumeManager() }
+    val usbCoordinator = remember(entryPoint) { entryPoint.usbVolumeLifecycleCoordinator() }
+    val sessionCoordinator = remember(entryPoint) { entryPoint.sessionActivationCoordinator() }
+    val usbState by usbVolumeManager.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+
+    var showInitDialog by remember { mutableStateOf(false) }
+    var selectedPreset by remember { mutableStateOf(TV_USB_LABEL_PRESETS.first()) }
+    var initSetDefault by remember { mutableStateOf(true) }
+    var initError by remember { mutableStateOf<String?>(null) }
+    var pendingForget by remember { mutableStateOf<Pair<java.util.UUID, String>?>(null) }
+
+    pendingForget?.let { (volId, volLabel) ->
+        Dialog(onDismissRequest = { pendingForget = null }) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.border, RoundedCornerShape(16.dp)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text("Forget \"$volLabel\"?", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "SpatialFin will unmount this drive and clear its local download entries from this TV. Re-plugging the drive will require re-initializing.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(
+                            onClick = {
+                                pendingForget = null
+                                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    usbVolumeManager.forgetVolume(volId)
+                                }
+                            },
+                            colors = ButtonDefaults.colors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                                focusedContainerColor = MaterialTheme.colorScheme.error,
+                                focusedContentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                        ) {
+                            Text("Forget Drive", maxLines = 1, softWrap = false)
+                        }
+                        Button(onClick = { pendingForget = null }) {
+                            Text("Cancel", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showInitDialog) {
+        val isInitializing = usbState is dev.jdtech.jellyfin.usb.UsbVolumeState.Initializing
+        val isForgotten = usbState is dev.jdtech.jellyfin.usb.UsbVolumeState.ForgottenDriveDetected
+        Dialog(
+            onDismissRequest = { if (!isInitializing) showInitDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth(0.72f)
+                    .border(1.dp, MaterialTheme.colorScheme.border, RoundedCornerShape(20.dp)),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .padding(24.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text(
+                        text = if (isForgotten) "Re-initialize Forgotten USB Drive?" else "Initialize Encrypted USB Drive",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    Text(
+                        text = "All existing data on this USB drive will be permanently erased and encrypted with Hybrid ML-KEM-1024 + X25519 keys bound exclusively to this TV.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Text(
+                        text = "Ignore any Android TV \"Unsupported USB drive — Format\" notification after encrypting.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TvPrefChoiceRow(
+                        title = "Drive label",
+                        value = selectedPreset,
+                        actions = TV_USB_LABEL_PRESETS,
+                        onAction = { if (!isInitializing) selectedPreset = it },
+                    )
+                    TvPrefSwitchRow(
+                        title = "Use as default download location",
+                        checked = initSetDefault,
+                        onCheckedChange = { if (!isInitializing) initSetDefault = it },
+                    )
+                    initError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(
+                            enabled = !isInitializing,
+                            colors = ButtonDefaults.colors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                                focusedContainerColor = MaterialTheme.colorScheme.error,
+                                focusedContentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                            onClick = {
+                                val snap = sessionCoordinator.sessionState.value
+                                val srvId = snap.activeServerId
+                                val usrId = snap.activeUserId
+                                if (srvId == null || usrId == null) {
+                                    initError = "Sign in to a Jellyfin server first."
+                                    return@Button
+                                }
+                                initError = null
+                                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    runCatching {
+                                        usbVolumeManager.initializeAttachedDrive(
+                                            label = selectedPreset,
+                                            setAsDefault = initSetDefault,
+                                            serverId = srvId,
+                                            userId = usrId,
+                                        )
+                                    }.onSuccess {
+                                        showInitDialog = false
+                                    }.onFailure { t ->
+                                        initError = t.message ?: "USB initialization failed"
+                                    }
+                                }
+                            },
+                        ) {
+                            Text(if (isInitializing) "Encrypting…" else "Erase & Encrypt", maxLines = 1, softWrap = false)
+                        }
+                        Button(enabled = !isInitializing, onClick = { showInitDialog = false }) {
+                            Text("Cancel", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val badgeLabel = when (val cur = usbState) {
+        is dev.jdtech.jellyfin.usb.UsbVolumeState.Mounted ->
+            if (cur.rollbackWarning) "Rollback Warning" else "Mounted · PQ"
+        is dev.jdtech.jellyfin.usb.UsbVolumeState.UninitializedDrive -> "Ready to Encrypt"
+        is dev.jdtech.jellyfin.usb.UsbVolumeState.ForgottenDriveDetected -> "Forgotten Drive"
+        is dev.jdtech.jellyfin.usb.UsbVolumeState.PermissionRequired -> "Permission Needed"
+        is dev.jdtech.jellyfin.usb.UsbVolumeState.LockedByAppLock -> "Locked"
+        is dev.jdtech.jellyfin.usb.UsbVolumeState.Initializing -> "Encrypting…"
+        is dev.jdtech.jellyfin.usb.UsbVolumeState.UnsupportedBridge,
+        is dev.jdtech.jellyfin.usb.UsbVolumeState.Error,
+        -> "Error"
+        is dev.jdtech.jellyfin.usb.UsbVolumeState.Disconnected -> "Not Connected"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.border, RoundedCornerShape(16.dp)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "USB-C Post-Quantum Encrypted Drive",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (usbState is dev.jdtech.jellyfin.usb.UsbVolumeState.Mounted) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                ) {
+                    Text(
+                        text = badgeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (usbState is dev.jdtech.jellyfin.usb.UsbVolumeState.Mounted) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
+
+            when (val cur = usbState) {
+                is dev.jdtech.jellyfin.usb.UsbVolumeState.Disconnected -> {
+                    Text(
+                        "Plug in a USB Mass Storage (BOT) drive to initialize or auto-mount your post-quantum encrypted offline vault.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(onClick = { usbCoordinator.scanConnectedDevices() }) {
+                        Text("Scan USB Drives", maxLines = 1, softWrap = false)
+                    }
+                }
+                is dev.jdtech.jellyfin.usb.UsbVolumeState.PermissionRequired -> {
+                    Text(
+                        "USB drive detected (${cur.displayName}). Grant permission to access raw storage.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(onClick = { usbCoordinator.scanConnectedDevices() }) {
+                        Text("Grant USB Access", maxLines = 1, softWrap = false)
+                    }
+                }
+                is dev.jdtech.jellyfin.usb.UsbVolumeState.UninitializedDrive -> {
+                    val cap = android.text.format.Formatter.formatShortFileSize(context, cur.capacityBytes)
+                    Text(
+                        "Uninitialized USB drive detected ($cap). Encrypt with Hybrid ML-KEM-1024 + X25519 to store offline downloads on USB.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(onClick = { showInitDialog = true }) {
+                        Text("Initialize & Encrypt Drive", maxLines = 1, softWrap = false)
+                    }
+                }
+                is dev.jdtech.jellyfin.usb.UsbVolumeState.ForgottenDriveDetected -> {
+                    val cap = android.text.format.Formatter.formatShortFileSize(context, cur.capacityBytes)
+                    Text(
+                        "Previously forgotten SpatialFin USB drive detected ($cap). Re-initialize to format and start fresh.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(onClick = { showInitDialog = true }) {
+                        Text("Re-initialize Drive", maxLines = 1, softWrap = false)
+                    }
+                }
+                is dev.jdtech.jellyfin.usb.UsbVolumeState.LockedByAppLock -> {
+                    Text(
+                        "Drive \"${cur.label ?: "SpatialFin USB"}\" stays locked while App Lock is active.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                is dev.jdtech.jellyfin.usb.UsbVolumeState.Initializing -> {
+                    Text(
+                        "Generating ML-KEM-1024 keys and formatting \"${cur.label}\"…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                is dev.jdtech.jellyfin.usb.UsbVolumeState.Mounted -> {
+                    val freeStr = android.text.format.Formatter.formatShortFileSize(context, cur.usableFreeBytes)
+                    val totalStr = android.text.format.Formatter.formatShortFileSize(context, cur.usableCapacityBytes)
+                    Text(
+                        "${cur.label} · $freeStr free of $totalStr (ML-KEM-1024 + X25519 · AES-256-GCM)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (cur.rollbackWarning) {
+                        Text(
+                            "Warning: Drive metadata appears older than last mount (possible offline rollback).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    usbVolumeManager.setDefaultTargetVolume(cur.volumeId)
+                                }
+                            },
+                        ) {
+                            Text("Set as Default", maxLines = 1, softWrap = false)
+                        }
+                        Button(
+                            onClick = {
+                                scope.launch(kotlinx.coroutines.Dispatchers.IO) { usbVolumeManager.safeEject() }
+                            },
+                        ) {
+                            Text("Safe Eject", maxLines = 1, softWrap = false)
+                        }
+                        Button(
+                            colors = ButtonDefaults.colors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                                focusedContainerColor = MaterialTheme.colorScheme.error,
+                                focusedContentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                            onClick = { pendingForget = cur.volumeId to cur.label },
+                        ) {
+                            Text("Forget Drive", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+                is dev.jdtech.jellyfin.usb.UsbVolumeState.UnsupportedBridge -> {
+                    Text(
+                        "Unsupported USB bridge: ${cur.reason}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                is dev.jdtech.jellyfin.usb.UsbVolumeState.Error -> {
+                    Text(
+                        cur.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

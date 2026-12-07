@@ -399,14 +399,29 @@ interface ServerDatabaseDao {
     @Query("SELECT * FROM downloadtasks WHERE finalPath = :finalPath LIMIT 1")
     fun getDownloadTaskByFinalPath(finalPath: String): DownloadTaskDto?
 
-    @Query("SELECT COUNT(*) FROM downloadtasks WHERE isEncrypted = 0 AND finalPath != ''")
+    @Query("SELECT COUNT(*) FROM downloadtasks WHERE isEncrypted = 0 AND storageVolumeId IS NULL AND finalPath != ''")
     fun countUnencryptedDownloads(): Int
 
-    @Query("SELECT * FROM downloadtasks WHERE isEncrypted = 0 AND finalPath != ''")
+    @Query("SELECT * FROM downloadtasks WHERE isEncrypted = 0 AND storageVolumeId IS NULL AND finalPath != ''")
     fun getUnencryptedDownloads(): List<DownloadTaskDto>
 
-    @Query("SELECT * FROM downloadtasks WHERE isEncrypted = 1")
+    @Query("SELECT * FROM downloadtasks WHERE isEncrypted = 1 AND storageVolumeId IS NULL")
     fun getEncryptedDownloads(): List<DownloadTaskDto>
+
+    @Query("SELECT * FROM downloadtasks WHERE storageVolumeId = :volumeId")
+    fun getDownloadTasksByStorageVolume(volumeId: String): List<DownloadTaskDto>
+
+    @Query("SELECT * FROM sources WHERE storageVolumeId = :volumeId")
+    fun getSourcesByStorageVolume(volumeId: String): List<SpatialFinSourceDto>
+
+    @Query("SELECT * FROM sources WHERE storageVolumeId IS NOT NULL")
+    fun getAllUsbSources(): List<SpatialFinSourceDto>
+
+    @Query("DELETE FROM downloadtasks WHERE storageVolumeId = :volumeId")
+    fun deleteDownloadTasksByStorageVolume(volumeId: String)
+
+    @Query("DELETE FROM sources WHERE storageVolumeId = :volumeId")
+    fun deleteSourcesByStorageVolume(volumeId: String)
 
     @Query("DELETE FROM downloadtasks WHERE itemId = :itemId")
     fun deleteDownloadTasksByItemId(itemId: UUID)
@@ -1016,6 +1031,7 @@ interface ServerDatabaseDao {
         if (serverItemIds.isNotEmpty()) {
             deleteUserDataByItemIds(serverItemIds.toList())
         }
+        deleteUsbVolumesByServer(serverId)
         delete(serverId)
 
         return DeletedServerOfflineSnapshot(
@@ -1259,6 +1275,57 @@ interface ServerDatabaseDao {
 
     @Query("SELECT * FROM networkPlaybackState WHERE positionMs > 0 ORDER BY lastPlayedAtEpochMs DESC")
     fun getNetworkResumeItems(): List<NetworkPlaybackStateDto>
+
+    // Encrypted USB volumes
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun insertUsbVolume(volume: dev.jdtech.jellyfin.models.UsbVolumeDto)
+
+    @Query("SELECT * FROM usb_volumes ORDER BY createdAt DESC")
+    fun getAllUsbVolumes(): List<dev.jdtech.jellyfin.models.UsbVolumeDto>
+
+    @Query("SELECT * FROM usb_volumes WHERE serverId = :serverId AND userId = :userId ORDER BY isDefaultTarget DESC, lastMountedAt DESC")
+    fun getUsbVolumesForSession(serverId: String, userId: String): List<dev.jdtech.jellyfin.models.UsbVolumeDto>
+
+    @Query("SELECT * FROM usb_volumes WHERE serverId = :serverId AND userId = :userId ORDER BY isDefaultTarget DESC, lastMountedAt DESC")
+    fun observeUsbVolumesForSession(serverId: String, userId: String): Flow<List<dev.jdtech.jellyfin.models.UsbVolumeDto>>
+
+    @Query("SELECT * FROM usb_volumes WHERE volumeId = :volumeId LIMIT 1")
+    fun getUsbVolume(volumeId: String): dev.jdtech.jellyfin.models.UsbVolumeDto?
+
+    @Query("UPDATE usb_volumes SET isDefaultTarget = 0")
+    fun clearDefaultUsbVolumes()
+
+    @Query("UPDATE usb_volumes SET isDefaultTarget = 1 WHERE volumeId = :volumeId")
+    fun markDefaultUsbVolume(volumeId: String)
+
+    @Transaction
+    fun setDefaultUsbVolume(volumeId: String?) {
+        clearDefaultUsbVolumes()
+        if (!volumeId.isNullOrBlank()) {
+            markDefaultUsbVolume(volumeId)
+        }
+    }
+
+    @Query(
+        "UPDATE usb_volumes SET label = :label, lastMetadataSeq = :metadataSeq, usableCapacityBytes = :usableCapacityBytes, lastMountedAt = :mountedAt WHERE volumeId = :volumeId"
+    )
+    fun updateUsbVolumeMountState(
+        volumeId: String,
+        label: String,
+        metadataSeq: Long,
+        usableCapacityBytes: Long,
+        mountedAt: Long,
+    )
+
+    @Query("DELETE FROM usb_volumes WHERE volumeId = :volumeId")
+    fun deleteUsbVolume(volumeId: String)
+
+    @Query("DELETE FROM usb_volumes WHERE serverId = :serverId")
+    fun deleteUsbVolumesByServer(serverId: String)
+
+    @Query("DELETE FROM usb_volumes")
+    fun deleteAllUsbVolumes()
 
     companion object {
         internal const val SQLITE_IN_CHUNK_SIZE = 500

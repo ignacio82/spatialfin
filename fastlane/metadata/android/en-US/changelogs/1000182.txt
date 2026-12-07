@@ -1,0 +1,3 @@
+USB-C Post-Quantum Encrypted Storage & Settings Polish for Android TV:
+- Added full-drive post-quantum encrypted (Hybrid ML-KEM-1024 + X25519 + AES-256-GCM) USB-C drive storage with automatic plug-in detection and Leanback D-pad management under Settings -> Security.
+- Polished TV Settings option rows with wrapping D-pad chips and clearer selected-state contrast.

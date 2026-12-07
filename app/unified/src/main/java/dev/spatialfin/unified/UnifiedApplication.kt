@@ -2,11 +2,19 @@ package dev.spatialfin.unified
 
 import android.app.Activity
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.content.ContextCompat
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import androidx.work.WorkManager
@@ -38,6 +46,7 @@ import dev.jdtech.jellyfin.plugins.bridge.HttpBridge
 import dev.jdtech.jellyfin.session.SessionActivationCoordinator
 import dev.jdtech.jellyfin.session.SessionMode
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
+import dev.jdtech.jellyfin.usb.UsbVolumeLifecycleCoordinator
 import dev.jdtech.jellyfin.watchnext.WatchNextScheduler
 import dev.jdtech.jellyfin.work.DownloadIntegrityWorker
 import dev.spatialfin.BuildConfig
@@ -75,6 +84,34 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
     @Inject lateinit var sessionActivationCoordinator: Lazy<SessionActivationCoordinator>
     @Inject lateinit var httpBridge: Lazy<HttpBridge>
     @Inject lateinit var xrPlayerSessionCoordinator: Lazy<XrPlayerSessionCoordinator>
+    @Inject lateinit var usbVolumeLifecycleCoordinator: Lazy<UsbVolumeLifecycleCoordinator>
+
+    private val usbBroadcastReceiver = object : BroadcastReceiver() {
+        @Suppress("DEPRECATION")
+        override fun onReceive(context: Context, intent: Intent) {
+            val device: UsbDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+            } else {
+                intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+            }
+            when (intent.action) {
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                    if (device != null) {
+                        usbVolumeLifecycleCoordinator.get().onUsbDeviceAttached(device, requestPermissionIfMissing = true)
+                    }
+                }
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    if (device != null) {
+                        usbVolumeLifecycleCoordinator.get().onUsbDeviceDetached(device)
+                    }
+                }
+                UsbVolumeLifecycleCoordinator.ACTION_USB_PERMISSION -> {
+                    val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    usbVolumeLifecycleCoordinator.get().onUsbPermissionResult(device, granted)
+                }
+            }
+        }
+    }
 
     private val isMainProcess: Boolean by lazy {
         runCatching { Application.getProcessName() == packageName }.getOrDefault(true)
@@ -160,6 +197,18 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
         XrPlayerSessionClient.installMainProcessCoordinator(xrPlayerSessionCoordinator.get())
         registerActivityLifecycleCallbacks(mainProcessActivityLifecycleCallbacks)
 
+        val usbFilter = IntentFilter().apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            addAction(UsbVolumeLifecycleCoordinator.ACTION_USB_PERMISSION)
+        }
+        ContextCompat.registerReceiver(
+            this,
+            usbBroadcastReceiver,
+            usbFilter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+
         FCastReceiverWiring.installOnAppStart(
             context = this,
             prefs = appPreferences,
@@ -209,6 +258,8 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
                 watchNextScheduler.get().schedulePeriodic(this@UnifiedApplication)
             }
             DownloadIntegrityWorker.enqueue(WorkManager.getInstance(this@UnifiedApplication))
+            usbVolumeLifecycleCoordinator.get().startObserving()
+            usbVolumeLifecycleCoordinator.get().scanConnectedDevices()
 
             splitAvDebugBridge.get().installIfDebug(this@UnifiedApplication)
 

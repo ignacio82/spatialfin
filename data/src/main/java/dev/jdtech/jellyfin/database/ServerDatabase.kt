@@ -24,6 +24,7 @@ import dev.jdtech.jellyfin.models.SpatialFinTrickplayInfoDto
 import dev.jdtech.jellyfin.models.SpatialFinUserDataDto
 import dev.jdtech.jellyfin.models.Server
 import dev.jdtech.jellyfin.models.ServerAddress
+import dev.jdtech.jellyfin.models.UsbVolumeDto
 import dev.jdtech.jellyfin.models.User
 
 @Database(
@@ -46,8 +47,9 @@ import dev.jdtech.jellyfin.models.User
             NetworkShareDto::class,
             NetworkVideoDto::class,
             NetworkPlaybackStateDto::class,
+            UsbVolumeDto::class,
         ],
-    version = 18,
+    version = 19,
     autoMigrations =
         [
             AutoMigration(from = 2, to = 3),
@@ -71,6 +73,40 @@ abstract class ServerDatabase : RoomDatabase() {
 
     @DeleteTable(tableName = "intros") class IntrosMigration : AutoMigrationSpec
 }
+
+val MIGRATION_18_19 =
+    object : Migration(startVersion = 18, endVersion = 19) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `usb_volumes` (
+                    `volumeId` TEXT NOT NULL,
+                    `serverId` TEXT NOT NULL,
+                    `userId` TEXT NOT NULL,
+                    `label` TEXT NOT NULL,
+                    `usbVendorId` INTEGER NOT NULL,
+                    `usbProductId` INTEGER NOT NULL,
+                    `usbSerialHash` TEXT,
+                    `capacityBytes` INTEGER NOT NULL,
+                    `usableCapacityBytes` INTEGER NOT NULL,
+                    `lastMetadataSeq` INTEGER NOT NULL DEFAULT 0,
+                    `lastMountedAt` INTEGER NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    `isDefaultTarget` INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(`volumeId`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("ALTER TABLE downloadtasks ADD COLUMN storageVolumeId TEXT")
+            db.execSQL("ALTER TABLE sources ADD COLUMN storageVolumeId TEXT")
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_downloadtasks_storageVolumeId` ON `downloadtasks` (`storageVolumeId`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_sources_storageVolumeId` ON `sources` (`storageVolumeId`)",
+            )
+        }
+    }
 
 val MIGRATION_17_18 =
     object : Migration(startVersion = 17, endVersion = 18) {

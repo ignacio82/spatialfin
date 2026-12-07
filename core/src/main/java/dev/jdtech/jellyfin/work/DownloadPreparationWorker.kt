@@ -29,6 +29,7 @@ import dev.jdtech.jellyfin.models.SpatialFinItem
 import dev.jdtech.jellyfin.models.SpatialFinMediaStream
 import dev.jdtech.jellyfin.models.SpatialFinMovie
 import dev.jdtech.jellyfin.models.SpatialFinSource
+import dev.jdtech.jellyfin.models.SpatialFinSourceType
 import dev.jdtech.jellyfin.models.SpatialFinSources
 import dev.jdtech.jellyfin.models.SpatialFinTrickplayInfo
 import dev.jdtech.jellyfin.models.subtitleDownloadTaskId
@@ -46,6 +47,8 @@ import dev.jdtech.jellyfin.repository.JellyfinRepositoryImpl
 import dev.jdtech.jellyfin.session.SessionActivationCoordinator
 import dev.jdtech.jellyfin.session.SessionMode
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
+import dev.jdtech.jellyfin.usb.UsbVolumeManager
+import dev.jdtech.jellyfin.usb.UsbVolumeUri
 import dev.spatialfin.unified.applock.AppLockManager
 import dev.spatialfin.unified.applock.AppLockObserver
 import java.io.File
@@ -81,6 +84,7 @@ constructor(
     private val workManager: WorkManager,
     private val sessionActivationCoordinator: SessionActivationCoordinator,
     private val appLockObserver: AppLockObserver,
+    private val usbVolumeManager: UsbVolumeManager,
 ) : CoroutineWorker(appContext, params) {
 
     private data class PrepSnapshot(
@@ -168,6 +172,8 @@ constructor(
                     params.inputData.getString(KEY_SUBTITLE_DELIVERY_METHOD)?.let { name ->
                         runCatching { SubtitleDeliveryMethod.valueOf(name) }.getOrNull()
                     },
+                targetVolumeId =
+                    params.inputData.getString(KEY_TARGET_VOLUME_ID)?.takeIf { it.isNotBlank() },
             )
 
             if (!isStillValid(snap)) {
@@ -233,37 +239,72 @@ constructor(
         val segments = snap.scopedRepository.getSegments(item.id)
         val trickplayInfo = (item as? SpatialFinSources)?.trickplayInfo?.get(request.sourceId)
 
-        val downloadsRoot = downloadStorageManager.ensureDownloadsRoot()
-        if (!downloadsRoot.exists() && !downloadsRoot.mkdirs()) {
-            error("Storage unavailable")
-        }
-        val targetFile = buildTargetFile(item, source, request)
-        val finalPath = downloadStorageManager.completedPathFor(targetFile.path)
-        val path = Uri.fromFile(targetFile)
-        val stats = android.os.StatFs(downloadsRoot.path)
-
         val estimatedTranscodeBytes = if (request.mode == DownloadMode.TRANSCODED) {
             val durationSec = if (item.runtimeTicks > 0L) item.runtimeTicks / 10_000_000.0 else 5400.0
             val bps = (request.videoBitrate ?: DEFAULT_TRANSCODE_VIDEO_BITRATE) + 192_000
             val rawEstimate = (durationSec * (bps / 8.0)).toLong()
             if (source.size > 0L) rawEstimate.coerceAtMost(source.size) else rawEstimate
         } else null
-
         val requiredBytes = estimatedTranscodeBytes ?: source.size
-        if (stats.availableBytes < requiredBytes) {
-            error("Not enough storage for $requiredBytes bytes (available ${stats.availableBytes})")
-        }
-        val requestUrl = buildDownloadUrl(item, source, request, snap.scopedApiClient)
         val existingTask = database.getDownloadTaskById(taskId)
+        val targetVolumeId = request.targetVolumeId?.takeIf { it.isNotBlank() }
+            ?: existingTask?.storageVolumeId?.takeIf { it.isNotBlank() }
+
+        val tempPath: String
+        val finalPath: String
+        val sourcePath: String
+        val initialBytesDownloaded: Long
+
+        if (targetVolumeId != null) {
+            val volumeId = runCatching { UUID.fromString(targetVolumeId) }.getOrNull()
+                ?: error("Invalid USB volume id: $targetVolumeId")
+            if (!usbVolumeManager.isVolumeMounted(volumeId)) {
+                error("USB drive is not mounted")
+            }
+            val freeBytes = usbVolumeManager.usableFreeBytes(volumeId)
+            if (requiredBytes > 0L && freeBytes < requiredBytes) {
+                error("Not enough storage on USB drive for $requiredBytes bytes (available $freeBytes)")
+            }
+            val existingRef = existingTask?.finalPath?.let(UsbVolumeUri::parse)
+                ?.takeIf { it.volumeId == volumeId }
+            val objectId = existingRef?.objectId ?: UUID.randomUUID()
+            usbVolumeManager.withSingleWriter(volumeId) { volume ->
+                if (volume.getObject(objectId) == null) {
+                    volume.openObjectForWrite(objectId)
+                }
+            }
+            tempPath = UsbVolumeUri.build(volumeId, objectId, inProgress = true)
+            finalPath = UsbVolumeUri.build(volumeId, objectId, inProgress = false)
+            sourcePath = tempPath
+            initialBytesDownloaded = usbVolumeManager.getObjectEntry(volumeId, objectId)?.logicalSizeBytes ?: 0L
+        } else {
+            val downloadsRoot = downloadStorageManager.ensureDownloadsRoot()
+            if (!downloadsRoot.exists() && !downloadsRoot.mkdirs()) {
+                error("Storage unavailable")
+            }
+            val targetFile = buildTargetFile(item, source, request)
+            finalPath = downloadStorageManager.completedPathFor(targetFile.path)
+            val path = Uri.fromFile(targetFile)
+            val stats = android.os.StatFs(downloadsRoot.path)
+            if (stats.availableBytes < requiredBytes) {
+                error("Not enough storage for $requiredBytes bytes (available ${stats.availableBytes})")
+            }
+            tempPath = targetFile.path
+            sourcePath = path.path.orEmpty()
+            initialBytesDownloaded = targetFile.takeIf(File::exists)?.length() ?: 0L
+        }
+
+        val requestUrl = buildDownloadUrl(item, source, request, snap.scopedApiClient)
         val waitingReason = currentNetworkRestrictionMessage()
 
         if (!isStillValid(snap)) return null
 
         Timber.i(
-            "DownloadPreparationWorker: enqueue itemId=%s sourceId=%s mode=%s waitingReason=%s",
+            "DownloadPreparationWorker: enqueue itemId=%s sourceId=%s mode=%s volumeId=%s waitingReason=%s",
             item.id,
             source.id,
             request.mode,
+            targetVolumeId,
             waitingReason,
         )
 
@@ -276,9 +317,9 @@ constructor(
             downloadId = null,
             requestUrl = requestUrl,
             accessToken = snap.accessToken,
-            tempPath = targetFile.path,
+            tempPath = tempPath,
             finalPath = finalPath,
-            bytesDownloaded = targetFile.takeIf(File::exists)?.length() ?: 0L,
+            bytesDownloaded = initialBytesDownloaded,
             totalBytes = if (request.mode == DownloadMode.ORIGINAL) {
                 source.size.takeIf { it > 0L }
             } else {
@@ -291,6 +332,7 @@ constructor(
                 else DownloadManager.STATUS_PAUSED,
             progress = existingTask?.progress ?: 0,
             errorMessage = waitingReason,
+            storageVolumeId = targetVolumeId,
         )
 
         when (item) {
@@ -315,8 +357,18 @@ constructor(
         }
 
         if (!isStillValid(snap)) return null
-        val sourceDto = source.toSpatialFinSourceDto(item.id, path.path.orEmpty())
-        database.insertSource(sourceDto.copy(downloadId = null))
+        val sourceDto = source.toSpatialFinSourceDto(item.id, sourcePath).let { dto ->
+            if (targetVolumeId != null) {
+                dto.copy(
+                    type = SpatialFinSourceType.USB,
+                    storageVolumeId = targetVolumeId,
+                    downloadId = null,
+                )
+            } else {
+                dto.copy(downloadId = null)
+            }
+        }
+        database.insertSource(sourceDto)
         database.insertUserData(item.toSpatialFinUserDataDto(snap.userId))
 
         if (waitingReason != null) {
@@ -618,6 +670,7 @@ constructor(
         status: Int,
         progress: Int,
         errorMessage: String?,
+        storageVolumeId: String? = null,
     ) {
         database.insertDownloadTask(
             DownloadTaskDto(
@@ -639,6 +692,7 @@ constructor(
                 progress = progress,
                 errorMessage = errorMessage,
                 updatedAt = System.currentTimeMillis(),
+                storageVolumeId = storageVolumeId,
             ),
         )
     }
@@ -707,6 +761,7 @@ constructor(
         const val KEY_AUDIO_STREAM_INDEX = "audio_stream_index"
         const val KEY_SUBTITLE_STREAM_INDEX = "subtitle_stream_index"
         const val KEY_SUBTITLE_DELIVERY_METHOD = "subtitle_delivery_method"
+        const val KEY_TARGET_VOLUME_ID = "target_volume_id"
 
         private const val INT_UNSET = Int.MIN_VALUE
         private const val MAX_AUTO_RETRIES = 3

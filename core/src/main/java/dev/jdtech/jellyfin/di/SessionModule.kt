@@ -351,6 +351,8 @@ object SessionModule {
         companionLiveSyncClient: dagger.Lazy<CompanionLiveSyncClient>,
         downloadStorageManager: dagger.Lazy<DownloadStorageManager>,
         theaterAvrTokenStore: dagger.Lazy<dev.jdtech.jellyfin.settings.domain.TheaterAvrTokenStore>,
+        usbVolumeManager: dagger.Lazy<dev.jdtech.jellyfin.usb.UsbVolumeManager>,
+        usbDeviceKeyStore: dagger.Lazy<dev.jdtech.jellyfin.usb.crypto.UsbDeviceKeyStore>,
         database: ServerDatabaseDao,
     ): PreWipeHook =
         PreWipeHook {
@@ -358,6 +360,8 @@ object SessionModule {
                 if (appPreferences.isMainProcess) {
                     runCatching { workManager.get().cancelAllWork() }
                     runCatching { theaterAvrTokenStore.get().wipeAll() }
+                    runCatching { usbVolumeManager.get().lockAndDetachImmediate() }
+                    runCatching { usbDeviceKeyStore.get().destroyDeviceKeys() }
                 }
                 runCatching { companionLiveSyncClient.get().stop() }
                 runCatching { companionConfigImporter.get().cancelPostCommitExtras() }
@@ -395,12 +399,14 @@ object SessionModule {
         workManager: dagger.Lazy<WorkManager>,
         activeDownloadRegistry: ActiveDownloadRegistry,
         downloadStorageManager: dagger.Lazy<DownloadStorageManager>,
+        usbVolumeManager: dagger.Lazy<dev.jdtech.jellyfin.usb.UsbVolumeManager>,
         database: ServerDatabaseDao,
     ): EncryptedDownloadsPurgeHook =
         EncryptedDownloadsPurgeHook {
             if (appPreferences.isMainProcess) {
                 runCatching { workManager.get().cancelAllWorkByTag("download-primary") }
                 runCatching { workManager.get().cancelUniqueWork(DownloadIntegrityWorker.UNIQUE_WORK_NAME) }
+                runCatching { usbVolumeManager.get().purgeAllForDekRotation() }
             }
             activeDownloadRegistry.cancelAll(timeoutMs = 2_000L)
             activeDownloadRegistry.commitMutex.withLock {

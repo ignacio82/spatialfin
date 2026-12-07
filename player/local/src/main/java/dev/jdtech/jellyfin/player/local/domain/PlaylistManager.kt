@@ -24,6 +24,8 @@ import dev.jdtech.jellyfin.player.core.domain.models.PlayerPerson
 import dev.jdtech.jellyfin.player.core.domain.models.TrickplayInfo
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
+import dev.jdtech.jellyfin.usb.UsbObjectReader
+import dev.jdtech.jellyfin.usb.UsbVolumeUri
 import dev.jdtech.jellyfin.plugins.repository.PluginContentRepository
 import java.util.UUID
 import javax.inject.Inject
@@ -62,18 +64,21 @@ class PlaylistManager @Inject internal constructor(
     private val appPreferences: AppPreferences,
     private val pluginContentRepository: PluginContentRepository,
     okHttpClient: OkHttpClient,
+    private val usbObjectReader: UsbObjectReader?,
 ) {
     internal constructor(
         context: Context,
         repository: JellyfinRepository,
         appPreferences: AppPreferences,
         pluginContentRepository: PluginContentRepository,
+        usbObjectReader: UsbObjectReader? = null,
     ) : this(
         context = context,
         repository = repository,
         appPreferences = appPreferences,
         pluginContentRepository = pluginContentRepository,
         okHttpClient = OkHttpClient.Builder().withSsrfGuard(UrlTargetPolicy.PUBLIC_OR_LAN).build(),
+        usbObjectReader = usbObjectReader,
     )
 
     private val subtitleProbeClient: OkHttpClient =
@@ -495,9 +500,14 @@ class PlaylistManager @Inject internal constructor(
                 appPreferences.getValue(appPreferences.nonAnimeAudioLanguage)
                     ?: appPreferences.getValue(appPreferences.preferredAudioLanguage)
             }
-        val playableSources = filterPlayableMediaSources(discoveredSources)
+        val playableSources = filterPlayableMediaSources(
+            sources = discoveredSources,
+            isUsbVolumeMounted = { volId -> usbObjectReader?.isVolumeMounted(volId) == true },
+        )
         val completedLocalSources =
-            playableSources.filter { it.type == SpatialFinSourceType.LOCAL }
+            playableSources.filter {
+                it.type == SpatialFinSourceType.LOCAL || it.type == SpatialFinSourceType.USB
+            }
         val discoveredSource =
             if (mediaSourceIndex == null) {
                 chooseBestMediaSource(
@@ -508,7 +518,9 @@ class PlaylistManager @Inject internal constructor(
                 )
             } else {
                 val indexed = discoveredSources.getOrNull(mediaSourceIndex)
-                val indexedPlayable = indexed != null && (indexed.type != SpatialFinSourceType.LOCAL || indexed in completedLocalSources)
+                val isOfflineType = indexed?.type == SpatialFinSourceType.LOCAL ||
+                    indexed?.type == SpatialFinSourceType.USB
+                val indexedPlayable = indexed != null && (!isOfflineType || indexed in completedLocalSources)
                 completedLocalSources.firstOrNull { it.id == indexed?.id }
                     ?: if (mediaSourceIndex == 0 && completedLocalSources.isNotEmpty()) {
                         completedLocalSources.first()
@@ -564,6 +576,7 @@ class PlaylistManager @Inject internal constructor(
         val mediaSource =
             if (
                 discoveredSource.type == SpatialFinSourceType.LOCAL ||
+                    discoveredSource.type == SpatialFinSourceType.USB ||
                     (!needsStreamSelection && effectiveMaxBitrate == maxBitrate)
             ) {
                 discoveredSource
@@ -606,7 +619,9 @@ class PlaylistManager @Inject internal constructor(
             if (mediaStream.type != MediaStreamType.SUBTITLE) return@filter false
             val path = mediaStream.path
             if (path.isNullOrBlank()) return@filter false
-            if (mediaSource.type == SpatialFinSourceType.LOCAL) {
+            if (mediaSource.type == SpatialFinSourceType.LOCAL ||
+                mediaSource.type == SpatialFinSourceType.USB
+            ) {
                 isReadableLocalMediaPath(path)
             } else {
                 true
@@ -755,7 +770,9 @@ class PlaylistManager @Inject internal constructor(
     ): dev.jdtech.jellyfin.models.SpatialFinSource? {
         return mediaSources.maxByOrNull { source ->
             var score = 0
-            if (source.type == SpatialFinSourceType.LOCAL) score += 500
+            if (source.type == SpatialFinSourceType.LOCAL || source.type == SpatialFinSourceType.USB) {
+                score += 500
+            }
 
             if (requestedAudioStreamIndex != null && source.mediaStreams.any { it.index == requestedAudioStreamIndex }) {
                 score += 1000
@@ -891,10 +908,18 @@ class PlaylistManager @Inject internal constructor(
         internal fun filterPlayableMediaSources(
             sources: List<dev.jdtech.jellyfin.models.SpatialFinSource>,
             isReadableFile: (java.io.File) -> Boolean = DownloadFileAccess::isReadableFile,
+            isUsbVolumeMounted: (UUID) -> Boolean = { false },
         ): List<dev.jdtech.jellyfin.models.SpatialFinSource> =
             sources.filter { source ->
-                source.type != SpatialFinSourceType.LOCAL ||
-                    isReadableLocalMediaPath(source.path, isReadableFile)
+                when (source.type) {
+                    SpatialFinSourceType.LOCAL ->
+                        isReadableLocalMediaPath(source.path, isReadableFile)
+                    SpatialFinSourceType.USB -> {
+                        val ref = UsbVolumeUri.parse(source.path)
+                        ref != null && !ref.isInProgress && isUsbVolumeMounted(ref.volumeId)
+                    }
+                    else -> true
+                }
             }
 
         internal fun isReadableLocalMediaPath(

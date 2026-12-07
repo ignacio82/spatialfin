@@ -11,6 +11,8 @@ import androidx.media3.datasource.TransferListener
 import dev.jdtech.jellyfin.database.ServerDatabaseDao
 import dev.jdtech.jellyfin.models.DownloadTaskDto
 import dev.jdtech.jellyfin.security.ContentKeyManager
+import dev.jdtech.jellyfin.usb.UsbObjectReader
+import dev.jdtech.jellyfin.usb.UsbVolumeUri
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -146,6 +148,7 @@ class EncryptedLocalDataSourceFactory(
     private val delegate: DataSource.Factory,
     private val contentKeyManager: ContentKeyManager,
     private val database: ServerDatabaseDao,
+    private val usbObjectReader: UsbObjectReader? = null,
 ) : DataSource.Factory {
     private var transferListener: TransferListener? = null
 
@@ -158,6 +161,7 @@ class EncryptedLocalDataSourceFactory(
         delegateFactory = delegate,
         contentKeyManager = contentKeyManager,
         database = database,
+        usbObjectReader = usbObjectReader,
         transferListener = transferListener,
     )
 }
@@ -167,12 +171,27 @@ private class DispatchingDataSource(
     private val delegateFactory: DataSource.Factory,
     private val contentKeyManager: ContentKeyManager,
     private val database: ServerDatabaseDao,
+    private val usbObjectReader: UsbObjectReader?,
     private val transferListener: TransferListener?,
 ) : DataSource {
     private var active: DataSource? = null
 
     override fun open(dataSpec: DataSpec): Long {
         val scheme = dataSpec.uri.scheme
+        if (scheme.equals(UsbVolumeUri.SCHEME, ignoreCase = true)) {
+            val reader = usbObjectReader
+                ?: throw IOException("USB encrypted storage reader unavailable for ${dataSpec.uri}")
+            val usbSource = UsbVaultDataSource(reader = reader, transferListener = transferListener)
+            active = usbSource
+            return try {
+                usbSource.open(dataSpec)
+            } catch (t: Throwable) {
+                runCatching { usbSource.close() }
+                active = null
+                throw t
+            }
+        }
+
         val isLocalFile = scheme == null || scheme.equals("file", ignoreCase = true)
 
         var resolvedTask: DownloadTaskDto? = null

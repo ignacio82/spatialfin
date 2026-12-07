@@ -40,9 +40,10 @@
   <li><strong>AniSkip Crowd Timestamps:</strong> Optional anime OP/ED fallback via MAL ID when enabled in Settings.</li>
 </ol>
 
-<h2>Offline Downloads, Media3 Transcoding &amp; SMB/NFS</h2>
+<h2>Offline Downloads, USB-C Post-Quantum Vault &amp; SMB/NFS</h2>
 <ul>
   <li><strong>Resumable Offline Vault (<code>Download/SpatialFin</code>):</strong> Downloaded files are stored under <code>Download/SpatialFin</code> with download integrity checks and an optional <strong>Delete after watching</strong> toggle.</li>
+  <li><strong>USB-C Post-Quantum Encrypted Thumb Drives:</strong> Plug a USB-C thumb drive (USB Mass Storage Bulk-Only Transport) into Galaxy XR, phone/Beam Pro, or Android TV to download Jellyfin media straight onto removable storage with zero onboard flash staging. SpatialFin formats the drive with a 4 MiB fixed-slab container encrypted using <strong>Hybrid ML-KEM-1024 (NIST FIPS 203) + X25519 + AES-256-GCM</strong> bound exclusively to your device, automatically detects and mounts known drives on plug-in, supports instant <strong>Safe Eject</strong> and <strong>Forget Drive</strong>, and keeps artwork and subtitles cached onboard so your library stays browsable when unplugged.</li>
   <li><strong>On-Device Media3 Offline Transcoding:</strong> If a downloaded or local file triggers a codec/container decode error during airplane mode (or via pre-flight download optimization), SpatialFin invokes Media3 <code>Transformer</code> locally to convert the video into universal H.264/AAC MP4 with live progress and cancellation.</li>
   <li><strong>Local Folders, Open With &amp; SMB/NFS:</strong> Play local device files directly via Android <strong>Open with</strong> intents or mount SMB/NFS shares with optional TMDB metadata matching.</li>
 </ul>
@@ -55,8 +56,8 @@
 <h2 id="security-and-encryption">App Lock, AES-256-CTR Downloads &amp; Threat Model</h2>
 <ul>
   <li><strong>App Lock Modes:</strong> Lock access to SpatialFin (including switching away from protected screens) using device <strong>Biometrics</strong> or a local <strong>PBKDF2 PIN</strong>.</li>
-  <li><strong>Encrypted Offline Media:</strong> Enable encrypted downloads to store cached video files as <strong>AES-256-CTR</strong> ciphertexts decrypted streamingly during local playback inside SpatialFin rather than left readable in clear MP4/MKV files.</li>
-  <li><strong>Local Threat Model &amp; Recovery Boundary:</strong> Encryption keys and App Lock credentials stay strictly on-device inside Android keystore/encrypted preferences—neither Jellyfin nor <a href="/companion/">Companion Hub</a> holds copies. This protects casual shared-device access and filesystem snooping on lost devices, while root-level memory inspection while unlocked remains outside an app-level threat model.</li>
+  <li><strong>Encrypted Offline Media:</strong> Enable encrypted downloads to store onboard cached video files as <strong>AES-256-CTR</strong> ciphertexts, or initialize a dedicated USB-C drive with full-drive <strong>Hybrid ML-KEM-1024 + X25519 + AES-256-GCM</strong> encryption decrypted streamingly during playback inside SpatialFin.</li>
+  <li><strong>Local Threat Model &amp; Recovery Boundary:</strong> Encryption keys (including the device's ML-KEM-1024 + X25519 USB identity) and App Lock credentials stay strictly on-device inside Android keystore/encrypted storage—neither Jellyfin nor <a href="/companion/">Companion Hub</a> holds copies. Note: Android may display an "Unsupported USB drive — Format" notification when a SpatialFin-encrypted drive is plugged in; dismiss or ignore it, as formatting in Android erases the encrypted vault.</li>
 </ul>
 
 <h2>Verify It Works</h2>

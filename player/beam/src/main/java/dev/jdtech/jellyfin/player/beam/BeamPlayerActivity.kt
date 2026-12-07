@@ -387,6 +387,7 @@ class BeamPlayerActivity : AppCompatActivity() {
     @Inject lateinit var repository: JellyfinRepository
     @Inject lateinit var serverDatabase: dev.jdtech.jellyfin.database.ServerDatabaseDao
     @Inject lateinit var contentKeyManager: dev.jdtech.jellyfin.security.ContentKeyManager
+    @Inject lateinit var usbObjectReader: dev.jdtech.jellyfin.usb.UsbObjectReader
     @Inject lateinit var fcastController: dev.jdtech.jellyfin.fcast.sender.FCastCastingController
     @Inject lateinit var appLockObserver: dev.spatialfin.unified.applock.AppLockObserver
 
@@ -889,6 +890,7 @@ class BeamPlayerActivity : AppCompatActivity() {
                 ),
                 contentKeyManager = contentKeyManager,
                 database = serverDatabase,
+                usbObjectReader = usbObjectReader,
             )
         val mediaSourceFactory =
             SideloadedSubtitleMediaSourceFactory(

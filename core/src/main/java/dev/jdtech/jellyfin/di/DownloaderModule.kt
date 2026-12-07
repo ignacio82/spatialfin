@@ -36,6 +36,7 @@ object DownloaderModule {
         appLockObserver: AppLockObserver,
         activeDownloadRegistry: ActiveDownloadRegistry,
         contentKeyManager: ContentKeyManager,
+        usbVolumeManager: dev.jdtech.jellyfin.usb.UsbVolumeManager,
     ): Downloader {
         return DownloaderImpl(
             context = application,
@@ -48,6 +49,7 @@ object DownloaderModule {
             appLockObserver = appLockObserver,
             activeDownloadRegistry = activeDownloadRegistry,
             contentKeyManager = contentKeyManager,
+            usbVolumeManager = usbVolumeManager,
         )
     }
 

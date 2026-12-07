@@ -40,12 +40,14 @@ object RepositoryModule {
         application: Application,
         serverDatabase: ServerDatabaseDao,
         appPreferences: AppPreferences,
+        usbVolumeManager: dev.jdtech.jellyfin.usb.UsbVolumeManager,
     ): DownloadStorageManager =
         DownloadStorageManager(
             context = application,
             database = serverDatabase,
             isMainProcess = appPreferences.isMainProcess,
             isContentEncryptionEnabled = { appPreferences.getValue(appPreferences.contentEncryptionEnabled) },
+            usbStorageDelegate = usbVolumeManager,
         )
 
     @Singleton

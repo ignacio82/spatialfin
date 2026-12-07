@@ -861,6 +861,24 @@ class SettingsViewModel @Inject constructor(
                                                     backendPreference =
                                                         appPreferences.contentEncryptionEnabled,
                                                 ),
+                                                PreferenceSwitch(
+                                                    nameStringResource =
+                                                        R.string.settings_usb_encrypted_storage_title,
+                                                    descriptionStringRes =
+                                                        R.string.settings_usb_encrypted_storage_summary,
+                                                    iconDrawableId = R.drawable.ic_lock,
+                                                    backendPreference =
+                                                        appPreferences.usbEncryptedStorageEnabled,
+                                                ),
+                                                PreferenceSwitch(
+                                                    nameStringResource =
+                                                        R.string.settings_usb_auto_open_downloads_title,
+                                                    descriptionStringRes =
+                                                        R.string.settings_usb_auto_open_downloads_summary,
+                                                    iconDrawableId = R.drawable.ic_lock,
+                                                    backendPreference =
+                                                        appPreferences.usbAutoOpenDownloadsOnAttach,
+                                                ),
                                                 PreferenceCategory(
                                                     nameStringResource =
                                                         R.string.settings_delete_unencrypted_title,

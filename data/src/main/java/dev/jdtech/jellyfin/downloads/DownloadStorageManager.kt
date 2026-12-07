@@ -21,6 +21,7 @@ import dev.jdtech.jellyfin.models.SpatialFinSourceType
 import dev.jdtech.jellyfin.models.isDownloaded
 import dev.jdtech.jellyfin.models.toSpatialFinEpisode
 import dev.jdtech.jellyfin.models.toSpatialFinMovie
+import dev.jdtech.jellyfin.usb.UsbVolumeUri
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.AtomicMoveNotSupportedException
@@ -51,12 +52,24 @@ data class OrphanedDownloadCleanupResult(
     val requiresSystemConfirmationUris: List<Uri> = emptyList(),
 )
 
+/**
+ * Callback interface decoupling `:data`'s [DownloadStorageManager] from `:core`'s
+ * `UsbVolumeManager` singleton so USB deletions and mount-time reconciliation work
+ * without Hilt annotations or circular dependencies in `:data`.
+ */
+interface UsbStorageDelegate {
+    fun isVolumeMounted(volumeId: UUID): Boolean
+    suspend fun listMountedObjectIds(volumeId: UUID): Set<UUID>?
+    suspend fun deleteObjects(volumeId: UUID, objectIds: Collection<UUID>): Int
+}
+
 class DownloadStorageManager
 constructor(
     private val context: Context,
     private val database: ServerDatabaseDao,
     private val isMainProcess: Boolean = true,
     private val isContentEncryptionEnabled: () -> Boolean = { false },
+    private val usbStorageDelegate: UsbStorageDelegate? = null,
 ) {
     private val tombstoneLock = Any()
 
@@ -178,6 +191,8 @@ constructor(
 
     fun deletePhysicalFileAndMediaStore(path: String) {
         if (path.isBlank()) return
+        // USB objects live in the encrypted slab store, not in MediaStore or java.io.File.
+        if (UsbVolumeUri.isUsbUri(path)) return
         val completed = completedPathFor(path)
         val candidates =
             listOf(path, completed, "$completed.enc.tmp")
@@ -231,7 +246,7 @@ constructor(
         val activeLocalItemIds =
             database.getAllSources()
                 .filter {
-                    it.type == SpatialFinSourceType.LOCAL &&
+                    (it.type == SpatialFinSourceType.LOCAL || it.type == SpatialFinSourceType.USB) &&
                         !isDownloadMarkedDeleted(it.itemId, it.path) &&
                         belongsToServer(it.itemId, serverId)
                 }
@@ -501,6 +516,7 @@ constructor(
 
             database.deleteSource(source.id)
             if (deletePhysicalFile) {
+                deleteUsbObjectIfMounted(source.path)
                 deletePhysicalFileAndMediaStore(source.path)
             }
 
@@ -558,7 +574,80 @@ constructor(
         }
     }
 
-    private fun purgeSingleItemById(
+    private suspend fun deleteUsbObjectIfMounted(path: String) {
+        val ref = UsbVolumeUri.parse(path) ?: return
+        val delegate = usbStorageDelegate ?: return
+        if (delegate.isVolumeMounted(ref.volumeId)) {
+            runCatching { delegate.deleteObjects(ref.volumeId, listOf(ref.objectId)) }
+        }
+    }
+
+    /**
+     * Room-authoritative mount-time reconciliation for a mounted encrypted USB volume:
+     * 1. Sweeps any object on the USB drive whose `objectId` is absent from Room (`sources` or
+     *    `downloadtasks` for [volumeId]), immediately freeing slabs from offline deletes or
+     *    abandoned `IN_PROGRESS` downloads.
+     * 2. Prunes stale Room USB sources/tasks whose `objectId` is missing from the mounted drive.
+     */
+    suspend fun reconcileMountedUsbVolume(volumeId: UUID, serverId: String?, userId: UUID?) {
+        if (!isMainProcess) return
+        val delegate = usbStorageDelegate ?: return
+        withContext(Dispatchers.IO) {
+            val mountedObjectIds = delegate.listMountedObjectIds(volumeId) ?: return@withContext
+            val volumeKey = volumeId.toString()
+
+            val roomSources = database.getSourcesByStorageVolume(volumeKey)
+            val roomTasks = database.getDownloadTasksByStorageVolume(volumeKey)
+
+            val referencedIds = LinkedHashSet<UUID>()
+            for (src in roomSources) {
+                if (!isDownloadMarkedDeleted(src.itemId, src.path)) {
+                    UsbVolumeUri.parse(src.path)?.takeIf { it.volumeId == volumeId }?.let {
+                        referencedIds.add(it.objectId)
+                    }
+                }
+            }
+            for (task in roomTasks) {
+                val uri = task.finalPath.ifBlank { task.tempPath }
+                if (!isDownloadMarkedDeleted(task.itemId, uri)) {
+                    UsbVolumeUri.parse(uri)?.takeIf { it.volumeId == volumeId }?.let {
+                        referencedIds.add(it.objectId)
+                    }
+                }
+            }
+
+            // 1. Free unreferenced objects on the USB drive
+            val unreferencedOnDrive = mountedObjectIds.filter { it !in referencedIds }
+            if (unreferencedOnDrive.isNotEmpty()) {
+                runCatching { delegate.deleteObjects(volumeId, unreferencedOnDrive) }
+            }
+
+            // 2. Prune stale Room sources whose objectId is absent from the mounted drive
+            for (src in roomSources) {
+                val ref = UsbVolumeUri.parse(src.path) ?: continue
+                if (ref.volumeId != volumeId) continue
+                if (ref.objectId !in mountedObjectIds && !src.path.endsWith(DOWNLOAD_TEMP_SUFFIX)) {
+                    val item = database.getMovieOrNull(src.itemId)?.toSpatialFinMovie(database, userId)
+                        ?: database.getEpisodeOrNull(src.itemId)?.toSpatialFinEpisode(database, userId)
+                    if (item != null) {
+                        val matching = item.sources.firstOrNull { it.id == src.id }
+                        if (matching != null) {
+                            deleteItemBlocking(item, matching)
+                        }
+                    } else {
+                        database.deleteSource(src.id)
+                    }
+                    database.deleteDownloadTask(src.itemId, src.id)
+                }
+            }
+
+            if (serverId != null) {
+                pruneEmptySeasonsAndShows(serverId, userId)
+            }
+        }
+    }
+
+    private suspend fun purgeSingleItemById(
         itemId: UUID,
         seasonId: UUID?,
         seriesId: UUID?,
@@ -581,6 +670,7 @@ constructor(
 
         dbSources.forEach { src ->
             if (deletePhysicalFile) {
+                deleteUsbObjectIfMounted(src.path)
                 deletePhysicalFileAndMediaStore(src.path)
             }
             database.getMediaStreamsBySourceId(src.id).forEach { ms ->
@@ -704,14 +794,15 @@ constructor(
         }
 
         for (task in database.getAllDownloadTasks()) {
+            if (task.storageVolumeId != null) continue
             if (
                 task.status != DownloadManager.STATUS_FAILED &&
                     !isDownloadMarkedDeleted(task.itemId, task.finalPath.ifBlank { task.tempPath })
             ) {
-                if (task.tempPath.isNotBlank()) {
+                if (task.tempPath.isNotBlank() && !UsbVolumeUri.isUsbUri(task.tempPath)) {
                     activePaths.add(File(task.tempPath).absolutePath)
                 }
-                if (task.finalPath.isNotBlank()) {
+                if (task.finalPath.isNotBlank() && !UsbVolumeUri.isUsbUri(task.finalPath)) {
                     val absFinal = File(task.finalPath).absolutePath
                     activePaths.add(absFinal)
                     activePaths.add("$absFinal.enc.tmp")

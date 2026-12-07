@@ -75,7 +75,9 @@ class EpisodeDownloadHygieneCoordinator(
             if (!isFenceValid(effectiveServerId, effectiveUserId, effectiveEpoch)) return@withContext
 
             val localEpisodeDto = database.getEpisodeOrNull(itemId)
-            val localSources = database.getSources(itemId).filter { it.type == SpatialFinSourceType.LOCAL }
+            val localSources = database.getSources(itemId).filter {
+                it.type == SpatialFinSourceType.LOCAL || it.type == SpatialFinSourceType.USB
+            }
             val localEpisode = if (localEpisodeDto != null && effectiveUserId != null) {
                 runCatching { localEpisodeDto.toSpatialFinEpisode(database, effectiveUserId) }.getOrNull()
             } else {
@@ -83,7 +85,9 @@ class EpisodeDownloadHygieneCoordinator(
             }
 
             val hadLocalDownload = localSources.isNotEmpty() ||
-                localEpisode?.sources?.any { it.type == SpatialFinSourceType.LOCAL } == true
+                localEpisode?.sources?.any {
+                    it.type == SpatialFinSourceType.LOCAL || it.type == SpatialFinSourceType.USB
+                } == true
             if (!hadLocalDownload) return@withContext
 
             val primaryTask = database.getDownloadTasksByItemId(itemId)
@@ -100,19 +104,20 @@ class EpisodeDownloadHygieneCoordinator(
                     .getOrNull()
             }
 
-            if (autoDelete && episode != null) {
+            val existingOfflineSource =
+                episode?.sources?.firstOrNull {
+                    it.type == SpatialFinSourceType.LOCAL || it.type == SpatialFinSourceType.USB
+                } ?: localSources.firstOrNull()?.toSpatialFinSource(database)
+            val preservedVolumeId = existingOfflineSource?.storageVolumeId ?: primaryTask?.storageVolumeId
+
+            if (autoDelete && episode != null && existingOfflineSource != null) {
                 if (!isFenceValid(effectiveServerId, effectiveUserId, effectiveEpoch)) return@withContext
-                val sourceToDelete =
-                    episode.sources.firstOrNull { it.type == SpatialFinSourceType.LOCAL }
-                        ?: localSources.firstOrNull()?.toSpatialFinSource(database)
-                if (sourceToDelete != null) {
-                    runCatching {
-                        Timber.i("EpisodeDownloadHygiene: auto-deleting watched episode %s (%s)", episode.name, itemId)
-                        downloader.deleteItem(episode, sourceToDelete)
-                    }.onFailure { e ->
-                        if (e is CancellationException) throw e
-                        Timber.w(e, "EpisodeDownloadHygiene: failed to auto-delete watched episode %s", itemId)
-                    }
+                runCatching {
+                    Timber.i("EpisodeDownloadHygiene: auto-deleting watched episode %s (%s)", episode.name, itemId)
+                    downloader.deleteItem(episode, existingOfflineSource)
+                }.onFailure { e ->
+                    if (e is CancellationException) throw e
+                    Timber.w(e, "EpisodeDownloadHygiene: failed to auto-delete watched episode %s", itemId)
                 }
             }
 
@@ -132,14 +137,16 @@ class EpisodeDownloadHygieneCoordinator(
                     )
                     if (candidates.isNotEmpty() && isFenceValid(effectiveServerId, effectiveUserId, effectiveEpoch)) {
                         Timber.i(
-                            "EpisodeDownloadHygiene: auto-queuing %d next episode(s) for series=%s",
+                            "EpisodeDownloadHygiene: auto-queuing %d next episode(s) for series=%s volumeId=%s",
                             candidates.size,
                             episode.seriesId,
+                            preservedVolumeId,
                         )
                         downloader.downloadItems(
                             episodes = candidates,
                             settings = BulkDownloadSettings(
                                 mode = if (wasTranscoded) DownloadMode.TRANSCODED else DownloadMode.ORIGINAL,
+                                targetVolumeId = preservedVolumeId,
                             ),
                         )
                     }

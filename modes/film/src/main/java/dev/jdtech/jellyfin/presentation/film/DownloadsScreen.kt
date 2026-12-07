@@ -9,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,7 +53,10 @@ import dev.jdtech.jellyfin.presentation.film.components.ActiveDownloadRow
 import dev.jdtech.jellyfin.presentation.film.components.BrowseHeaderAction
 import dev.jdtech.jellyfin.presentation.film.components.CollectionGrid
 import dev.jdtech.jellyfin.presentation.film.components.DeleteDownloadDialog
+import dev.jdtech.jellyfin.presentation.film.components.UsbDriveInitializeDialog
+import dev.jdtech.jellyfin.presentation.film.components.UsbStorageStatusBanner
 import dev.jdtech.jellyfin.presentation.film.components.XrBrowseHeader
+import dev.jdtech.jellyfin.usb.UsbVolumeState
 import dev.jdtech.jellyfin.utils.ActiveDownloadEntry
 import dev.jdtech.jellyfin.utils.DownloadVerificationReport
 import dev.jdtech.jellyfin.presentation.utils.rememberSafePadding
@@ -74,8 +79,11 @@ fun DownloadsScreen(
     val pendingMediaStoreDeleteUris by viewModel.pendingMediaStoreDeleteUris.collectAsStateWithLifecycle()
     val autoDeleteWatched by viewModel.autoDeleteWatched.collectAsStateWithLifecycle()
     val autoDownloadNextCount by viewModel.autoDownloadNextCount.collectAsStateWithLifecycle()
+    val usbState by viewModel.usbState.collectAsStateWithLifecycle()
+    val usbInitError by viewModel.usbInitError.collectAsStateWithLifecycle()
     var pendingDeleteItem by remember { mutableStateOf<SpatialFinItem?>(null) }
     var showHygieneDialog by remember { mutableStateOf(false) }
+    var showUsbInitDialog by remember { mutableStateOf(false) }
 
     val mediaStoreDeleteLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult(),
@@ -113,12 +121,17 @@ fun DownloadsScreen(
         isCleaningOrphans = isCleaningOrphans,
         autoDeleteWatched = autoDeleteWatched,
         autoDownloadNextCount = autoDownloadNextCount,
+        usbState = usbState,
         onAutoDeleteWatchedChange = { viewModel.setAutoDeleteWatched(it) },
         onAutoDownloadNextCountChange = { viewModel.setAutoDownloadNextCount(it) },
         onVerifyClick = { viewModel.verifyDownloadsManually() },
         onCleanOrphansClick = { viewModel.cleanOrphanedDownloads() },
         onOpenHygieneClick = { showHygieneDialog = true },
         onDismissReport = { viewModel.dismissVerificationReport() },
+        onRequestUsbPermission = { viewModel.requestUsbPermission() },
+        onOpenUsbInitialize = { showUsbInitDialog = true },
+        onSafeEjectUsb = { viewModel.safeEjectUsbDrive() },
+        onForgetUsb = { viewModel.forgetUsbDrive(it) },
         onDeleteItem = { pendingDeleteItem = it },
         onAction = { action ->
             when (action) {
@@ -127,6 +140,47 @@ fun DownloadsScreen(
             }
         },
     )
+
+    if (showUsbInitDialog) {
+        val promptInfo = when (val cur = usbState) {
+            is UsbVolumeState.UninitializedDrive -> Triple(
+                listOfNotNull(cur.descriptor.vendor, cur.descriptor.product)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                    .ifBlank { "USB Storage Drive" },
+                cur.capacityBytes,
+                false,
+            )
+            is UsbVolumeState.ForgottenDriveDetected -> Triple(
+                listOfNotNull(cur.descriptor.vendor, cur.descriptor.product)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                    .ifBlank { "USB Storage Drive" },
+                cur.capacityBytes,
+                true,
+            )
+            is UsbVolumeState.Initializing -> Triple(cur.label, 0L, false)
+            else -> null
+        }
+        if (promptInfo != null) {
+            UsbDriveInitializeDialog(
+                deviceTitle = promptInfo.first,
+                capacityBytes = promptInfo.second,
+                isForgottenDrive = promptInfo.third,
+                isInitializing = usbState is UsbVolumeState.Initializing,
+                errorMessage = usbInitError,
+                onConfirm = { label, setAsDefault ->
+                    viewModel.initializeUsbDrive(label, setAsDefault) {
+                        showUsbInitDialog = false
+                    }
+                },
+                onDismiss = {
+                    viewModel.clearUsbInitError()
+                    showUsbInitDialog = false
+                },
+            )
+        }
+    }
 
     pendingDeleteItem?.let { item ->
         DeleteDownloadDialog(
@@ -219,6 +273,7 @@ private fun EpisodeDownloadHygieneDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DownloadsScreenLayout(
     state: CollectionState,
@@ -230,12 +285,17 @@ private fun DownloadsScreenLayout(
     isCleaningOrphans: Boolean = false,
     autoDeleteWatched: Boolean = false,
     autoDownloadNextCount: Int = 0,
+    usbState: UsbVolumeState = UsbVolumeState.Disconnected,
     onAutoDeleteWatchedChange: (Boolean) -> Unit = {},
     onAutoDownloadNextCountChange: (Int) -> Unit = {},
     onVerifyClick: () -> Unit = {},
     onCleanOrphansClick: () -> Unit = {},
     onOpenHygieneClick: () -> Unit = {},
     onDismissReport: () -> Unit = {},
+    onRequestUsbPermission: () -> Unit = {},
+    onOpenUsbInitialize: () -> Unit = {},
+    onSafeEjectUsb: () -> Unit = {},
+    onForgetUsb: (java.util.UUID) -> Unit = {},
     onDeleteItem: ((SpatialFinItem) -> Unit)? = null,
     onAction: (CollectionAction) -> Unit,
 ) {
@@ -271,57 +331,60 @@ private fun DownloadsScreenLayout(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
+                    FilterChip(
+                        selected = autoDeleteWatched,
+                        onClick = { onAutoDeleteWatchedChange(!autoDeleteWatched) },
+                        label = {
+                            Text(
+                                text = if (autoDeleteWatched) "Auto-delete watched: On" else "Auto-delete watched: Off",
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        },
+                    )
+                    Text(
+                        text = "Auto-download next:",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    listOf(0 to "Off", 1 to "Next 1", 2 to "Next 2").forEach { (count, label) ->
                         FilterChip(
-                            selected = autoDeleteWatched,
-                            onClick = { onAutoDeleteWatchedChange(!autoDeleteWatched) },
-                            label = {
-                                Text(
-                                    text = if (autoDeleteWatched) "Auto-delete watched: On" else "Auto-delete watched: Off",
-                                )
-                            },
+                            selected = autoDownloadNextCount == count,
+                            onClick = { onAutoDownloadNextCountChange(count) },
+                            label = { Text(label, maxLines = 1, softWrap = false) },
                         )
+                    }
+                    if (activeDownloads.isNotEmpty()) {
                         Text(
-                            text = "Auto-download next:",
-                            style = MaterialTheme.typography.labelLarge,
+                            text = "${activeDownloads.size} downloading",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    if (storageUsedBytes > 0L) {
+                        Text(
+                            text = Formatter.formatFileSize(context, storageUsedBytes) + " used",
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        listOf(0 to "Off", 1 to "Next 1", 2 to "Next 2").forEach { (count, label) ->
-                            FilterChip(
-                                selected = autoDownloadNextCount == count,
-                                onClick = { onAutoDownloadNextCountChange(count) },
-                                label = { Text(label) },
-                            )
-                        }
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        if (activeDownloads.isNotEmpty()) {
-                            Text(
-                                text = "${activeDownloads.size} downloading",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        if (storageUsedBytes > 0L) {
-                            Text(
-                                text = Formatter.formatFileSize(context, storageUsedBytes) + " used",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
                     }
                 }
+            }
+            if (usbState !is UsbVolumeState.Disconnected) {
+                Spacer(Modifier.height(8.dp))
+                UsbStorageStatusBanner(
+                    usbState = usbState,
+                    onRequestPermission = onRequestUsbPermission,
+                    onOpenInitialize = onOpenUsbInitialize,
+                    onSafeEject = onSafeEjectUsb,
+                    onForget = onForgetUsb,
+                )
             }
             if (orphanedReport.totalCount > 0) {
                 Spacer(Modifier.height(8.dp))

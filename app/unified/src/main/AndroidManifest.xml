@@ -212,6 +212,23 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- Zero-UI translucent trampoline for USB-C Mass Storage (BOT) auto-detect & mount -->
+        <activity
+            android:name=".unified.UsbAttachTrampolineActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/usb_mass_storage_device_filter" />
+        </activity>
+
         <!--
           Legacy completion receiver for the system DownloadManager. SpatialFin no
           longer enqueues into the system DownloadManager (all downloads run through

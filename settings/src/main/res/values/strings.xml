@@ -113,6 +113,10 @@
     <!-- Content encryption -->
     <string name="settings_content_encryption_title">Encrypt new downloads</string>
     <string name="settings_content_encryption_summary">Downloads finished after this is turned on are stored AES-256 encrypted with a device-local key. Existing files stay readable until replaced or deleted.</string>
+    <string name="settings_usb_encrypted_storage_title">Encrypted USB-C drive storage</string>
+    <string name="settings_usb_encrypted_storage_summary">Automatically detect and mount SpatialFin post-quantum encrypted USB-C thumb drives for offline downloads.</string>
+    <string name="settings_usb_auto_open_downloads_title">Open Downloads when USB drive attaches</string>
+    <string name="settings_usb_auto_open_downloads_summary">Bring SpatialFin to the foreground when a recognized encrypted USB drive is plugged in. Off mounts silently in the background.</string>
     <string name="settings_delete_unencrypted_title">Delete unencrypted downloads</string>
     <string name="settings_delete_unencrypted_summary">Tap to see how many local files are still stored unencrypted, and delete them. You can re-download them afterwards.</string>
     <string name="settings_delete_unencrypted_dialog_title">Delete %1$d unencrypted file(s)?</string>

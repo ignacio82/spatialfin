@@ -54,6 +54,10 @@ import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import dev.jdtech.jellyfin.settings.domain.Constants
 import dev.jdtech.jellyfin.settings.domain.XrProcessPreferenceBridge
 import dev.jdtech.jellyfin.settings.presentation.enums.QualityOption
+import dev.jdtech.jellyfin.usb.UsbDetachedIOException
+import dev.jdtech.jellyfin.usb.UsbObjectReader
+import dev.jdtech.jellyfin.usb.UsbVolumeLockedIOException
+import dev.jdtech.jellyfin.usb.UsbVolumeUri
 import dev.spatialfin.unified.applock.AppLockManager
 import dev.spatialfin.unified.applock.AppLockObserver
 import java.io.File
@@ -111,6 +115,7 @@ constructor(
     private val appLockObserver: AppLockObserver,
     val xrProcessPreferenceBridge: XrProcessPreferenceBridge,
     private val database: ServerDatabaseDao?,
+    private val usbObjectReader: UsbObjectReader?,
 ) : ViewModel(), Player.Listener {
 
     constructor(
@@ -125,6 +130,7 @@ constructor(
         appLockObserver: AppLockObserver = AppLockObserver.NoOp,
         xrProcessPreferenceBridge: XrProcessPreferenceBridge = XrProcessPreferenceBridge.NoOp,
         database: ServerDatabaseDao? = null,
+        usbObjectReader: UsbObjectReader? = null,
     ) : this(
         application = application,
         playlistManager = playlistManager,
@@ -138,6 +144,7 @@ constructor(
         appLockObserver = appLockObserver,
         xrProcessPreferenceBridge = xrProcessPreferenceBridge,
         database = database,
+        usbObjectReader = usbObjectReader,
     )
 
     data class BoundSessionKey(
@@ -588,6 +595,28 @@ constructor(
                 }
             }
         }
+        usbObjectReader?.let { reader ->
+            viewModelScope.launch {
+                reader.observeDetachEvents().collect { detachedVolumeId ->
+                    val activeUri = currentMediaUri?.toString()
+                        ?: currentPlayerItem()?.mediaSourceUri
+                    val ref = activeUri?.let(UsbVolumeUri::parse)
+                    if (ref != null && ref.volumeId == detachedVolumeId) {
+                        Timber.w("PlayerViewModel: active USB volume %s detached; stopping playback", detachedVolumeId)
+                        runCatching { player.stop() }
+                        _uiState.update {
+                            it.copy(
+                                playbackError = PlaybackError(
+                                    message = "USB drive disconnected",
+                                    detail = "USB_DETACHED",
+                                    canTranscodeOffline = false,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -875,6 +904,20 @@ constructor(
         if (uriStr.startsWith("http://", ignoreCase = true) || uriStr.startsWith("https://", ignoreCase = true)) {
             return false
         }
+        if (UsbVolumeUri.isUsbUri(uriStr)) {
+            val ref = UsbVolumeUri.parse(uriStr) ?: return false
+            if (ref.isInProgress) return false
+            if (usbObjectReader?.isVolumeMounted(ref.volumeId) != true) return false
+            val dao = database ?: return true
+            val ownerServerId = dao.getDownloadTaskServerId(item.itemId)
+            if (ownerServerId != null && ownerServerId != serverId) return false
+            val task = dao.getDownloadTaskByFinalPath(uriStr)
+            if (task != null) {
+                val taskOwner = dao.resolveDownloadTaskServerId(task)
+                if (taskOwner != null && taskOwner != serverId) return false
+            }
+            return true
+        }
         val parsed = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return false
         val scheme = parsed.scheme
         if (scheme != null && !scheme.equals("file", ignoreCase = true)) {
@@ -897,6 +940,7 @@ constructor(
 
     private fun isEncryptedLocalUri(uriStr: String?): Boolean {
         if (uriStr.isNullOrBlank()) return false
+        if (UsbVolumeUri.isUsbUri(uriStr)) return true
         val dao = database ?: return false
         val parsed = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return false
         val scheme = parsed.scheme
@@ -2447,6 +2491,32 @@ constructor(
             player.currentMediaItem?.mediaId,
             player.currentPosition,
         )
+
+        val causeChain = generateSequence<Throwable>(error) { it.cause }
+        if (causeChain.any { it is UsbDetachedIOException }) {
+            _uiState.update {
+                it.copy(
+                    playbackError = PlaybackError(
+                        message = "USB drive disconnected",
+                        detail = "USB_DETACHED",
+                        canTranscodeOffline = false,
+                    ),
+                )
+            }
+            return
+        }
+        if (causeChain.any { it is UsbVolumeLockedIOException }) {
+            _uiState.update {
+                it.copy(
+                    playbackError = PlaybackError(
+                        message = "Unlock SpatialFin to continue playback",
+                        detail = "USB_LOCKED",
+                        canTranscodeOffline = false,
+                    ),
+                )
+            }
+            return
+        }
 
         val currentItem = currentPlayerItem()
         val currentItemId = _uiState.value.currentItemId?.let { runCatching { UUID.fromString(it) }.getOrNull() }

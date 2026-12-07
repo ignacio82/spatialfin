@@ -39,6 +39,9 @@ import dev.jdtech.jellyfin.security.ContentKeyManager
 import dev.jdtech.jellyfin.session.SessionActivationCoordinator
 import dev.jdtech.jellyfin.session.SessionMode
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
+import dev.jdtech.jellyfin.usb.UsbVolumeManager
+import dev.jdtech.jellyfin.usb.UsbVolumeUri
+import dev.jdtech.jellyfin.usb.store.SlabObjectState
 import dev.jdtech.jellyfin.work.BulkDownloadResolutionWorker
 import dev.jdtech.jellyfin.work.DownloadIntegrityWorker
 import dev.jdtech.jellyfin.work.DownloadPreparationWorker
@@ -68,12 +71,27 @@ class DownloaderImpl(
     private val appLockObserver: AppLockObserver,
     private val activeDownloadRegistry: ActiveDownloadRegistry,
     private val contentKeyManager: ContentKeyManager,
+    private val usbVolumeManager: UsbVolumeManager? = null,
 ) : Downloader {
     private val downloadManager = context.getSystemService(DownloadManager::class.java)
     private val speedTracker = mutableMapOf<String, Pair<Long, Long>>()
 
     private fun isLocked(): Boolean =
         appLockObserver.lockState.value == AppLockManager.LockState.LOCKED
+
+    private fun resolveEffectiveTargetVolumeId(
+        explicitTargetVolumeId: String?,
+        activeServerId: String,
+        activeUserId: UUID,
+    ): String? {
+        if (!explicitTargetVolumeId.isNullOrBlank()) return explicitTargetVolumeId
+        if (!appPreferences.getValue(appPreferences.usbEncryptedStorageEnabled)) return null
+        val manager = usbVolumeManager ?: return null
+        val defaultVol = database.getUsbVolumesForSession(activeServerId, activeUserId.toString())
+            .firstOrNull { it.isDefaultTarget } ?: return null
+        val parsed = runCatching { UUID.fromString(defaultVol.volumeId) }.getOrNull() ?: return null
+        return if (manager.isVolumeMounted(parsed)) defaultVol.volumeId else null
+    }
 
     override suspend fun downloadItem(
         item: SpatialFinItem,
@@ -96,6 +114,22 @@ class DownloaderImpl(
             }
 
             sessionActivationCoordinator.awaitPendingServerDeleteCleanup(activeServerId)
+
+            val effectiveTargetVolumeId = resolveEffectiveTargetVolumeId(
+                explicitTargetVolumeId = request.targetVolumeId,
+                activeServerId = activeServerId,
+                activeUserId = activeUserId,
+            )
+
+            // Single-copy rule: disallow simultaneously storing the same item on two different locations.
+            val existingOfflineSource = database.getSources(item.id)
+                .firstOrNull {
+                    (it.type == SpatialFinSourceType.LOCAL || it.type == SpatialFinSourceType.USB) &&
+                        it.storageVolumeId != effectiveTargetVolumeId
+                }
+            if (existingOfflineSource != null) {
+                return UiText.DynamicString("Already downloaded on another storage location")
+            }
 
             downloadStorageManager.clearDeletedTombstone(item.id)
             val taskId = downloadTaskId(item.id, request.sourceId)
@@ -125,12 +159,13 @@ class DownloaderImpl(
                     progress = existingTask?.progress ?: 0,
                     errorMessage = null,
                     updatedAt = System.currentTimeMillis(),
+                    storageVolumeId = effectiveTargetVolumeId ?: existingTask?.storageVolumeId,
                 ),
             )
             enqueuePreparationWorker(
                 taskId = taskId,
                 itemId = item.id,
-                request = request,
+                request = request.copy(targetVolumeId = effectiveTargetVolumeId),
                 serverId = activeServerId,
                 userId = activeUserId,
             )
@@ -161,6 +196,12 @@ class DownloaderImpl(
             return BulkDownloadResult(queued = 0, skipped = 0, failed = episodes.size)
         }
 
+        val effectiveTargetVolumeId = resolveEffectiveTargetVolumeId(
+            explicitTargetVolumeId = settings.targetVolumeId,
+            activeServerId = activeServerId,
+            activeUserId = activeUserId,
+        )
+
         val storageShortfall = run {
             val pendingEpisodes = episodes.filter { !it.isDownloaded() }
             val estimatedBytes = pendingEpisodes.sumOf { ep ->
@@ -175,9 +216,18 @@ class DownloaderImpl(
                 }
             }
             if (estimatedBytes > 0L) {
-                val downloadDir = downloadStorageManager.downloadsRoot()
-                downloadDir.mkdirs()
-                val available = runCatching { StatFs(downloadDir.path).availableBytes }.getOrElse { Long.MAX_VALUE }
+                val available = if (effectiveTargetVolumeId != null) {
+                    val volId = runCatching { UUID.fromString(effectiveTargetVolumeId) }.getOrNull()
+                    if (volId != null && usbVolumeManager != null) {
+                        usbVolumeManager.usableFreeBytes(volId)
+                    } else {
+                        0L
+                    }
+                } else {
+                    val downloadDir = downloadStorageManager.downloadsRoot()
+                    downloadDir.mkdirs()
+                    runCatching { StatFs(downloadDir.path).availableBytes }.getOrElse { Long.MAX_VALUE }
+                }
                 if (estimatedBytes > available) estimatedBytes - available else null
             } else null
         }
@@ -199,6 +249,9 @@ class DownloaderImpl(
                 .putString(BulkDownloadResolutionWorker.KEY_MODE, settings.mode.name)
             settings.videoBitrate?.let {
                 inputBuilder.putInt(BulkDownloadResolutionWorker.KEY_VIDEO_BITRATE, it)
+            }
+            effectiveTargetVolumeId?.let {
+                inputBuilder.putString(BulkDownloadResolutionWorker.KEY_TARGET_VOLUME_ID, it)
             }
 
             val workRequest = OneTimeWorkRequestBuilder<BulkDownloadResolutionWorker>()
@@ -230,9 +283,13 @@ class DownloaderImpl(
         activeDownloadRegistry.cancelByItemId(item.id)
 
         val source =
-            item.sources.firstOrNull { it.type == SpatialFinSourceType.LOCAL }
+            item.sources.firstOrNull {
+                it.type == SpatialFinSourceType.LOCAL || it.type == SpatialFinSourceType.USB
+            }
                 ?: database.getSources(item.id)
-                    .firstOrNull { it.type == SpatialFinSourceType.LOCAL }
+                    .firstOrNull {
+                        it.type == SpatialFinSourceType.LOCAL || it.type == SpatialFinSourceType.USB
+                    }
                     ?.toSpatialFinSource(database)
         if (source != null) {
             deleteItem(item, source)
@@ -368,6 +425,7 @@ class DownloaderImpl(
                         request = DownloadRequest(
                             sourceId = task.sourceId,
                             mode = DownloadMode.ORIGINAL,
+                            targetVolumeId = task.storageVolumeId,
                         ),
                         serverId = activeServerId,
                         userId = activeUserId,
@@ -471,6 +529,30 @@ class DownloaderImpl(
             for (task in tasks) {
                 if (!isVerificationSessionValid(expectedEpoch, activeServerId)) break
                 if (task.finalPath.isBlank()) continue
+                val isUsbTask = !task.storageVolumeId.isNullOrBlank() || UsbVolumeUri.isUsbUri(task.finalPath)
+                if (isUsbTask) {
+                    val ref = UsbVolumeUri.parse(task.finalPath)
+                    val manager = usbVolumeManager
+                    if (ref == null || manager == null || !manager.isVolumeMounted(ref.volumeId)) {
+                        continue
+                    }
+                    checked++
+                    val entry = manager.getObjectEntry(ref.volumeId, ref.objectId)
+                    if (entry == null || entry.state != SlabObjectState.COMMITTED || entry.logicalSizeBytes <= 0L) {
+                        broken++
+                        details.add("${ref.objectId}: Missing or incomplete on USB drive")
+                        runCatching {
+                            if (requeueBrokenTask(task, expectedEpoch, activeServerId, activeUserId)) {
+                                requeued++
+                            }
+                        }.onFailure {
+                            Timber.e(it, "verifyDownloadIntegrity: failed to requeue USB task %s", task.id)
+                        }
+                    } else {
+                        intact++
+                    }
+                    continue
+                }
                 if (task.isEncrypted && contentKeyManager.getDekOrNull()?.also { it.fill(0) } == null) {
                     continue
                 }
@@ -619,10 +701,10 @@ class DownloaderImpl(
 
     private fun cleanupTaskStagingFiles(tasks: List<DownloadTaskDto>) {
         for (task in tasks) {
-            if (task.tempPath.isNotBlank()) {
+            if (task.tempPath.isNotBlank() && !UsbVolumeUri.isUsbUri(task.tempPath)) {
                 runCatching { File(task.tempPath).delete() }
             }
-            if (task.finalPath.isNotBlank()) {
+            if (task.finalPath.isNotBlank() && !UsbVolumeUri.isUsbUri(task.finalPath)) {
                 runCatching { File("${task.finalPath}.enc.tmp").delete() }
             }
             runCatching { DownloadStagingPaths.privateStagingFile(context, task.id).delete() }
@@ -651,8 +733,9 @@ class DownloaderImpl(
         activeDownloadRegistry.commitMutex.withLock {
             if (!isVerificationSessionValid(expectedEpoch, activeServerId)) return false
             val now = System.currentTimeMillis()
+            val isUsbTask = !task.storageVolumeId.isNullOrBlank() || UsbVolumeUri.isUsbUri(task.finalPath)
             val resolvedFinalFile =
-                if (task.finalPath.isNotBlank()) {
+                if (!isUsbTask && task.finalPath.isNotBlank()) {
                     DownloadFileAccess.resolveAvailableFinalFile(File(task.finalPath))
                 } else {
                     null
@@ -680,12 +763,14 @@ class DownloaderImpl(
                         task.mediaStreamId?.let { database.setMediaStreamPath(it, effectiveTempPath) }
                 }
             }
-            database.setDownloadTaskEncryption(
-                id = task.id,
-                isEncrypted = false,
-                encryptionIv = null,
-                updatedAt = now,
-            )
+            if (!isUsbTask) {
+                database.setDownloadTaskEncryption(
+                    id = task.id,
+                    isEncrypted = false,
+                    encryptionIv = null,
+                    updatedAt = now,
+                )
+            }
             database.updateDownloadTask(
                 id = task.id,
                 downloadId = task.downloadId,
@@ -699,12 +784,14 @@ class DownloaderImpl(
                 updatedAt = now,
             )
 
-            File(task.finalPath).takeIf(File::exists)?.delete()
-            File("${task.finalPath}.enc.tmp").takeIf(File::exists)?.delete()
-            if (task.tempPath.isNotBlank()) {
-                File(task.tempPath).takeIf(File::exists)?.delete()
+            if (!isUsbTask) {
+                File(task.finalPath).takeIf(File::exists)?.delete()
+                File("${task.finalPath}.enc.tmp").takeIf(File::exists)?.delete()
+                if (task.tempPath.isNotBlank()) {
+                    File(task.tempPath).takeIf(File::exists)?.delete()
+                }
+                DownloadStagingPaths.privateStagingFile(context, task.id).takeIf(File::exists)?.delete()
             }
-            DownloadStagingPaths.privateStagingFile(context, task.id).takeIf(File::exists)?.delete()
             enqueued = true
         }
 
@@ -752,6 +839,9 @@ class DownloaderImpl(
         }
         request.subtitleDeliveryMethod?.let {
             inputBuilder.putString(DownloadPreparationWorker.KEY_SUBTITLE_DELIVERY_METHOD, it.name)
+        }
+        request.targetVolumeId?.let {
+            inputBuilder.putString(DownloadPreparationWorker.KEY_TARGET_VOLUME_ID, it)
         }
         val workRequest =
             OneTimeWorkRequestBuilder<DownloadPreparationWorker>()

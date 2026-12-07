@@ -13,6 +13,7 @@ import dev.jdtech.jellyfin.database.MIGRATION_14_15
 import dev.jdtech.jellyfin.database.MIGRATION_15_16
 import dev.jdtech.jellyfin.database.MIGRATION_16_17
 import dev.jdtech.jellyfin.database.MIGRATION_17_18
+import dev.jdtech.jellyfin.database.MIGRATION_18_19
 import dev.jdtech.jellyfin.database.MIGRATION_6_7
 import dev.jdtech.jellyfin.database.ServerDatabase
 import dev.jdtech.jellyfin.database.ServerDatabaseDao
@@ -44,7 +45,7 @@ object DatabaseModule {
     @Provides
     fun provideServerDatabaseDao(@ApplicationContext app: Context): ServerDatabaseDao {
         return Room.databaseBuilder(app.applicationContext, ServerDatabase::class.java, "servers")
-            .addMigrations(MIGRATION_6_7, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18)
+            .addMigrations(MIGRATION_6_7, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19)
             .enableMultiInstanceInvalidation()
             .addCallback(
                 object : RoomDatabase.Callback() {

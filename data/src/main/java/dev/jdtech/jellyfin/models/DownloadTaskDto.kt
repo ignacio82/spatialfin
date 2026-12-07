@@ -2,10 +2,14 @@ package dev.jdtech.jellyfin.models
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import java.util.UUID
 
-@Entity(tableName = "downloadtasks")
+@Entity(
+    tableName = "downloadtasks",
+    indices = [Index(value = ["storageVolumeId"])],
+)
 data class DownloadTaskDto(
     @PrimaryKey val id: String,
     val itemId: UUID,
@@ -30,6 +34,8 @@ data class DownloadTaskDto(
     @ColumnInfo(defaultValue = "0") val isEncrypted: Boolean = false,
     // 16-byte AES-CTR IV, base64-encoded (no wrap). Null for unencrypted downloads.
     val encryptionIv: String? = null,
+    // Owning encrypted USB volume UUID, or null for internal shared storage.
+    val storageVolumeId: String? = null,
 )
 
 fun downloadTaskId(itemId: UUID, sourceId: String): String = "$itemId:$sourceId"

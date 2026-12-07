@@ -34,6 +34,7 @@ data class SpatialFinSource(
      */
     val defaultAudioStreamIndex: Int? = null,
     val defaultSubtitleStreamIndex: Int? = null,
+    val storageVolumeId: String? = null,
 )
 
 suspend fun MediaSourceInfo.toSpatialFinSource(
@@ -101,21 +102,37 @@ suspend fun MediaSourceInfo.toSpatialFinSource(
 }
 
 fun SpatialFinSourceDto.toSpatialFinSource(serverDatabaseDao: ServerDatabaseDao): SpatialFinSource {
-    return toSpatialFinSource(serverDatabaseDao.getMediaStreamsBySourceId(id))
+    val resolvedSize =
+        if (type == SpatialFinSourceType.USB) {
+            val primaryTask =
+                serverDatabaseDao.getDownloadTasksBySourceId(id)
+                    .firstOrNull { it.kind == DownloadTaskKind.PRIMARY }
+            primaryTask?.totalBytes?.takeIf { it > 0L }
+                ?: primaryTask?.bytesDownloaded?.takeIf { it > 0L }
+                ?: 0L
+        } else {
+            File(path).length()
+        }
+    return toSpatialFinSource(
+        preloadedStreams = serverDatabaseDao.getMediaStreamsBySourceId(id),
+        overrideSize = resolvedSize,
+    )
 }
 
 fun SpatialFinSourceDto.toSpatialFinSource(
     preloadedStreams: List<SpatialFinMediaStreamDto>,
+    overrideSize: Long? = null,
 ): SpatialFinSource {
     return SpatialFinSource(
         id = id,
         name = name,
         type = type,
         path = path,
-        size = File(path).length(),
+        size = overrideSize ?: if (type == SpatialFinSourceType.USB) 0L else File(path).length(),
         mediaStreams = preloadedStreams.map { it.toSpatialFinMediaStream() },
         mediaAttachments = emptyList(),
         downloadId = downloadId,
+        storageVolumeId = storageVolumeId,
     )
 }
 
@@ -124,4 +141,5 @@ enum class SpatialFinSourceType {
     LOCAL,
     NETWORK,
     UNIVERSAL,
+    USB,
 }

@@ -23,14 +23,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.jdtech.jellyfin.core.R as CoreR
 import dev.jdtech.jellyfin.models.DownloadMode
 import dev.jdtech.jellyfin.models.DownloadRequest
 import dev.jdtech.jellyfin.models.SpatialFinMediaStream
 import dev.jdtech.jellyfin.models.SpatialFinSource
 import dev.jdtech.jellyfin.presentation.components.BaseDialog
+import dev.jdtech.jellyfin.usb.UsbVolumeState
+import dev.jdtech.jellyfin.usb.getUsbStorageEntryPoint
 import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.SubtitleDeliveryMethod
 
@@ -41,6 +45,14 @@ fun DownloadOptionsDialog(
     onConfirm: (DownloadRequest) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val usbEntryPoint = remember(context) {
+        runCatching { getUsbStorageEntryPoint(context) }.getOrNull()
+    }
+    val usbStateFlow = usbEntryPoint?.usbVolumeManager()?.state
+    val usbState = usbStateFlow?.collectAsStateWithLifecycle()?.value ?: UsbVolumeState.Disconnected
+    val mountedUsb = usbState as? UsbVolumeState.Mounted
+
     var selectedSourceIndex by remember {
         mutableIntStateOf(sources.indexOfFirst { it.id == initialRequest.sourceId }.coerceAtLeast(0))
     }
@@ -48,6 +60,11 @@ fun DownloadOptionsDialog(
     var selectedBitrate by remember { mutableStateOf(initialRequest.videoBitrate ?: DEFAULT_BITRATES.first().first) }
     var selectedAudioStreamIndex by remember { mutableStateOf(initialRequest.audioStreamIndex) }
     var selectedSubtitleStreamIndex by remember { mutableStateOf(initialRequest.subtitleStreamIndex) }
+    var selectedTargetVolumeId by remember(mountedUsb?.volumeId) {
+        mutableStateOf(
+            initialRequest.targetVolumeId ?: mountedUsb?.volumeId?.toString(),
+        )
+    }
 
     val selectedSource = sources.getOrNull(selectedSourceIndex) ?: return
     val audioStreams = selectedSource.mediaStreams.filter { it.type == MediaStreamType.AUDIO && it.index != null }
@@ -75,6 +92,7 @@ fun DownloadOptionsDialog(
                                 } else {
                                     SubtitleDeliveryMethod.DROP
                                 },
+                            targetVolumeId = selectedTargetVolumeId,
                         )
                     )
                 }
@@ -85,11 +103,28 @@ fun DownloadOptionsDialog(
             modifier = Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = stringResource(CoreR.string.download_options_location_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (mountedUsb != null) {
+                OptionSection(title = "Storage Location") {
+                    OptionRow(
+                        selected = selectedTargetVolumeId == mountedUsb.volumeId.toString(),
+                        title = "Encrypted USB: ${mountedUsb.label}",
+                        subtitle = "${formatDownloadFileSize(mountedUsb.usableFreeBytes)} free · Post-Quantum Encrypted",
+                        onClick = { selectedTargetVolumeId = mountedUsb.volumeId.toString() },
+                    )
+                    OptionRow(
+                        selected = selectedTargetVolumeId == null,
+                        title = "Onboard Storage",
+                        subtitle = stringResource(CoreR.string.download_options_location_hint),
+                        onClick = { selectedTargetVolumeId = null },
+                    )
+                }
+            } else {
+                Text(
+                    text = stringResource(CoreR.string.download_options_location_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (sources.size > 1) {
                 OptionSection(title = stringResource(CoreR.string.select_video_version_title)) {
                     sources.forEachIndexed { index, source ->
