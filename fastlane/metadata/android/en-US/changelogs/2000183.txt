@@ -1,0 +1,3 @@
+SpatialFin for Wear OS 2.7.82:
+- Syncs personal-by-default remote control scoping from your phone or headset so your watch targets only your own active SpatialFin sessions unless cross-user control is enabled.
+- Improved remote control compatibility with Galaxy XR, Beam, and Android TV playback.

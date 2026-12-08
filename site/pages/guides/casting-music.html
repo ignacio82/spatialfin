@@ -52,10 +52,12 @@
   <li><strong>Music Assistant Handoff:</strong> Configure Music Assistant in the AVR Web UI or via <code>SPATIALFIN_AVR_MA_URL</code> so active Music Assistant playback pauses cleanly before cinema playback claims a speaker's SendSpin slot (with optional auto-resume on stop).</li>
 </ul>
 
-<h3>SyncPlay &amp; LAN Remote Control</h3>
+<h3>SyncPlay &amp; SpatialFin Remote Control</h3>
 <ul>
   <li><strong>SyncPlay Groups:</strong> Create or join Jellyfin SyncPlay rooms directly from playback controls to keep play/pause and seek synchronized across remote viewers.</li>
-  <li><strong>SpatialFin LAN Remote:</strong> Control another running SpatialFin instance from your phone or tablet—with an interactive scrub timeline, chapter selector with thumbnails, <code>-10 s</code> / <code>+10 s</code> jumps, and a continuous volume slider.</li>
+  <li><strong>Personal-by-Default SpatialFin Remote:</strong> Control another active SpatialFin device (Phone, Tablet, Android TV, or Android XR in Home Space and Full Space) with a live monotonic timeline scrubber, chapter selector, audio/subtitle pickers, <code>-10 s</code> / <code>+10 s</code> jumps, previous/next track, and continuous volume + mute controls. By default only SpatialFin devices signed into your own Jellyfin user appear; Jellyfin administrators or users with server-granted remote-control permission can opt in under <strong>Settings → Cast &amp; Remote → Control other users' SpatialFin devices</strong> (automatically reset on user switch or sign-out).</li>
+  <li><strong>Reopenable Remote Banner, Multi-Device Switching &amp; TV D-Pad Ergonomics:</strong> Collapsing the remote banner shrinks it to a compact reopenable pill (anchored top-right on Android TV so D-pad navigation stays effortless) that restores the banner on tap. When multiple SpatialFin devices are playing simultaneously, switch targets directly from the mini banner pill, the one-tap horizontal device strip in the full-screen remote sheet, or the device picker. Android TV adds visible focus rings, <code>Left</code>/<code>Right</code> timeline and volume stepping, and modal pickers for tracks, chapters, and devices.</li>
+  <li><strong>Phone Notification Shade &amp; Lock-Screen Remote:</strong> On Android phones, your own active SpatialFin remote session also surfaces in the system media notification and lock screen (toggleable under <strong>Settings → Cast &amp; Remote → Show remote control in notifications</strong>), including a one-tap <strong>Switch device</strong> action when multiple devices are playing. Pausing from the shade keeps the card ready to resume, tapping Stop only dismisses the phone card without interrupting playback on the target screen, and the notification yields automatically whenever local video, Music Assistant, Jellyfin Audio, FCast, or SendSpin is actively playing on the phone.</li>
 </ul>
 
 <h3>Music Assistant &amp; SendSpin Synchronized Audio</h3>

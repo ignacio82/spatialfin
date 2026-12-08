@@ -11,6 +11,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import org.json.JSONObject
 import timber.log.Timber
 
@@ -199,6 +203,10 @@ class AppPreferences(
 
     val castAudioFallback = Preference("pref_cast_audio_fallback", "auto")
 
+    // Remote control
+    val remoteControlOtherUsers = Preference("pref_remote_control_other_users", false)
+    val remoteControlNotificationEnabled = Preference("pref_remote_control_notification_enabled", true)
+
     // XR Subtitles & Player panel poses (15 xrPlayer* keys below route to spatialfin_xr_player_prefs)
     val xrSubtitleSize = Preference("pref_xr_subtitle_size", 72)
     val xrPlayerPanelX = Preference("pref_xr_player_panel_x", 0f)
@@ -363,6 +371,33 @@ class AppPreferences(
 
     inline fun <reified T> setValue(preference: Preference<T>, value: T) =
         setValueInternal(preference, value)
+
+    /**
+     * Observes [preference] reactively, routing [XR_PLAYER_PREF_KEYS] to
+     * [xrPlayerSharedPreferences] and all other keys to [sharedPreferences].
+     * Retains a strong listener reference inside [callbackFlow] (Android stores
+     * [SharedPreferences.OnSharedPreferenceChangeListener] weakly) and re-emits on
+     * matching key changes or `Editor.clear()` (`changedKey == null`).
+     */
+    fun <T> observe(preference: Preference<T>): Flow<T> =
+        callbackFlow {
+            val targetPrefs =
+                if (preference.backendName in XR_PLAYER_PREF_KEYS) {
+                    xrPlayerSharedPreferences
+                } else {
+                    sharedPreferences
+                }
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changedKey ->
+                if (changedKey == null || changedKey == preference.backendName) {
+                    trySend(getValueInternal(preference))
+                }
+            }
+            targetPrefs.registerOnSharedPreferenceChangeListener(listener)
+            trySend(getValueInternal(preference))
+            awaitClose {
+                targetPrefs.unregisterOnSharedPreferenceChangeListener(listener)
+            }
+        }.distinctUntilChanged()
 
     @PublishedApi
     internal fun <T> getValueInternal(preference: Preference<T>): T {

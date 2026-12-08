@@ -25,6 +25,7 @@ dependencies {
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     implementation(libs.jellyfin.core)
+    implementation(libs.kotlinx.coroutines.core)
     implementation(libs.okhttp)
 
     // Real org.json on the unit-test classpath — the android.jar stub throws

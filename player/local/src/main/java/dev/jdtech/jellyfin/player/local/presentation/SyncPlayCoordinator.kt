@@ -71,6 +71,7 @@ internal class SyncPlayCoordinator(
         )
         fun switchToTrack(trackType: Int, index: Int)
         fun skipToNextItem()
+        fun skipToPreviousItem()
         fun toMediaItem(item: PlayerItem): MediaItem
     }
 
@@ -278,6 +279,11 @@ internal class SyncPlayCoordinator(
     }
 
     fun handlePlayStateMessage(command: PlaystateCommand, seekPositionTicks: Long?) {
+        Timber.tag("SyncPlay").d(
+            "Received remote Playstate command=%s seekTicks=%s",
+            command.name,
+            seekPositionTicks,
+        )
         when (command) {
             PlaystateCommand.PAUSE -> applyRemoteSync { host.player.pause() }
             PlaystateCommand.UNPAUSE -> applyRemoteSync { host.player.play() }
@@ -291,12 +297,15 @@ internal class SyncPlayCoordinator(
                 host.player.pause()
                 host.player.seekTo(0)
             }
+            PlaystateCommand.NEXT_TRACK -> host.skipToNextItem()
+            PlaystateCommand.PREVIOUS_TRACK -> host.skipToPreviousItem()
             else -> Unit
         }
     }
 
     suspend fun handleGeneralCommandMessage(message: GeneralCommandMessage) {
         val command = message.data ?: return
+        Timber.tag("SyncPlay").d("Received remote GeneralCommand=%s", command.name)
         when (command.name) {
             GeneralCommandType.VOLUME_UP -> setPlayerVolume(host.player.volume + 0.05f)
             GeneralCommandType.VOLUME_DOWN -> setPlayerVolume(host.player.volume - 0.05f)
@@ -522,8 +531,19 @@ internal class SyncPlayCoordinator(
         val raw =
             parseRemoteArgument(message, "Volume", "Value", "Argument")
                 ?: return null
-        val numeric = raw.toFloatOrNull() ?: return null
-        return if (numeric > 1f) numeric / 100f else numeric
+        return parseRemoteVolumeValue(raw)
+    }
+
+    internal companion object {
+        internal fun parseRemoteVolumeValue(raw: String): Float? {
+            val trimmed = raw.trim()
+            val numeric = trimmed.toFloatOrNull() ?: return null
+            return if (trimmed.contains('.') && numeric in 0f..1f) {
+                numeric
+            } else {
+                (numeric / 100f).coerceIn(0f, 1f)
+            }
+        }
     }
 
     private fun parseRemoteIntArgument(message: GeneralCommandMessage, vararg keys: String): Int? =
@@ -540,6 +560,7 @@ internal class SyncPlayCoordinator(
     }
 
     suspend fun handleSocketState(socketState: SocketApiState) {
+        Timber.tag("SyncPlay").d("Jellyfin WebSocket state=%s", socketState::class.simpleName)
         when (socketState) {
             is SocketApiState.Connected -> {
                 val reconnected = !isSocketConnected

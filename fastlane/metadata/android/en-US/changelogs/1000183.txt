@@ -1,0 +1,4 @@
+SpatialFin Remote Control Improvements for Android TV:
+- Personal-by-default SpatialFin remote control scoped to your own Jellyfin user, with optional server-gated admin toggle under Settings -> Cast & Remote.
+- Reopenable top-right minimized remote pill, direct multi-device switching, visible D-pad focus rings, Left/Right timeline and volume stepping, and modal track/chapter/device pickers.
+- Improved reliability for remote play/pause, seek, chapter, track, and volume commands.

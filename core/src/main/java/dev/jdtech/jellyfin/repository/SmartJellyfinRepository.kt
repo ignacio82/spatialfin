@@ -579,10 +579,10 @@ constructor(
             offline = { offlineRepository.observeSessions() },
         )
 
-    override suspend fun getSessions(): List<org.jellyfin.sdk.model.api.SessionInfoDto> =
+    override suspend fun getSessions(controllableByUserId: UUID?): List<org.jellyfin.sdk.model.api.SessionInfoDto> =
         runWithFallback(
-            online = { onlineRepository.getSessions() },
-            offline = { offlineRepository.getSessions() },
+            online = { onlineRepository.getSessions(controllableByUserId) },
+            offline = { offlineRepository.getSessions(controllableByUserId) },
         )
 
     override suspend fun sendPlaystateCommand(
@@ -647,10 +647,16 @@ constructor(
         )
     }
 
-    override suspend fun postPlaybackProgress(itemId: UUID, positionTicks: Long, isPaused: Boolean) {
+    override suspend fun postPlaybackProgress(
+        itemId: UUID,
+        positionTicks: Long,
+        isPaused: Boolean,
+        volumeLevel: Int?,
+        isMuted: Boolean,
+    ) {
         runWrite(
-            online = { onlineRepository.postPlaybackProgress(itemId, positionTicks, isPaused) },
-            offline = { offlineRepository.postPlaybackProgress(itemId, positionTicks, isPaused) },
+            online = { onlineRepository.postPlaybackProgress(itemId, positionTicks, isPaused, volumeLevel, isMuted) },
+            offline = { offlineRepository.postPlaybackProgress(itemId, positionTicks, isPaused, volumeLevel, isMuted) },
         )
     }
 
@@ -724,6 +730,12 @@ constructor(
         runWithFallback(
             online = { onlineRepository.getUserConfiguration() },
             offline = { offlineRepository.getUserConfiguration() },
+        )
+
+    override suspend fun getCurrentUserPolicy(): Boolean? =
+        runWithFallback(
+            online = { onlineRepository.getCurrentUserPolicy() },
+            offline = { offlineRepository.getCurrentUserPolicy() },
         )
 
     override suspend fun getDownloads(): List<SpatialFinItem> =

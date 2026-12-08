@@ -85,6 +85,7 @@ import timber.log.Timber
 fun SettingsScreen(
     indexes: IntArray = intArrayOf(),
     isServerAuthenticated: Boolean = false,
+    canRemoteControlOtherUsers: Boolean? = null,
     navigateToSettings: (indexes: IntArray) -> Unit,
     navigateToServers: () -> Unit,
     navigateToUsers: () -> Unit,
@@ -114,8 +115,14 @@ fun SettingsScreen(
     var pinSetupVisible by remember { mutableStateOf(false) }
     var deleteUnencryptedCount by remember { mutableStateOf<Int?>(null) }
 
-    LaunchedEffect(indexes, isServerAuthenticated) {
-        viewModel.loadPreferences(indexes, DeviceType.XR, isServerAuthenticated = isServerAuthenticated)
+    LaunchedEffect(indexes, isServerAuthenticated, canRemoteControlOtherUsers) {
+        viewModel.loadPreferences(
+            indexes = indexes,
+            deviceType = DeviceType.XR,
+            isServerAuthenticated = isServerAuthenticated,
+            canRemoteControlOtherUsers = canRemoteControlOtherUsers,
+            updateCanRemoteControlOtherUsers = true,
+        )
     }
 
     ObserveAsEvents(viewModel.events) { event ->

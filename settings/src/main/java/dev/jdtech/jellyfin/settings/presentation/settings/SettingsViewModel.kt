@@ -60,6 +60,7 @@ class SettingsViewModel @Inject constructor(
     private var currentIndexes: IntArray = intArrayOf()
     private var currentDeviceType: DeviceType = DeviceType.XR
     private var lastIsServerAuthenticated: Boolean = false
+    private var lastCanRemoteControlOtherUsers: Boolean? = null
 
     private val preferenceChangeListener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
@@ -74,7 +75,10 @@ class SettingsViewModel @Inject constructor(
     // Mirrors Beam's hub layout so users hopping between form factors see
     // the same taxonomy. XR-only entries (XR Space, Device setup) are gated by
     // supportedDeviceTypes; voice/subtitles/interface are shared.
-    private fun buildTopLevelPreferences(isServerAuthenticated: Boolean): List<PreferenceGroup> =
+    private fun buildTopLevelPreferences(
+        isServerAuthenticated: Boolean,
+        canRemoteControlOtherUsers: Boolean?,
+    ): List<PreferenceGroup> =
         listOfNotNull(
             PreferenceGroup(
                 preferences =
@@ -362,6 +366,27 @@ class SettingsViewModel @Inject constructor(
                                                         appPreferences
                                                             .playerMediaSegmentsNextEpisodeThreshold,
                                                     suffixRes = R.string.ms,
+                                                ),
+                                            ),
+                                    ),
+                                    PreferenceGroup(
+                                        nameStringResource = R.string.settings_remote_control_title,
+                                        preferences =
+                                            listOf(
+                                                PreferenceSwitch(
+                                                    nameStringResource =
+                                                        R.string.settings_remote_control_other_users_title,
+                                                    descriptionStringRes =
+                                                        when {
+                                                            !isServerAuthenticated || canRemoteControlOtherUsers == null ->
+                                                                R.string.settings_remote_control_other_users_offline
+                                                            canRemoteControlOtherUsers ->
+                                                                R.string.settings_remote_control_other_users_summary
+                                                            else ->
+                                                                R.string.settings_remote_control_other_users_denied
+                                                        },
+                                                    enabled = isServerAuthenticated && canRemoteControlOtherUsers == true,
+                                                    backendPreference = appPreferences.remoteControlOtherUsers,
                                                 ),
                                             ),
                                     ),
@@ -1087,11 +1112,16 @@ class SettingsViewModel @Inject constructor(
         indexes: IntArray = intArrayOf(),
         deviceType: DeviceType,
         isServerAuthenticated: Boolean? = null,
+        canRemoteControlOtherUsers: Boolean? = null,
+        updateCanRemoteControlOtherUsers: Boolean = false,
     ) {
         currentIndexes = indexes
         currentDeviceType = deviceType
         if (isServerAuthenticated != null) {
             lastIsServerAuthenticated = isServerAuthenticated
+        }
+        if (updateCanRemoteControlOtherUsers || canRemoteControlOtherUsers != null) {
+            lastCanRemoteControlOtherUsers = canRemoteControlOtherUsers
         }
         refreshLoadedPreferences()
     }
@@ -1115,7 +1145,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     private fun computePreferences(): List<PreferenceGroup> {
-        var preferences = buildTopLevelPreferences(lastIsServerAuthenticated)
+        var preferences = buildTopLevelPreferences(lastIsServerAuthenticated, lastCanRemoteControlOtherUsers)
 
             // Show preferences based on the name of the parent
             for (index in currentIndexes) {

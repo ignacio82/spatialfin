@@ -122,6 +122,7 @@ internal fun TvSettingsPreferences(
     appPreferences: AppPreferences,
     homeRowPreferences: HomeRowPreferences,
     isServerAuthenticated: Boolean,
+    canRemoteControlOtherUsers: Boolean? = null,
     hasServers: Boolean,
     onOpenSetUpFromDevice: () -> Unit,
     onOpenAddShare: () -> Unit,
@@ -225,7 +226,12 @@ internal fun TvSettingsPreferences(
                 "seerr" -> TvSeerrPrefs(appPreferences, prefChanges)
                 "network" -> TvNetworkPrefs(appPreferences, prefChanges)
                 "cache" -> TvCachePrefs(appPreferences, prefChanges)
-                "cast" -> TvCastPrefs(appPreferences, prefChanges)
+                "cast" -> TvCastPrefs(
+                    appPreferences = appPreferences,
+                    prefChanges = prefChanges,
+                    isServerAuthenticated = isServerAuthenticated,
+                    canRemoteControlOtherUsers = canRemoteControlOtherUsers,
+                )
                 "diagnostics" -> TvDiagnosticsPrefs(appPreferences, prefChanges)
             }
         }
@@ -334,14 +340,29 @@ private fun TvPrefSectionTitle(title: String) {
 }
 
 @Composable
-private fun TvPrefSwitchRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun TvPrefSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    subtitle: String? = null,
+    enabled: Boolean = true,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().wrapContentHeight(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -1569,9 +1590,17 @@ private fun TvCachePrefs(appPreferences: AppPreferences, prefChanges: TvPrefChan
 }
 
 @Composable
-private fun TvCastPrefs(appPreferences: AppPreferences, prefChanges: TvPrefChanges) {
+private fun TvCastPrefs(
+    appPreferences: AppPreferences,
+    prefChanges: TvPrefChanges,
+    isServerAuthenticated: Boolean,
+    canRemoteControlOtherUsers: Boolean?,
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val fcastController = dev.jdtech.jellyfin.presentation.shell.LocalFCastReceiverController.current
+    val remoteOtherUsersEnabled by appPreferences
+        .observe(appPreferences.remoteControlOtherUsers)
+        .collectAsStateWithLifecycle(initialValue = appPreferences.getValue(appPreferences.remoteControlOtherUsers))
     TvPrefSectionTitle("Cast")
     var enabled by rememberSaveable {
         mutableStateOf(fcastController?.isReceiverEnabled(appPreferences) ?: true)
@@ -1622,4 +1651,29 @@ private fun TvCastPrefs(appPreferences: AppPreferences, prefChanges: TvPrefChang
             if (dirty) "Apply (re-advertise)" else "Up to date",
         )
     }
+    TvPrefSectionTitle(
+        androidx.compose.ui.res.stringResource(
+            dev.jdtech.jellyfin.settings.R.string.settings_remote_control_title,
+        ),
+    )
+    val otherUsersTogglePermitted = isServerAuthenticated && canRemoteControlOtherUsers == true
+    val otherUsersSummaryRes = when {
+        !isServerAuthenticated || canRemoteControlOtherUsers == null ->
+            dev.jdtech.jellyfin.settings.R.string.settings_remote_control_other_users_offline
+        canRemoteControlOtherUsers ->
+            dev.jdtech.jellyfin.settings.R.string.settings_remote_control_other_users_summary
+        else ->
+            dev.jdtech.jellyfin.settings.R.string.settings_remote_control_other_users_denied
+    }
+    TvPrefSwitchRow(
+        title = androidx.compose.ui.res.stringResource(
+            dev.jdtech.jellyfin.settings.R.string.settings_remote_control_other_users_title,
+        ),
+        subtitle = androidx.compose.ui.res.stringResource(otherUsersSummaryRes),
+        checked = remoteOtherUsersEnabled && otherUsersTogglePermitted,
+        enabled = otherUsersTogglePermitted,
+        onCheckedChange = {
+            appPreferences.setValue(appPreferences.remoteControlOtherUsers, it)
+        },
+    )
 }

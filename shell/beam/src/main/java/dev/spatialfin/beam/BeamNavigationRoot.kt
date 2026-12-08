@@ -1080,6 +1080,15 @@ fun BeamNavigationRoot(
                                 sessionManager = fcastSession,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             )
+                            if (isServerAuthenticated) {
+                                dev.jdtech.jellyfin.presentation.shell.LocalRemoteControlHostController.current
+                                    ?.RenderOverlay(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                        isTv = false,
+                                        isXrFullSpace = false,
+                                        onCollapseFocusRestore = null,
+                                    )
+                            }
                             // Unified music player: MA owns the local SendSpin
                             // receiver UI through MaLocalPlaybackBridge, so the
                             // receiver stays headless and never competes here.
@@ -1104,8 +1113,6 @@ fun BeamNavigationRoot(
                                     )
                                 }
                             }
-                            dev.jdtech.jellyfin.presentation.shell.LocalRemoteControlMiniPlayerHost.current
-                                ?.invoke(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                         }
                         if (useBottomNav) {
                             BeamBottomNavigationRow(
@@ -1548,6 +1555,7 @@ fun BeamNavigationRoot(
                             appPreferences = appPreferences,
                             homeRowPreferences = settingsHomeRowPreferences,
                             isServerAuthenticated = isServerAuthenticated,
+                            canRemoteControlOtherUsers = state.canRemoteControlOtherUsers,
                             hasServers = state.hasServers,
                             onOpenCompanion = { pushEntry(BeamNavEntry.SetUpFromDevice) },
                             onConnectToServer = {

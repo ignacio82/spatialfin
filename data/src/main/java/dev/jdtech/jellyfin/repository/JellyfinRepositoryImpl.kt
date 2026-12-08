@@ -1293,6 +1293,8 @@ class JellyfinRepositoryImpl(
                 PlaystateCommand.PLAY_PAUSE,
                 PlaystateCommand.SEEK,
                 PlaystateCommand.STOP,
+                PlaystateCommand.NEXT_TRACK,
+                PlaystateCommand.PREVIOUS_TRACK,
             )
         )
 
@@ -1315,9 +1317,9 @@ class JellyfinRepositoryImpl(
     override fun observeSessions(): Flow<List<org.jellyfin.sdk.model.api.SessionInfoDto>> =
         jellyfinApi.api.webSocket.subscribe(org.jellyfin.sdk.model.api.SessionsMessage::class).mapNotNull { it.data?.toList() }
 
-    override suspend fun getSessions(): List<org.jellyfin.sdk.model.api.SessionInfoDto> =
+    override suspend fun getSessions(controllableByUserId: UUID?): List<org.jellyfin.sdk.model.api.SessionInfoDto> =
         withContext(Dispatchers.IO) {
-            jellyfinApi.sessionApi.getSessions().content.toList()
+            jellyfinApi.sessionApi.getSessions(controllableByUserId = controllableByUserId).content.toList()
         }
 
     override suspend fun sendPlaystateCommand(sessionId: String, command: PlaystateCommand, seekPositionTicks: Long?) {
@@ -1472,6 +1474,8 @@ class JellyfinRepositoryImpl(
         itemId: UUID,
         positionTicks: Long,
         isPaused: Boolean,
+        volumeLevel: Int?,
+        isMuted: Boolean,
     ) {
         Timber.d("Posting progress of $itemId, position: $positionTicks")
         withContext(Dispatchers.IO) {
@@ -1483,7 +1487,8 @@ class JellyfinRepositoryImpl(
                         itemId = itemId,
                         canSeek = true,
                         isPaused = isPaused,
-                        isMuted = false,
+                        isMuted = isMuted,
+                        volumeLevel = volumeLevel?.coerceIn(0, 100),
                         playMethod = PlayMethod.DIRECT_PLAY,
                         repeatMode = RepeatMode.REPEAT_NONE,
                         playbackOrder = PlaybackOrder.DEFAULT,
@@ -1691,6 +1696,16 @@ class JellyfinRepositoryImpl(
 
     override suspend fun getUserConfiguration(): UserConfiguration =
         withContext(Dispatchers.IO) { apiClient.userApi.getCurrentUser().content.configuration!! }
+
+    override suspend fun getCurrentUserPolicy(): Boolean? =
+        withContext(Dispatchers.IO) {
+            if (snapshotUserId() == null) return@withContext null
+            runCatching {
+                val policy = apiClient.userApi.getCurrentUser().content.policy ?: return@runCatching null
+                policy.isAdministrator || policy.enableRemoteControlOfOtherUsers
+            }.onFailure { Timber.w(it, "Failed to fetch Jellyfin current user policy") }
+                .getOrNull()
+        }
 
     override suspend fun getDownloads(): List<SpatialFinItem> =
         withContext(Dispatchers.IO) {

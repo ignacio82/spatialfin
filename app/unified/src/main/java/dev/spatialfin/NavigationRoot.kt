@@ -1218,6 +1218,7 @@ fun buildXrNavGraph(
             SettingsScreen(
                 indexes = route.indexes,
                 isServerAuthenticated = bridge.state.sessionMode == SessionMode.SERVER_AUTHENTICATED,
+                canRemoteControlOtherUsers = bridge.state.canRemoteControlOtherUsers,
                 navigateToSettings = { indexes ->
                     navController.safeNavigate(SettingsRoute(indexes = indexes))
                 },
@@ -1840,7 +1841,17 @@ fun NavigationRoot(
                     .padding(bottom = 16.dp, end = 16.dp)
                     .widthIn(max = 360.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.End,
             ) {
+                if (state.sessionMode == SessionMode.SERVER_AUTHENTICATED) {
+                    dev.jdtech.jellyfin.presentation.shell.LocalRemoteControlHostController.current
+                        ?.RenderOverlay(
+                            modifier = Modifier,
+                            isTv = false,
+                            isXrFullSpace = xrSpaceMode == XrSpaceMode.FULL,
+                            onCollapseFocusRestore = null,
+                        )
+                }
                 if (fcastSession != null) {
                     FCastMiniController(sessionManager = fcastSession)
                 }

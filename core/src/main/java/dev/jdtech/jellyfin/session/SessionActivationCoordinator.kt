@@ -667,6 +667,7 @@ class SessionActivationCoordinator @Inject constructor(
                                 dedicatedDigestsJson = encodeStringSet(dedicatedDigests),
                                 revokedDigestsJson = encodeStringMap(revokedDigestsMap),
                                 clearedPendingMigrationShellIds = shellIds,
+                                resetRemoteControlOtherUsers = _sessionState.value.activeUserId != persistedUser.id,
                             )
 
                             // Step A2: bump epoch BEFORE mutating jellyfinApi
@@ -921,6 +922,9 @@ class SessionActivationCoordinator @Inject constructor(
                                 dedicatedDigestsJson = encodeStringSet(dedicatedDigests),
                                 revokedDigestsJson = encodeStringMap(revokedDigestsMap),
                                 clearedPendingMigrationShellIds = allMigratedShellIds,
+                                resetRemoteControlOtherUsers =
+                                    nextMode != SessionMode.SERVER_AUTHENTICATED ||
+                                        effectiveUser?.id != _sessionState.value.activeUserId,
                             )
 
                             val nextEpoch = sessionEpoch.incrementAndGet()
@@ -1043,6 +1047,7 @@ class SessionActivationCoordinator @Inject constructor(
                             standaloneModeUpdate = true,
                             dedicatedDigestsJson = null,
                             revokedDigestsJson = null,
+                            resetRemoteControlOtherUsers = true,
                         )
 
                         val nextEpoch = sessionEpoch.incrementAndGet()
@@ -1471,6 +1476,7 @@ class SessionActivationCoordinator @Inject constructor(
                             dedicatedDigestsJson = encodeStringSet(prunedDedicated),
                             revokedDigestsJson = encodeStringMap(revokedDigestsMap),
                             clearPendingSyncPlayForUser = outgoingUserId,
+                            resetRemoteControlOtherUsers = true,
                         )
 
                         val nextEpoch = sessionEpoch.incrementAndGet()
@@ -1582,6 +1588,7 @@ class SessionActivationCoordinator @Inject constructor(
                                 dedicatedDigestsJson = encodeStringSet(prunedDedicated),
                                 revokedDigestsJson = encodeStringMap(revokedDigestsMap),
                                 clearPendingSyncPlayForUser = userId,
+                                resetRemoteControlOtherUsers = true,
                             )
                             val nextConnEpoch = connectionEpoch.incrementAndGet()
                             val retainedBaseUrl = if (nextMode == SessionMode.SERVER_NEEDS_AUTH) current.activeServerAddress else null
@@ -1693,6 +1700,7 @@ class SessionActivationCoordinator @Inject constructor(
                                 dedicatedDigestsJson = encodeStringSet(prunedDedicated),
                                 revokedDigestsJson = encodeStringMap(revokedDigestsMap),
                                 clearPendingSyncPlayForServer = serverId,
+                                resetRemoteControlOtherUsers = true,
                             )
                             val nextConnEpoch = connectionEpoch.incrementAndGet()
                             lastConnectionIdentity = ConnectionIdentity(
@@ -1994,6 +2002,7 @@ class SessionActivationCoordinator @Inject constructor(
         clearPendingSyncPlayForUser: UUID? = null,
         clearPendingSyncPlayForServer: String? = null,
         clearedPendingMigrationShellIds: Set<String> = emptySet(),
+        resetRemoteControlOtherUsers: Boolean = false,
     ) {
         appPreferences.withAppLockPolicyLock {
             val companionBaseline = decodeStringMap(
@@ -2167,6 +2176,9 @@ class SessionActivationCoordinator @Inject constructor(
                 }
                 if (revokedDigestsJson != null) {
                     editor.putString(appPreferences.revokedDownloadTokenDigestsJson.backendName, revokedDigestsJson)
+                }
+                if (resetRemoteControlOtherUsers) {
+                    editor.putBoolean(appPreferences.remoteControlOtherUsers.backendName, false)
                 }
                 if (clearPendingSyncPlayForUser != null &&
                     appPreferences.getValue(appPreferences.pendingSyncPlayLeaveUserId) == clearPendingSyncPlayForUser.toString()

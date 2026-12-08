@@ -32,10 +32,10 @@ class WearJellyfinRelayClientTest {
             deviceId = "phone-device",
             serverId = "server",
         )
+    private val credentialsFlow = MutableStateFlow(credentials)
     private val store =
         mockk<WearCredentialsStore> {
-            every { credentials } returns
-                MutableStateFlow(this@WearJellyfinRelayClientTest.credentials)
+            every { credentials } returns credentialsFlow
             every { watchDeviceId } returns "watch-device"
         }
     private val requests = CopyOnWriteArrayList<Request>()
@@ -63,10 +63,10 @@ class WearJellyfinRelayClientTest {
         responseBody =
             """
             [
-              {"Id":"phone-session","DeviceId":"phone-device","Client":"SpatialFin","SupportsRemoteControl":true,"NowPlayingItem":null},
-              {"Id":"blocked","Client":"SpatialFin","SupportsRemoteControl":false,"NowPlayingItem":{"Name":"Other"}},
-              {"Id":"other-app","Client":"Jellyfin Web","SupportsRemoteControl":true,"NowPlayingItem":{"Name":"Unrelated playback"}},
-              {"Id":"","Client":"SpatialFin","SupportsRemoteControl":true,"NowPlayingItem":{"Name":"Missing session ID"}},
+              {"Id":"phone-session","DeviceId":"phone-device","UserId":"test-user","Client":"SpatialFin","SupportsRemoteControl":true,"NowPlayingItem":null},
+              {"Id":"blocked","UserId":"test-user","Client":"SpatialFin","SupportsRemoteControl":false,"NowPlayingItem":{"Name":"Other"}},
+              {"Id":"other-app","UserId":"test-user","Client":"Jellyfin Web","SupportsRemoteControl":true,"NowPlayingItem":{"Name":"Unrelated playback"}},
+              {"Id":"","UserId":"test-user","Client":"SpatialFin","SupportsRemoteControl":true,"NowPlayingItem":{"Name":"Missing session ID"}},
               $XR_SESSION
             ]
         """
@@ -88,7 +88,7 @@ class WearJellyfinRelayClientTest {
     fun `paused sessions and nullable Jellyfin fields remain discoverable`() = runTest {
         responseBody =
             """
-            [{"Id":"paused","Client":"SpatialFin","SupportsRemoteControl":true,
+            [{"Id":"paused","UserId":"test-user","Client":"SpatialFin","SupportsRemoteControl":true,
               "NowPlayingItem":{"Name":"Paused movie","RunTimeTicks":null},
               "PlayState":{"IsPaused":true,"PositionTicks":null,"VolumeLevel":null}}]
             """
@@ -296,6 +296,48 @@ class WearJellyfinRelayClientTest {
         )
     }
 
+    @Test
+    fun `default policy filters out other users and missing UserId while normalizing hyphenless UUIDs`() = runTest {
+        credentialsFlow.value = credentials.copy(
+            userId = "11111111-2222-3333-4444-555555555555",
+            allowOtherUsersRemoteControl = false,
+        )
+        responseBody =
+            """
+            [
+              {"Id":"own-hyphenless","DeviceId":"xr-1","UserId":"11111111222233334444555555555555","UserName":"Alice","Client":"SpatialFin","SupportsRemoteControl":true,"NowPlayingItem":{"Name":"Movie"}},
+              {"Id":"other-playing","DeviceId":"tv-2","UserId":"99999999999999999999999999999999","UserName":"Bob","Client":"SpatialFin","SupportsRemoteControl":true,"NowPlayingItem":{"Name":"Bob Show"}},
+              {"Id":"other-idle","DeviceId":"tv-3","UserId":"99999999999999999999999999999999","UserName":"Bob","Client":"SpatialFin","SupportsRemoteControl":true,"NowPlayingItem":null},
+              {"Id":"missing-user","DeviceId":"tv-4","Client":"SpatialFin","SupportsRemoteControl":true,"NowPlayingItem":{"Name":"Unknown"}}
+            ]
+            """
+                .trimIndent()
+
+        val sessions = relay.listControllableSessions()
+        assertEquals(listOf("own-hyphenless"), sessions.map { it.sessionId })
+    }
+
+    @Test
+    fun `allowOtherUsersRemoteControl includes other users sorted after own user`() = runTest {
+        credentialsFlow.value = credentials.copy(
+            userId = "11111111-2222-3333-4444-555555555555",
+            allowOtherUsersRemoteControl = true,
+        )
+        responseBody =
+            """
+            [
+              {"Id":"other-playing","DeviceId":"tv-2","UserId":"99999999-9999-9999-9999-999999999999","UserName":"Bob","Client":"SpatialFin","SupportsRemoteControl":true,"NowPlayingItem":{"Name":"Bob Show"},"PlayState":{"IsPaused":false}},
+              {"Id":"own-paused","DeviceId":"xr-1","UserId":"11111111222233334444555555555555","UserName":"Alice","Client":"SpatialFin","SupportsRemoteControl":true,"NowPlayingItem":{"Name":"Alice Movie"},"PlayState":{"IsPaused":true}},
+              {"Id":"missing-user","DeviceId":"tv-4","Client":"SpatialFin","SupportsRemoteControl":true,"NowPlayingItem":{"Name":"Unknown"}}
+            ]
+            """
+                .trimIndent()
+
+        val sessions = relay.listControllableSessions()
+        assertEquals(listOf("own-paused", "other-playing"), sessions.map { it.sessionId })
+        assertEquals("Bob", sessions.last().userName)
+    }
+
     private fun requestBody() =
         Buffer().let { buffer ->
             requests.last().body!!.writeTo(buffer)
@@ -306,6 +348,7 @@ class WearJellyfinRelayClientTest {
         const val XR_SESSION =
             """
             {"Id":"xr-session","DeviceId":"xr-device","DeviceName":"Galaxy XR",
+             "UserId":"test-user","UserName":"Test User",
              "Client":"SpatialFin","SupportsRemoteControl":true,
              "NowPlayingItem":{"Id":"movie-id","Name":"Movie","RunTimeTicks":6000000000},
              "PlayState":{"IsPaused":false,"PositionTicks":300000000,"VolumeLevel":40}}

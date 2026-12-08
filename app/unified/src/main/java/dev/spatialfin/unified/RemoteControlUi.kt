@@ -1,40 +1,92 @@
 package dev.spatialfin.unified
 
-import android.net.Uri
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,52 +94,653 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.xr.compose.spatial.SpatialDialog
 import coil3.compose.AsyncImage
 import dev.jdtech.jellyfin.models.SpatialFinChapter
 import dev.jdtech.jellyfin.models.SpatialFinMediaStream
-import org.jellyfin.sdk.model.api.BaseItemDto
+import dev.jdtech.jellyfin.presentation.shell.RemoteControlOverlaySlot
+import dev.jdtech.jellyfin.remote.RemoteBannerMode
+import dev.jdtech.jellyfin.remote.RemoteControlSessionCoordinator
+import dev.jdtech.jellyfin.remote.RemotePlaybackClock
+import dev.jdtech.jellyfin.remote.RemotePlaybackClockState
+import dev.spatialfin.unified.remote.RemoteArtworkLoader
+import java.util.Locale
+import kotlinx.coroutines.delay
 import org.jellyfin.sdk.model.api.GeneralCommandType
-import org.jellyfin.sdk.model.api.ImageType
 import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.PlaystateCommand
 import org.jellyfin.sdk.model.api.SessionInfoDto
-import java.util.Locale
-import java.util.UUID
+
+@Composable
+fun RemoteControlOverlayHost(
+    coordinator: RemoteControlSessionCoordinator,
+    isTv: Boolean,
+    isXrFullSpace: Boolean,
+    onCollapseFocusRestore: (() -> Unit)? = null,
+    slot: RemoteControlOverlaySlot = RemoteControlOverlaySlot.ALL,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val bannerMode by coordinator.bannerMode.collectAsStateWithLifecycle()
+    val activeSession by coordinator.activeRemoteSession.collectAsStateWithLifecycle()
+    val availableSessions by coordinator.activeRemoteSessions.collectAsStateWithLifecycle()
+    val clockState by coordinator.playbackClockState.collectAsStateWithLifecycle()
+    val mediaStreams by coordinator.activeMediaStreams.collectAsStateWithLifecycle()
+    val chapters by coordinator.activeChapters.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val renderBannerAndSheet = slot != RemoteControlOverlaySlot.PILL_ONLY
+    val renderPill = slot != RemoteControlOverlaySlot.BANNER_AND_SHEET
+
+    // Track whether the banner/pill currently holds focus on TV so focus restores cleanly if the session disappears.
+    var overlayHadFocus by remember { mutableStateOf(false) }
+    var showBannerSessionPicker by remember { mutableStateOf(false) }
+
+    LaunchedEffect(bannerMode, availableSessions.size) {
+        if (bannerMode != RemoteBannerMode.BANNER_OPEN || availableSessions.size <= 1) {
+            showBannerSessionPicker = false
+        }
+    }
+
+    LaunchedEffect(bannerMode) {
+        if (isTv && bannerMode == RemoteBannerMode.HIDDEN && overlayHadFocus) {
+            overlayHadFocus = false
+            onCollapseFocusRestore?.invoke()
+        }
+    }
+
+    if (renderBannerAndSheet) {
+        LaunchedEffect(coordinator, bannerMode) {
+            coordinator.commandFeedback.collect { message ->
+                if (bannerMode == RemoteBannerMode.SHEET_OPEN) {
+                    snackbarHostState.showSnackbar(message)
+                } else {
+                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    when (bannerMode) {
+        RemoteBannerMode.HIDDEN -> Unit
+        RemoteBannerMode.BANNER_OPEN -> {
+            if (!renderBannerAndSheet) return
+            val session = activeSession ?: return
+            RemoteControlBanner(
+                session = session,
+                isOtherUser = !coordinator.isOwnUser(session),
+                availableSessionCount = availableSessions.size,
+                isPaused = clockState?.isPaused ?: (session.playState?.isPaused == true),
+                baseUrl = coordinator.baseUrl,
+                accessToken = coordinator.accessToken,
+                isTv = isTv,
+                onFocusChanged = { overlayHadFocus = it },
+                onOpenSheet = { coordinator.openSheet(session.id) },
+                onOpenSessionPicker = {
+                    coordinator.refreshSessions()
+                    showBannerSessionPicker = true
+                },
+                onTogglePlayPause = { session.id?.let { coordinator.togglePlayPause(it) } },
+                onCollapse = {
+                    coordinator.collapseBanner()
+                    if (isTv) onCollapseFocusRestore?.invoke()
+                },
+                modifier = modifier,
+            )
+            if (showBannerSessionPicker && availableSessions.size > 1) {
+                RemoteSessionPickerDialog(
+                    sessions = availableSessions,
+                    selectedSessionId = session.id,
+                    isOwnUser = { coordinator.isOwnUser(it) },
+                    isTv = isTv,
+                    isXrFullSpace = isXrFullSpace,
+                    onSelectSession = { sessionId ->
+                        showBannerSessionPicker = false
+                        coordinator.selectRemoteSession(sessionId)
+                    },
+                    onDismiss = { showBannerSessionPicker = false },
+                )
+            }
+        }
+        RemoteBannerMode.COLLAPSED_PILL -> {
+            if (!renderPill) return
+            RemoteControlCollapsedPill(
+                session = activeSession,
+                isOtherUser = activeSession?.let { !coordinator.isOwnUser(it) } == true,
+                availableCount = availableSessions.size,
+                isTv = isTv,
+                onFocusChanged = { overlayHadFocus = it },
+                onActivate = { coordinator.activateCollapsedPill() },
+                modifier = modifier,
+            )
+        }
+        RemoteBannerMode.SHEET_OPEN -> {
+            if (!renderBannerAndSheet) return
+            val dismissSheet = {
+                coordinator.closeSheet()
+                if (isTv) onCollapseFocusRestore?.invoke()
+            }
+            RemoteControlSheet(
+                session = activeSession,
+                availableSessions = availableSessions,
+                isOwnUser = { coordinator.isOwnUser(it) },
+                clockState = clockState,
+                baseUrl = coordinator.baseUrl,
+                accessToken = coordinator.accessToken,
+                mediaStreams = mediaStreams,
+                chapters = chapters,
+                isTv = isTv,
+                isXrFullSpace = isXrFullSpace,
+                snackbarHostState = snackbarHostState,
+                onSelectSession = { coordinator.selectRemoteSession(it) },
+                onPlayStateCommand = { cmd ->
+                    activeSession?.id?.let { coordinator.sendPlaystateCommand(it, cmd) }
+                },
+                onGeneralCommand = { cmd, args ->
+                    activeSession?.id?.let { coordinator.sendGeneralCommand(it, cmd, args) }
+                },
+                onSeekTo = { ticks, immediate ->
+                    activeSession?.id?.let { coordinator.seekTo(it, ticks, immediate = immediate) }
+                },
+                onSeekBy = { deltaSec ->
+                    activeSession?.id?.let { coordinator.seekBy(it, deltaSec) }
+                },
+                onSetVolume = { vol, immediate ->
+                    activeSession?.id?.let { coordinator.setVolume(it, vol, immediate = immediate) }
+                },
+                onAdjustVolumeBy = { delta ->
+                    activeSession?.id?.let { coordinator.adjustVolumeBy(it, delta) }
+                },
+                onToggleMute = {
+                    activeSession?.id?.let { coordinator.toggleMute(it) }
+                },
+                onDismiss = dismissSheet,
+            )
+        }
+    }
+}
+
+@Composable
+fun RemoteControlBanner(
+    session: SessionInfoDto,
+    isOtherUser: Boolean,
+    availableSessionCount: Int,
+    isPaused: Boolean,
+    baseUrl: String,
+    accessToken: String?,
+    isTv: Boolean,
+    onFocusChanged: (Boolean) -> Unit,
+    onOpenSheet: () -> Unit,
+    onOpenSessionPicker: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onCollapse: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val nowPlaying = session.nowPlayingItem ?: return
+    val imageRequest = remember(context, nowPlaying, baseUrl, accessToken) {
+        RemoteArtworkLoader.buildImageRequest(context, nowPlaying, baseUrl, accessToken)
+    }
+
+    val subtitle = remember(session, isOtherUser) {
+        buildString {
+            append("Playing on ${session.remoteDeviceLabel()}")
+            if (isOtherUser && !session.userName.isNullOrBlank()) {
+                append(" · ${session.userName}")
+            }
+        }
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .onFocusChanged { onFocusChanged(it.hasFocus) },
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        tonalElevation = 4.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            // Focus Target #1: Artwork + Title + Device Info -> opens expanded remote sheet.
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .remoteFocusRing(isTv)
+                    .clickable(onClick = onOpenSheet)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (imageRequest != null) {
+                        AsyncImage(
+                            model = imageRequest,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            Icons.Rounded.SettingsRemote,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = nowPlaying.name ?: "Unknown Title",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // Direct device switcher when 2+ remotes are active.
+            if (availableSessionCount > 1) {
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .remoteFocusRing(isTv, RoundedCornerShape(50))
+                        .clickable(onClick = onOpenSessionPicker),
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.SwapHoriz,
+                            contentDescription = "Switch remote device ($availableSessionCount active)",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "$availableSessionCount",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                }
+            }
+
+            // Focus Target #2: Play/Pause.
+            IconButton(
+                onClick = onTogglePlayPause,
+                modifier = Modifier.remoteFocusRing(isTv, RoundedCornerShape(50)),
+            ) {
+                Icon(
+                    if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                    contentDescription = if (isPaused) "Play" else "Pause",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+
+            // Focus Target #3: Minimize/Collapse chevron (never ambiguous X).
+            IconButton(
+                onClick = onCollapse,
+                modifier = Modifier.remoteFocusRing(isTv, RoundedCornerShape(50)),
+            ) {
+                Icon(
+                    Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Minimize remote banner",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun RemoteControlCollapsedPill(
+    session: SessionInfoDto?,
+    isOtherUser: Boolean,
+    availableCount: Int,
+    isTv: Boolean,
+    onFocusChanged: (Boolean) -> Unit,
+    onActivate: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extraCount = if (session != null) (availableCount - 1).coerceAtLeast(0) else 0
+    val label = remember(session, isOtherUser, availableCount) {
+        if (session == null) {
+            if (availableCount == 1) "Remote · 1 device" else "Remote · $availableCount devices"
+        } else {
+            buildString {
+                append("Remote · ${session.remoteDeviceLabel()}")
+                if (isOtherUser && !session.userName.isNullOrBlank()) {
+                    append(" · ${session.userName}")
+                }
+            }
+        }
+    }
+
+    Surface(
+        modifier = modifier
+            .onFocusChanged { onFocusChanged(it.hasFocus) }
+            .clip(RoundedCornerShape(50))
+            .remoteFocusRing(isTv, RoundedCornerShape(50))
+            .clickable(onClick = onActivate),
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+        tonalElevation = 4.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                Icons.Rounded.SettingsRemote,
+                contentDescription = "Open remote control",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (extraCount > 0) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Text(
+                        text = "+$extraCount",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            if (session != null) {
+                Icon(
+                    Icons.Rounded.KeyboardArrowUp,
+                    contentDescription = "Restore remote banner",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteControlSheet(
+    session: SessionInfoDto?,
+    availableSessions: List<SessionInfoDto>,
+    isOwnUser: (SessionInfoDto) -> Boolean,
+    clockState: RemotePlaybackClockState?,
+    baseUrl: String,
+    accessToken: String?,
+    mediaStreams: List<SpatialFinMediaStream>,
+    chapters: List<SpatialFinChapter>,
+    isTv: Boolean,
+    isXrFullSpace: Boolean,
+    snackbarHostState: SnackbarHostState,
+    onSelectSession: (String) -> Unit,
+    onPlayStateCommand: (PlaystateCommand) -> Unit,
+    onGeneralCommand: (GeneralCommandType, Map<String, String>?) -> Unit,
+    onSeekTo: (Long, Boolean) -> Unit,
+    onSeekBy: (Long) -> Unit,
+    onSetVolume: (Int, Boolean) -> Unit,
+    onAdjustVolumeBy: (Int) -> Unit,
+    onToggleMute: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetContent: @Composable (Modifier) -> Unit = { contentModifier ->
+        Surface(
+            modifier = contentModifier,
+            color = MaterialTheme.colorScheme.surface,
+            shape = if (isXrFullSpace) RoundedCornerShape(28.dp) else RoundedCornerShape(0.dp),
+        ) {
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentWindowInsets = WindowInsets.safeDrawing,
+            ) { innerPadding ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                ) {
+                    var showHeaderSessionPicker by remember { mutableStateOf(false) }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Remote Control",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (session != null && availableSessions.size > 1) {
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .remoteFocusRing(isTv, RoundedCornerShape(50))
+                                        .clickable { showHeaderSessionPicker = true },
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.SwapHoriz,
+                                            contentDescription = "Switch device",
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = "${availableSessions.size} devices",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.remoteFocusRing(isTv, RoundedCornerShape(50)),
+                            ) {
+                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Close remote")
+                            }
+                        }
+                    }
+
+                    if (showHeaderSessionPicker && session != null && availableSessions.size > 1) {
+                        RemoteSessionPickerDialog(
+                            sessions = availableSessions,
+                            selectedSessionId = session.id,
+                            isOwnUser = isOwnUser,
+                            isTv = isTv,
+                            isXrFullSpace = isXrFullSpace,
+                            onSelectSession = { sessionId ->
+                                showHeaderSessionPicker = false
+                                onSelectSession(sessionId)
+                            },
+                            onDismiss = { showHeaderSessionPicker = false },
+                        )
+                    }
+
+                    if (session == null) {
+                        UnboundSessionPickerBody(
+                            availableSessions = availableSessions,
+                            isOwnUser = isOwnUser,
+                            isTv = isTv,
+                            onSelectSession = onSelectSession,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        RemoteControlView(
+                            session = session,
+                            availableSessions = availableSessions,
+                            isOwnUser = isOwnUser,
+                            clockState = clockState,
+                            baseUrl = baseUrl,
+                            accessToken = accessToken,
+                            mediaStreams = mediaStreams,
+                            chapters = chapters,
+                            isTv = isTv,
+                            isXrFullSpace = isXrFullSpace,
+                            onSelectSession = onSelectSession,
+                            onPlayStateCommand = onPlayStateCommand,
+                            onGeneralCommand = onGeneralCommand,
+                            onSeekTo = onSeekTo,
+                            onSeekBy = onSeekBy,
+                            onSetVolume = onSetVolume,
+                            onAdjustVolumeBy = onAdjustVolumeBy,
+                            onToggleMute = onToggleMute,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (isXrFullSpace) {
+        SpatialDialog(onDismissRequest = onDismiss) {
+            sheetContent(Modifier.size(width = 800.dp, height = 824.dp))
+        }
+    } else {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+            ),
+        ) {
+            sheetContent(Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+private fun UnboundSessionPickerBody(
+    availableSessions: List<SessionInfoDto>,
+    isOwnUser: (SessionInfoDto) -> Boolean,
+    isTv: Boolean,
+    onSelectSession: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = "Choose a SpatialFin device to control",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+        )
+        GroupedSessionList(
+            sessions = availableSessions,
+            selectedSessionId = null,
+            isOwnUser = isOwnUser,
+            isTv = isTv,
+            onSelectSession = onSelectSession,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RemoteControlView(
     session: SessionInfoDto,
     availableSessions: List<SessionInfoDto>,
+    isOwnUser: (SessionInfoDto) -> Boolean,
+    clockState: RemotePlaybackClockState?,
     baseUrl: String,
     accessToken: String?,
     mediaStreams: List<SpatialFinMediaStream>,
     chapters: List<SpatialFinChapter> = emptyList(),
+    isTv: Boolean = false,
+    isXrFullSpace: Boolean = false,
     onSelectSession: (String) -> Unit,
     onPlayStateCommand: (PlaystateCommand) -> Unit,
     onGeneralCommand: (GeneralCommandType, Map<String, String>?) -> Unit,
-    onSeekTo: (Long) -> Unit = {},
+    onSeekTo: (Long, Boolean) -> Unit = { _, _ -> },
     onSeekBy: (Long) -> Unit = {},
-    onSetVolume: (Int) -> Unit = {},
+    onSetVolume: (Int, Boolean) -> Unit = { _, _ -> },
+    onAdjustVolumeBy: (Int) -> Unit = {},
     onToggleMute: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val nowPlaying = session.nowPlayingItem
     val playState = session.playState
 
     if (nowPlaying == null) {
-        Box(modifier = modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-            Text("Nothing is currently playing on ${session.deviceName}", style = MaterialTheme.typography.bodyLarge)
+        Box(
+            modifier = modifier.fillMaxWidth().padding(16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "Nothing is currently playing on ${session.remoteDeviceLabel()}",
+                style = MaterialTheme.typography.bodyLarge,
+            )
         }
         return
     }
 
-    val imageUrl = remember(nowPlaying, baseUrl, accessToken) {
-        nowPlaying.remotePrimaryImageUrl(baseUrl, accessToken)
+    val playPauseFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(isTv, session.id) {
+        if (isTv) {
+            runCatching { playPauseFocusRequester.requestFocus() }
+        }
     }
-    var imageFailed by remember(imageUrl) { mutableStateOf(false) }
+
+    val imageRequest = remember(context, nowPlaying, baseUrl, accessToken) {
+        RemoteArtworkLoader.buildImageRequest(context, nowPlaying, baseUrl, accessToken)
+    }
+    var imageFailed by remember(imageRequest) { mutableStateOf(false) }
+
     val audioStreams = remember(mediaStreams) {
         mediaStreams.filter { it.type == MediaStreamType.AUDIO && it.index != null }
     }
@@ -99,121 +752,228 @@ fun RemoteControlView(
     val currentAudio = audioStreams.firstOrNull { it.index == currentAudioIndex }
     val currentSubtitle = subtitleStreams.firstOrNull { it.index == currentSubtitleIndex }
 
-    val positionTicks = playState?.positionTicks ?: 0L
-    val durationTicks = nowPlaying.runTimeTicks ?: 0L
-    val isPaused = playState?.isPaused == true
-    val isMuted = playState?.isMuted == true
-    val initialVolume = playState?.volumeLevel ?: 100
+    val isPaused = clockState?.isPaused ?: (playState?.isPaused == true)
+    val isMuted = clockState?.isMuted ?: (playState?.isMuted == true)
+    val initialVolume = clockState?.volumePercent ?: (playState?.volumeLevel ?: 100)
+    val durationTicks = clockState?.durationMs?.times(RemotePlaybackClock.TICKS_PER_MILLISECOND)
+        ?: (nowPlaying.runTimeTicks?.takeIf { it > 0L } ?: 0L)
 
-    var scrubbingPositionTicks by remember(positionTicks) { mutableStateOf<Long?>(null) }
-    var scrubbingVolumePercent by remember(initialVolume) { mutableStateOf<Float?>(null) }
-    var showChapterSheet by remember { mutableStateOf(false) }
+    var tickElapsedMs by remember(clockState) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(clockState, isPaused) {
+        while (!isPaused && clockState != null) {
+            tickElapsedMs = SystemClock.elapsedRealtime()
+            delay(500L)
+        }
+    }
 
-    val activePositionTicks = scrubbingPositionTicks ?: positionTicks
+    val livePositionTicks = remember(clockState, tickElapsedMs, playState?.positionTicks) {
+        clockState?.currentPositionMs(tickElapsedMs)?.times(RemotePlaybackClock.TICKS_PER_MILLISECOND)
+            ?: (playState?.positionTicks ?: 0L)
+    }
+
+    var scrubbingPositionTicks by remember(session.id, nowPlaying.id) { mutableStateOf<Long?>(null) }
+    var scrubbingVolumePercent by remember(session.id) { mutableStateOf<Float?>(null) }
+    var showChapterDialog by remember { mutableStateOf(false) }
+    var showAudioDialog by remember { mutableStateOf(false) }
+    var showSubtitleDialog by remember { mutableStateOf(false) }
+
+    val activePositionTicks = scrubbingPositionTicks ?: livePositionTicks
     val activeVolumePercent = scrubbingVolumePercent?.toInt() ?: initialVolume
 
     val activeChapter = remember(chapters, activePositionTicks) {
-        if (chapters.isEmpty()) null
-        else {
-            val activeMs = activePositionTicks / 10_000L
-            chapters.lastOrNull { it.startPosition <= activeMs }
-                ?: chapters.firstOrNull()
+        if (chapters.isEmpty()) {
+            null
+        } else {
+            val activeMs = activePositionTicks / RemotePlaybackClock.TICKS_PER_MILLISECOND
+            chapters.lastOrNull { it.startPosition <= activeMs } ?: chapters.firstOrNull()
+        }
+    }
+
+    val isOtherUser = !isOwnUser(session)
+    val devicePillText = remember(session, isOtherUser) {
+        buildString {
+            append("Playing on ${session.remoteDeviceLabel()}")
+            if (isOtherUser && !session.userName.isNullOrBlank()) {
+                append(" · ${session.userName}")
+            }
         }
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(MaterialTheme.colorScheme.background),
     ) {
-        // Ambient Blurred Backdrop Artwork
-        if (!imageUrl.isNullOrBlank() && !imageFailed) {
+        if (imageRequest != null && !imageFailed) {
             AsyncImage(
-                model = imageUrl,
+                model = imageRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
                     .blur(70.dp)
-                    .alpha(0.22f)
+                    .alpha(0.22f),
             )
         }
 
-        // Gradient Overlay for readability and cinematic depth
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color(0x33111318),
-                            Color(0xDD111318),
-                            Color(0xF00C0E13),
-                        )
-                    )
-                )
+                            MaterialTheme.colorScheme.surface.copy(alpha = 0.25f),
+                            MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
+                        ),
+                    ),
+                ),
         )
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+                .padding(horizontal = 24.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (availableSessions.size > 1) {
-                RemoteSessionSelector(
-                    sessions = availableSessions,
-                    selectedSessionId = session.id,
-                    onSelectSession = onSelectSession,
-                )
-            }
-
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        Icons.Default.CastConnected,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Playing on ${session.deviceName}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    items(availableSessions.size, key = { idx -> availableSessions[idx].id ?: "tab_$idx" }) { idx ->
+                        val candidate = availableSessions[idx]
+                        val selected = candidate.id == session.id
+                        val candidateOtherUser = !isOwnUser(candidate)
+                        val title = buildString {
+                            append(candidate.remoteDeviceLabel())
+                            if (candidateOtherUser && !candidate.userName.isNullOrBlank()) {
+                                append(" · ${candidate.userName}")
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .remoteFocusRing(isTv, RoundedCornerShape(14.dp))
+                                .clickable {
+                                    candidate.id?.let(onSelectSession)
+                                },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.75f)
+                            },
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                },
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.SettingsRemote,
+                                    contentDescription = null,
+                                    tint = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Column {
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = candidate.nowPlayingItem?.name ?: "Remote playback",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (selected) {
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = "Selected device",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Rounded.SettingsRemote,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = devicePillText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 
             // Cover Art Poster Card
             Box(
                 modifier = Modifier
-                    .size(210.dp)
+                    .size(200.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center,
             ) {
-                if (!imageUrl.isNullOrBlank() && !imageFailed) {
+                if (imageRequest != null && !imageFailed) {
                     AsyncImage(
-                        model = imageUrl,
+                        model = imageRequest,
                         contentDescription = "Cover Art",
                         contentScale = ContentScale.Crop,
                         onError = { imageFailed = true },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
-                if (imageUrl.isNullOrBlank() || imageFailed) {
+                if (imageRequest == null || imageFailed) {
                     Icon(
-                        Icons.Default.CastConnected,
+                        Icons.Rounded.SettingsRemote,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(64.dp),
@@ -221,7 +981,7 @@ fun RemoteControlView(
                 }
             }
 
-            // Title and Subtitle Info
+            // Title and Metadata
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = nowPlaying.name ?: "Unknown Title",
@@ -229,7 +989,7 @@ fun RemoteControlView(
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
                 )
 
                 val subtitleText = remember(nowPlaying) {
@@ -242,7 +1002,7 @@ fun RemoteControlView(
                         } else if (!nowPlaying.seasonName.isNullOrEmpty()) {
                             add(nowPlaying.seasonName)
                         }
-                    }.joinToString(" • ")
+                    }.joinToString(" · ")
                 }
 
                 if (subtitleText.isNotBlank()) {
@@ -253,22 +1013,17 @@ fun RemoteControlView(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
-                // Metadata Badges Row (Year, Rating, Audio/Sub Stream Languages)
                 Row(
                     modifier = Modifier.padding(top = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    nowPlaying.productionYear?.let { year ->
-                        BadgeChip(text = year.toString())
-                    }
-                    nowPlaying.officialRating?.takeIf { it.isNotBlank() }?.let { rating ->
-                        BadgeChip(text = rating)
-                    }
+                    nowPlaying.productionYear?.let { year -> BadgeChip(text = year.toString()) }
+                    nowPlaying.officialRating?.takeIf { it.isNotBlank() }?.let { BadgeChip(text = it) }
                     currentAudio?.let { audio ->
                         BadgeChip(text = audio.language.takeIf { it.isNotBlank() }?.uppercase() ?: "AUDIO")
                     }
@@ -278,8 +1033,31 @@ fun RemoteControlView(
                 }
             }
 
-            // Playback Progress Scrub Bar (Timeline)
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+            // Playback Progress Timeline (with D-pad Left/Right ±10s stepping on TV)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp)
+                    .remoteFocusRing(isTv, RoundedCornerShape(12.dp))
+                    .onPreviewKeyEvent { event ->
+                        if (isTv && event.type == KeyEventType.KeyDown && durationTicks > 0L) {
+                            when (event.key) {
+                                Key.DirectionLeft -> {
+                                    onSeekBy(-10)
+                                    true
+                                }
+                                Key.DirectionRight -> {
+                                    onSeekBy(10)
+                                    true
+                                }
+                                else -> false
+                            }
+                        } else {
+                            false
+                        }
+                    }
+                    .then(if (isTv) Modifier.focusable() else Modifier),
+            ) {
                 val maxRange = durationTicks.coerceAtLeast(1L).toFloat()
                 val progressFraction =
                     (activePositionTicks.coerceIn(0L, durationTicks.coerceAtLeast(1L)).toFloat() / maxRange)
@@ -295,7 +1073,7 @@ fun RemoteControlView(
                     },
                     onValueChangeFinished = {
                         scrubbingPositionTicks?.let { target ->
-                            onSeekTo(target)
+                            onSeekTo(target, true)
                         }
                         scrubbingPositionTicks = null
                     },
@@ -303,225 +1081,183 @@ fun RemoteControlView(
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
+                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = formatTicks(activePositionTicks),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-
                     if (durationTicks > 0L) {
                         val remainingTicks = (durationTicks - activePositionTicks).coerceAtLeast(0L)
                         Text(
                             text = "-${formatTicks(remainingTicks)}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                         )
                     }
-
                     Text(
                         text = formatTicks(durationTicks),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
 
-            // Transport Controls (-10s, Prev, Play/Pause, Next, +10s)
+            // Transport Controls (-10s, Prev, Play/Pause, Next, +10s, Stop)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
                     onClick = { onSeekBy(-10) },
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.size(48.dp).remoteFocusRing(isTv, RoundedCornerShape(50)),
                 ) {
-                    Icon(
-                        Icons.Rounded.Replay10,
-                        contentDescription = "Rewind 10s",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
+                    Icon(Icons.Rounded.Replay10, contentDescription = "Rewind 10s")
                 }
 
                 IconButton(
                     onClick = { onPlayStateCommand(PlaystateCommand.PREVIOUS_TRACK) },
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.size(48.dp).remoteFocusRing(isTv, RoundedCornerShape(50)),
                 ) {
                     Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous Track")
                 }
 
                 FilledIconButton(
                     onClick = { onPlayStateCommand(PlaystateCommand.PLAY_PAUSE) },
-                    modifier = Modifier.size(68.dp),
+                    modifier = Modifier
+                        .size(68.dp)
+                        .focusRequester(playPauseFocusRequester)
+                        .remoteFocusRing(isTv, RoundedCornerShape(50)),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
                 ) {
                     Icon(
                         if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
                         contentDescription = if (isPaused) "Play" else "Pause",
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(36.dp),
                     )
                 }
 
                 IconButton(
                     onClick = { onPlayStateCommand(PlaystateCommand.NEXT_TRACK) },
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.size(48.dp).remoteFocusRing(isTv, RoundedCornerShape(50)),
                 ) {
                     Icon(Icons.Rounded.SkipNext, contentDescription = "Next Track")
                 }
 
                 IconButton(
                     onClick = { onSeekBy(10) },
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.size(48.dp).remoteFocusRing(isTv, RoundedCornerShape(50)),
+                ) {
+                    Icon(Icons.Rounded.Forward10, contentDescription = "Forward 10s")
+                }
+
+                IconButton(
+                    onClick = { onPlayStateCommand(PlaystateCommand.STOP) },
+                    modifier = Modifier.size(48.dp).remoteFocusRing(isTv, RoundedCornerShape(50)),
                 ) {
                     Icon(
-                        Icons.Rounded.Forward10,
-                        contentDescription = "Forward 10s",
-                        tint = MaterialTheme.colorScheme.onSurface
+                        Icons.Rounded.Stop,
+                        contentDescription = "Stop playback",
+                        tint = MaterialTheme.colorScheme.error,
                     )
                 }
             }
 
-            // Audio, Subtitle, and Chapter Selection Buttons Row
+            // Chapters, Audio, and Subtitles Picker Row (Modal dialogs for TV D-pad focus safety)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                var showAudioMenu by remember { mutableStateOf(false) }
-                var showSubtitleMenu by remember { mutableStateOf(false) }
-
                 if (chapters.isNotEmpty()) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        OutlinedButton(
-                            onClick = { showChapterSheet = true },
-                            modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                        ) {
-                            Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = activeChapter?.name ?: "Chapters (${chapters.size})",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
+                    OutlinedButton(
+                        onClick = { showChapterDialog = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .remoteFocusRing(isTv, RoundedCornerShape(12.dp)),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    ) {
+                        Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = activeChapter?.name ?: "Chapters (${chapters.size})",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f)) {
-                    OutlinedButton(
-                        onClick = { showAudioMenu = true },
-                        enabled = audioStreams.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                    ) {
-                        Icon(Icons.Rounded.Audiotrack, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = currentAudio?.remoteTrackLabel() ?: "Audio",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showAudioMenu,
-                        onDismissRequest = { showAudioMenu = false }
-                    ) {
-                        audioStreams.forEach { stream ->
-                            DropdownMenuItem(
-                                text = { Text(stream.remoteTrackLabel()) },
-                                onClick = {
-                                    showAudioMenu = false
-                                    stream.index?.let { index ->
-                                        onGeneralCommand(
-                                            GeneralCommandType.SET_AUDIO_STREAM_INDEX,
-                                            mapOf("AudioStreamIndex" to index.toString()),
-                                        )
-                                    }
-                                }
-                            )
-                        }
-                    }
+                OutlinedButton(
+                    onClick = { showAudioDialog = true },
+                    enabled = audioStreams.isNotEmpty(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .remoteFocusRing(isTv, RoundedCornerShape(12.dp)),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                ) {
+                    Icon(Icons.Rounded.Audiotrack, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = currentAudio?.remoteTrackLabel() ?: "Audio",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                 }
 
-                Box(modifier = Modifier.weight(1f)) {
-                    OutlinedButton(
-                        onClick = { showSubtitleMenu = true },
-                        enabled = subtitleStreams.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                    ) {
-                        Icon(Icons.Rounded.Subtitles, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = currentSubtitle?.remoteTrackLabel()
-                                ?: if (currentSubtitleIndex == null || currentSubtitleIndex < 0) {
-                                    "Subtitles off"
-                                } else {
-                                    "Subtitles"
-                                },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showSubtitleMenu,
-                        onDismissRequest = { showSubtitleMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("None") },
-                            onClick = {
-                                showSubtitleMenu = false
-                                onGeneralCommand(
-                                    GeneralCommandType.SET_SUBTITLE_STREAM_INDEX,
-                                    mapOf("SubtitleStreamIndex" to "-1"),
-                                )
-                            }
-                        )
-                        subtitleStreams.forEach { stream ->
-                            DropdownMenuItem(
-                                text = { Text(stream.remoteTrackLabel()) },
-                                onClick = {
-                                    showSubtitleMenu = false
-                                    stream.index?.let { index ->
-                                        onGeneralCommand(
-                                            GeneralCommandType.SET_SUBTITLE_STREAM_INDEX,
-                                            mapOf("SubtitleStreamIndex" to index.toString()),
-                                        )
-                                    }
-                                }
-                            )
-                        }
-                    }
+                OutlinedButton(
+                    onClick = { showSubtitleDialog = true },
+                    enabled = subtitleStreams.isNotEmpty(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .remoteFocusRing(isTv, RoundedCornerShape(12.dp)),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                ) {
+                    Icon(Icons.Rounded.Subtitles, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = currentSubtitle?.remoteTrackLabel()
+                            ?: if (currentSubtitleIndex == null || currentSubtitleIndex < 0) {
+                                "Subtitles off"
+                            } else {
+                                "Subtitles"
+                            },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                 }
             }
 
-            // Volume Control Slider Row
+            // Volume Control Row (with D-pad Left/Right ±5% stepping on TV)
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onToggleMute) {
+                IconButton(
+                    onClick = onToggleMute,
+                    modifier = Modifier.remoteFocusRing(isTv, RoundedCornerShape(50)),
+                ) {
                     Icon(
                         if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                         contentDescription = if (isMuted) "Unmute" else "Mute",
-                        tint = if (isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
@@ -531,23 +1267,47 @@ fun RemoteControlView(
                 )
                 if (!volumeSliderState.isDragging) volumeSliderState.value = activeVolumePercent.toFloat()
 
-                Slider(
-                    state = volumeSliderState,
-                    onValueChange = {
-                        volumeSliderState.value = it
-                        scrubbingVolumePercent = it
-                    },
-                    onValueChangeFinished = {
-                        scrubbingVolumePercent?.let { vol -> onSetVolume(vol.toInt()) }
-                        scrubbingVolumePercent = null
-                    },
-                    modifier = Modifier.weight(1f),
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.onSurface,
-                        activeTrackColor = MaterialTheme.colorScheme.onSurface,
-                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .remoteFocusRing(isTv, RoundedCornerShape(12.dp))
+                        .onPreviewKeyEvent { event ->
+                            if (isTv && event.type == KeyEventType.KeyDown) {
+                                when (event.key) {
+                                    Key.DirectionLeft -> {
+                                        onAdjustVolumeBy(-5)
+                                        true
+                                    }
+                                    Key.DirectionRight -> {
+                                        onAdjustVolumeBy(5)
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            } else {
+                                false
+                            }
+                        }
+                        .then(if (isTv) Modifier.focusable() else Modifier),
+                ) {
+                    Slider(
+                        state = volumeSliderState,
+                        onValueChange = {
+                            volumeSliderState.value = it
+                            scrubbingVolumePercent = it
+                        },
+                        onValueChangeFinished = {
+                            scrubbingVolumePercent?.let { vol -> onSetVolume(vol.toInt(), true) }
+                            scrubbingVolumePercent = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.onSurface,
+                            activeTrackColor = MaterialTheme.colorScheme.onSurface,
+                            inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        ),
                     )
-                )
+                }
 
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -555,206 +1315,372 @@ fun RemoteControlView(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.width(36.dp),
-                    textAlign = TextAlign.End
+                    textAlign = TextAlign.End,
                 )
             }
         }
     }
 
-    // Chapters Picker Dialog
-    if (showChapterSheet && chapters.isNotEmpty()) {
+    if (showChapterDialog && chapters.isNotEmpty()) {
         ChapterSelectionDialog(
             chapters = chapters,
             activeChapter = activeChapter,
-            baseUrl = baseUrl,
-            itemId = nowPlaying.id,
             accessToken = accessToken,
+            isTv = isTv,
             onSelectChapter = { chapter ->
-                showChapterSheet = false
-                onSeekTo(chapter.startPosition * 10_000L)
+                showChapterDialog = false
+                onSeekTo(chapter.startPosition * RemotePlaybackClock.TICKS_PER_MILLISECOND, true)
             },
-            onDismiss = { showChapterSheet = false }
+            onDismiss = { showChapterDialog = false },
         )
     }
-}
 
-/**
- * Self-contained network-remote entry point: pulls the shared [RemoteControlViewModel],
- * observes the controllable SpatialFin sessions on the network, and renders the
- * [RemoteControlMiniPlayer] (which stays hidden until something is controllable). Drop this
- * into any form factor's chrome — phone (Beam), XR Home Space, and TV all use the same host so
- * the remote behaves identically everywhere. Renders nothing when no remote session exists.
- */
-@Composable
-fun RemoteControlMiniPlayerHost(modifier: Modifier = Modifier) {
-    val viewModel: RemoteControlViewModel = hiltViewModel()
-    val activeSession by viewModel.activeRemoteSession.collectAsStateWithLifecycle()
-    val availableSessions by viewModel.activeRemoteSessions.collectAsStateWithLifecycle()
-    val mediaStreams by viewModel.activeMediaStreams.collectAsStateWithLifecycle()
-    val chapters by viewModel.activeChapters.collectAsStateWithLifecycle()
-    // Reset dismissed state when the playing item changes so a new item always shows.
-    var dismissed by remember(activeSession?.id, activeSession?.nowPlayingItem?.id) { mutableStateOf(false) }
-
-    if (!dismissed) {
-        RemoteControlMiniPlayer(
-            session = activeSession,
-            availableSessions = availableSessions,
-            baseUrl = viewModel.baseUrl,
-            accessToken = viewModel.accessToken,
-            mediaStreams = mediaStreams,
-            chapters = chapters,
-            onSelectSession = viewModel::selectRemoteSession,
-            onPlayStateCommand = { cmd ->
-                activeSession?.id?.let { viewModel.sendCommand(it, cmd) }
+    if (showAudioDialog && audioStreams.isNotEmpty()) {
+        RemoteTrackPickerDialog(
+            title = "Select Audio Track",
+            options = audioStreams.map { stream ->
+                RemotePickerOption(
+                    id = stream.index ?: -1,
+                    label = stream.remoteTrackLabel(),
+                    selected = stream.index == currentAudioIndex,
+                )
             },
-            onGeneralCommand = { cmd, args ->
-                activeSession?.id?.let { viewModel.sendGeneralCommand(it, cmd, args) }
+            isTv = isTv,
+            onSelect = { index ->
+                showAudioDialog = false
+                onGeneralCommand(
+                    GeneralCommandType.SET_AUDIO_STREAM_INDEX,
+                    mapOf("AudioStreamIndex" to index.toString()),
+                )
             },
-            onSeekTo = { seekTicks ->
-                activeSession?.id?.let { viewModel.seekTo(it, seekTicks) }
-            },
-            onSeekBy = { deltaSec ->
-                activeSession?.id?.let { id ->
-                    val pos = activeSession?.playState?.positionTicks ?: 0L
-                    viewModel.seekBy(id, pos, deltaSec)
-                }
-            },
-            onSetVolume = { volume ->
-                activeSession?.id?.let { viewModel.setVolume(it, volume) }
-            },
-            onToggleMute = {
-                activeSession?.id?.let { viewModel.toggleMute(it) }
-            },
-            onDismiss = { dismissed = true },
-            modifier = modifier,
+            onDismiss = { showAudioDialog = false },
         )
     }
-}
 
-@Composable
-fun RemoteControlMiniPlayer(
-    session: SessionInfoDto?,
-    availableSessions: List<SessionInfoDto>,
-    baseUrl: String,
-    accessToken: String?,
-    mediaStreams: List<SpatialFinMediaStream>,
-    chapters: List<SpatialFinChapter> = emptyList(),
-    onSelectSession: (String) -> Unit,
-    onPlayStateCommand: (PlaystateCommand) -> Unit,
-    onGeneralCommand: (GeneralCommandType, Map<String, String>?) -> Unit,
-    onSeekTo: (Long) -> Unit = {},
-    onSeekBy: (Long) -> Unit = {},
-    onSetVolume: (Int) -> Unit = {},
-    onToggleMute: () -> Unit = {},
-    onDismiss: () -> Unit = {},
-    modifier: Modifier = Modifier
-) {
-    if (session == null || session.nowPlayingItem == null) return
-
-    var showSheet by remember { mutableStateOf(false) }
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable { showSheet = true },
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        tonalElevation = 4.dp
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                Icons.Default.CastConnected,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(24.dp)
+    if (showSubtitleDialog && subtitleStreams.isNotEmpty()) {
+        val options = buildList {
+            add(
+                RemotePickerOption(
+                    id = -1,
+                    label = "None",
+                    selected = currentSubtitleIndex == null || currentSubtitleIndex < 0,
+                ),
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = session.nowPlayingItem?.name ?: "Unknown Title",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Playing on ${session.deviceName}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            subtitleStreams.forEach { stream ->
+                add(
+                    RemotePickerOption(
+                        id = stream.index ?: -1,
+                        label = stream.remoteTrackLabel(),
+                        selected = stream.index == currentSubtitleIndex,
+                    ),
                 )
             }
-            val isPaused = session.playState?.isPaused == true
-            IconButton(
-                onClick = { onPlayStateCommand(PlaystateCommand.PLAY_PAUSE) }
-            ) {
-                Icon(
-                    if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                    contentDescription = if (isPaused) "Play" else "Pause"
+        }
+        RemoteTrackPickerDialog(
+            title = "Select Subtitles",
+            options = options,
+            isTv = isTv,
+            onSelect = { index ->
+                showSubtitleDialog = false
+                onGeneralCommand(
+                    GeneralCommandType.SET_SUBTITLE_STREAM_INDEX,
+                    mapOf("SubtitleStreamIndex" to index.toString()),
                 )
+            },
+            onDismiss = { showSubtitleDialog = false },
+        )
+    }
+}
+
+private data class RemotePickerOption(
+    val id: Int,
+    val label: String,
+    val selected: Boolean,
+)
+
+@Composable
+private fun RemoteTrackPickerDialog(
+    title: String,
+    options: List<RemotePickerOption>,
+    isTv: Boolean,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.85f)
+                .fillMaxHeight(0.65f),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+        ) {
+            Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.remoteFocusRing(isTv, RoundedCornerShape(50)),
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close")
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(options.size) { idx ->
+                        val option = options[idx]
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .remoteFocusRing(isTv, RoundedCornerShape(14.dp))
+                                .clickable { onSelect(option.id) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (option.selected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            },
+                            border = if (option.selected) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                            } else {
+                                null
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = if (option.selected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (option.selected) {
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            IconButton(onClick = onDismiss) {
-                Icon(
-                    Icons.Rounded.Close,
-                    contentDescription = "Dismiss",
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+        }
+    }
+}
+
+@Composable
+private fun RemoteSessionPickerDialog(
+    sessions: List<SessionInfoDto>,
+    selectedSessionId: String?,
+    isOwnUser: (SessionInfoDto) -> Boolean,
+    isTv: Boolean,
+    isXrFullSpace: Boolean = false,
+    onSelectSession: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val dialogContent: @Composable (Modifier) -> Unit = { surfaceModifier ->
+        Surface(
+            modifier = surfaceModifier,
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+        ) {
+            Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Select Device (${sessions.size})",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.remoteFocusRing(isTv, RoundedCornerShape(50)),
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close")
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                GroupedSessionList(
+                    sessions = sessions,
+                    selectedSessionId = selectedSessionId,
+                    isOwnUser = isOwnUser,
+                    isTv = isTv,
+                    onSelectSession = onSelectSession,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }
     }
 
-    if (showSheet) {
+    if (isXrFullSpace) {
+        SpatialDialog(onDismissRequest = onDismiss) {
+            dialogContent(Modifier.size(width = 520.dp, height = 560.dp))
+        }
+    } else {
         Dialog(
-            onDismissRequest = { showSheet = false },
-            properties =
-                DialogProperties(
-                    usePlatformDefaultWidth = false,
-                    decorFitsSystemWindows = false,
-                )
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = MaterialTheme.colorScheme.surface,
-            ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .windowInsetsPadding(WindowInsets.safeDrawing),
-                ) {
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = { showSheet = false }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close remote")
-                        }
-                    }
-                    RemoteControlView(
-                        session = session,
-                        availableSessions = availableSessions,
-                        baseUrl = baseUrl,
-                        accessToken = accessToken,
-                        mediaStreams = mediaStreams,
-                        chapters = chapters,
-                        onSelectSession = onSelectSession,
-                        onPlayStateCommand = onPlayStateCommand,
-                        onGeneralCommand = onGeneralCommand,
-                        onSeekTo = onSeekTo,
-                        onSeekBy = onSeekBy,
-                        onSetVolume = onSetVolume,
-                        onToggleMute = onToggleMute,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+            dialogContent(
+                Modifier
+                    .fillMaxWidth(0.85f)
+                    .fillMaxHeight(0.65f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun GroupedSessionList(
+    sessions: List<SessionInfoDto>,
+    selectedSessionId: String?,
+    isOwnUser: (SessionInfoDto) -> Boolean,
+    isTv: Boolean,
+    onSelectSession: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val ownSessions = remember(sessions) { sessions.filter { isOwnUser(it) } }
+    val otherSessions = remember(sessions) { sessions.filterNot { isOwnUser(it) } }
+
+    LazyColumn(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (ownSessions.isNotEmpty()) {
+            item(key = "header_own") {
+                Text(
+                    text = "Your devices",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                )
+            }
+            items(ownSessions.size, key = { idx -> ownSessions[idx].id ?: "own_$idx" }) { idx ->
+                val remote = ownSessions[idx]
+                SessionPickerRow(
+                    session = remote,
+                    isOtherUser = false,
+                    isSelected = remote.id == selectedSessionId,
+                    isTv = isTv,
+                    onClick = { remote.id?.let(onSelectSession) },
+                )
+            }
+        }
+        if (otherSessions.isNotEmpty()) {
+            item(key = "header_other") {
+                Text(
+                    text = "Other users",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                )
+            }
+            items(otherSessions.size, key = { idx -> otherSessions[idx].id ?: "other_$idx" }) { idx ->
+                val remote = otherSessions[idx]
+                SessionPickerRow(
+                    session = remote,
+                    isOtherUser = true,
+                    isSelected = remote.id == selectedSessionId,
+                    isTv = isTv,
+                    onClick = { remote.id?.let(onSelectSession) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionPickerRow(
+    session: SessionInfoDto,
+    isOtherUser: Boolean,
+    isSelected: Boolean,
+    isTv: Boolean,
+    onClick: () -> Unit,
+) {
+    val label = buildString {
+        append(session.remoteDeviceLabel())
+        if (isOtherUser && !session.userName.isNullOrBlank()) {
+            append(" · ${session.userName}")
+        }
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .remoteFocusRing(isTv, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        },
+        border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                Icons.Rounded.SettingsRemote,
+                contentDescription = null,
+                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = session.nowPlayingItem?.name ?: "Remote playback",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (isSelected) {
+                Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = "Selected",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
             }
         }
     }
@@ -764,15 +1690,15 @@ fun RemoteControlMiniPlayer(
 private fun ChapterSelectionDialog(
     chapters: List<SpatialFinChapter>,
     activeChapter: SpatialFinChapter?,
-    baseUrl: String,
-    itemId: UUID,
     accessToken: String?,
+    isTv: Boolean,
     onSelectChapter: (SpatialFinChapter) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
             modifier = Modifier
@@ -785,19 +1711,22 @@ private fun ChapterSelectionDialog(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(20.dp)
+                    .padding(20.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = "Select Chapter (${chapters.size})",
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
                     )
-                    IconButton(onClick = onDismiss) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.remoteFocusRing(isTv, RoundedCornerShape(50)),
+                    ) {
                         Icon(Icons.Rounded.Close, contentDescription = "Close")
                     }
                 }
@@ -806,48 +1735,59 @@ private fun ChapterSelectionDialog(
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(chapters.size) { index ->
                         val chapter = chapters[index]
                         val isSelected = chapter == activeChapter
-                        val chapterImageUrl = remember(chapter.imageUri, baseUrl, accessToken, itemId, index) {
-                            chapter.imageUri?.toString()
-                                ?: remoteChapterImageUrl(baseUrl, itemId, index, null, accessToken)
+                        val chapterRequest = remember(context, chapter.imageUri, accessToken) {
+                            chapter.imageUri?.toString()?.takeIf { it.isNotBlank() }?.let { url ->
+                                RemoteArtworkLoader.buildHeaderAuthRequest(context, url, accessToken)
+                            }
                         }
 
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .remoteFocusRing(isTv, RoundedCornerShape(16.dp))
                                 .clickable { onSelectChapter(chapter) },
                             shape = RoundedCornerShape(16.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            },
+                            border = if (isSelected) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                            } else {
+                                null
+                            },
                         ) {
                             Row(
                                 modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .size(64.dp, 40.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(MaterialTheme.colorScheme.surfaceVariant),
-                                    contentAlignment = Alignment.Center
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    if (!chapterImageUrl.isNullOrBlank()) {
+                                    if (chapterRequest != null) {
                                         AsyncImage(
-                                            model = chapterImageUrl,
+                                            model = chapterRequest,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
+                                            modifier = Modifier.fillMaxSize(),
                                         )
                                     } else {
                                         Text(
                                             text = "${index + 1}",
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }
@@ -859,14 +1799,22 @@ private fun ChapterSelectionDialog(
                                         text = chapter.name ?: "Chapter ${index + 1}",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = formatTicks(chapter.startPosition * 10_000L),
+                                        text = formatTicks(chapter.startPosition * RemotePlaybackClock.TICKS_PER_MILLISECOND),
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
                                     )
                                 }
 
@@ -875,7 +1823,7 @@ private fun ChapterSelectionDialog(
                                         Icons.Rounded.Check,
                                         contentDescription = "Active Chapter",
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(20.dp),
                                     )
                                 }
                             }
@@ -899,132 +1847,37 @@ private fun BadgeChip(text: String) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-            fontSize = 10.sp
+            fontSize = 10.sp,
         )
     }
 }
 
-@Composable
-private fun RemoteSessionSelector(
-    sessions: List<SessionInfoDto>,
-    selectedSessionId: String?,
-    onSelectSession: (String) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val selected = sessions.firstOrNull { it.id == selectedSessionId } ?: sessions.firstOrNull()
-
-    Box(modifier = Modifier.fillMaxWidth()) {
-        OutlinedButton(
-            onClick = { expanded = true },
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        ) {
-            Icon(Icons.Default.CastConnected, contentDescription = null)
-            Spacer(Modifier.width(12.dp))
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.Start,
-            ) {
-                Text(
-                    text = selected?.remoteDeviceLabel() ?: "Choose device",
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = selected?.nowPlayingItem?.name ?: "Remote playback",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null)
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.fillMaxWidth(0.92f),
-        ) {
-            sessions.forEach { remoteSession ->
-                val sessionId = remoteSession.id ?: return@forEach
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(
-                                text = remoteSession.remoteDeviceLabel(),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = remoteSession.nowPlayingItem?.name ?: "Remote playback",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    },
-                    leadingIcon = { Icon(Icons.Default.CastConnected, contentDescription = null) },
-                    onClick = {
-                        expanded = false
-                        onSelectSession(sessionId)
-                    },
-                )
-            }
-        }
-    }
+private fun Modifier.remoteFocusRing(
+    enabled: Boolean,
+    shape: RoundedCornerShape = RoundedCornerShape(10.dp),
+): Modifier = composed {
+    if (!enabled) return@composed this
+    var focused by remember { mutableStateOf(false) }
+    val ringColor = MaterialTheme.colorScheme.primary
+    this
+        .onFocusChanged { focused = it.isFocused }
+        .then(
+            if (focused) {
+                Modifier.border(2.dp, ringColor, shape)
+            } else {
+                Modifier
+            },
+        )
 }
 
-private data class RemoteImageRef(
-    val itemId: UUID,
-    val tag: String?,
-)
-
-private fun BaseItemDto.remotePrimaryImageUrl(baseUrl: String, accessToken: String?): String? {
-    if (baseUrl.isBlank()) return null
-    val imageRef = primaryImageRef()
-    val builder =
-        Uri.parse("${baseUrl.trimEnd('/')}/Items/${imageRef.itemId}/Images/Primary")
-            .buildUpon()
-            .appendQueryParameter("maxWidth", "512")
-            .appendQueryParameter("quality", "90")
-
-    imageRef.tag?.takeIf { it.isNotBlank() }?.let { builder.appendQueryParameter("tag", it) }
-    accessToken?.takeIf { it.isNotBlank() }?.let { builder.appendQueryParameter("api_key", it) }
-    return builder.build().toString()
-}
-
-private fun BaseItemDto.primaryImageRef(): RemoteImageRef {
-    val ownPrimaryTag = imageTags?.get(ImageType.PRIMARY)
-    if (!ownPrimaryTag.isNullOrBlank()) {
-        return RemoteImageRef(id, ownPrimaryTag)
-    }
-
-    parentPrimaryImageItemId?.takeIf { !parentPrimaryImageTag.isNullOrBlank() }?.let { itemId ->
-        return RemoteImageRef(itemId, parentPrimaryImageTag)
-    }
-    seriesId?.takeIf { !seriesPrimaryImageTag.isNullOrBlank() }?.let { itemId ->
-        return RemoteImageRef(itemId, seriesPrimaryImageTag)
-    }
-    albumId?.takeIf { !albumPrimaryImageTag.isNullOrBlank() }?.let { itemId ->
-        return RemoteImageRef(itemId, albumPrimaryImageTag)
-    }
-
-    return RemoteImageRef(id, ownPrimaryTag)
-}
-
-private fun SpatialFinMediaStream.remoteTrackLabel(): String {
-    return listOf(displayTitle, title, language.uppercase(), codec.uppercase())
+private fun SpatialFinMediaStream.remoteTrackLabel(): String =
+    listOf(displayTitle, title, language.uppercase(), codec.uppercase())
         .firstOrNull { !it.isNullOrBlank() }
         ?: "Unknown"
-}
 
 private fun SessionInfoDto.remoteDeviceLabel(): String =
-    deviceName
-        ?.takeIf { it.isNotBlank() }
-        ?: client
-            ?.takeIf { it.isNotBlank() }
+    deviceName?.takeIf { it.isNotBlank() }
+        ?: client?.takeIf { it.isNotBlank() }
         ?: "SpatialFin"
 
 private fun formatTicks(ticks: Long?): String {
@@ -1038,20 +1891,4 @@ private fun formatTicks(ticks: Long?): String {
     } else {
         String.format(Locale.US, "%02d:%02d", minutes, seconds)
     }
-}
-
-private fun remoteChapterImageUrl(
-    baseUrl: String,
-    itemId: UUID,
-    chapterIndex: Int,
-    tag: String?,
-    accessToken: String?
-): String? {
-    if (baseUrl.isBlank() || tag.isNullOrBlank()) return null
-    val builder = Uri.parse("${baseUrl.trimEnd('/')}/Items/$itemId/Images/Chapter/$chapterIndex")
-        .buildUpon()
-        .appendQueryParameter("maxWidth", "384")
-        .appendQueryParameter("tag", tag)
-    accessToken?.takeIf { it.isNotBlank() }?.let { builder.appendQueryParameter("api_key", it) }
-    return builder.build().toString()
 }

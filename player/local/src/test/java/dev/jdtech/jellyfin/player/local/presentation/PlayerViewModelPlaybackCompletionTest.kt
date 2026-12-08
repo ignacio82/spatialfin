@@ -242,7 +242,7 @@ class PlayerViewModelPlaybackCompletionTest {
             // Trailing pause/exit progress updates must not race after stop.
             vm.updatePlaybackProgress()
             runCurrent()
-            coVerify(exactly = 0) { repo.postPlaybackProgress(any(), any(), any()) }
+            coVerify(exactly = 0) { repo.postPlaybackProgress(any(), any(), any(), any(), any()) }
 
             // Process termination must not double-report stop.
             vm.prepareForProcessTermination()

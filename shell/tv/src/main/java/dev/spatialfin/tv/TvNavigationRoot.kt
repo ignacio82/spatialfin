@@ -948,8 +948,15 @@ fun TvNavigationRoot(
                 }
             }
 
+            val remoteController =
+                dev.jdtech.jellyfin.presentation.shell.LocalRemoteControlHostController.current
+            val isRemoteSheetOpen by
+                (remoteController?.isSheetOpen?.collectAsStateWithLifecycle()
+                    ?: remember { mutableStateOf(false) })
+
             val hasActiveModal =
-                showTheaterAudioDialog ||
+                isRemoteSheetOpen ||
+                    showTheaterAudioDialog ||
                     showUserSwitcher ||
                     showNowPlaying ||
                     showJellyfinAudioNowPlaying ||
@@ -974,6 +981,7 @@ fun TvNavigationRoot(
                 when (backAction) {
                     TvBackAction.DISMISS_MODAL -> {
                         when {
+                            isRemoteSheetOpen -> remoteController?.closeSheet()
                             showPickerSheet -> showPickerSheet = false
                             showParty -> showParty = false
                             showJellyfinAudioNowPlaying -> showJellyfinAudioNowPlaying = false
@@ -1265,6 +1273,7 @@ fun TvNavigationRoot(
                             appPreferences = appPreferences,
                             homeRowPreferences = homeViewModel.homeRowPreferences,
                             isServerAuthenticated = isServerAuthenticated,
+                            canRemoteControlOtherUsers = state.canRemoteControlOtherUsers,
                             hasServers = state.hasServers,
                             onOpenSetUpFromDevice = { openSetUpFromDevice(clearCompletedDrain = true) },
                             onOpenAddShare = {
@@ -1367,6 +1376,28 @@ fun TvNavigationRoot(
                     }
                 }
 
+                if (isServerAuthenticated) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 16.dp, end = 24.dp),
+                    ) {
+                        remoteController?.RenderOverlay(
+                            modifier = androidx.compose.ui.Modifier,
+                            isTv = true,
+                            isXrFullSpace = false,
+                            onCollapseFocusRestore = {
+                                requestFocusLogged(
+                                    contentFocusRequester,
+                                    "ContentPane(RemoteCollapse)",
+                                    currentRoute.name,
+                                )
+                            },
+                            slot = dev.jdtech.jellyfin.presentation.shell.RemoteControlOverlaySlot.PILL_ONLY,
+                        )
+                    }
+                }
+
                 // Mini-players constrained inside the content pane bounds so they never overlap the left rail.
                 val maNowPlayingTv by maSession.session.collectAsStateWithLifecycle()
                 val maPresentsPlayback =
@@ -1378,8 +1409,21 @@ fun TvNavigationRoot(
                         .padding(horizontal = 24.dp, vertical = 16.dp),
                 ) {
                     Column {
-                        dev.jdtech.jellyfin.presentation.shell.LocalRemoteControlMiniPlayerHost.current
-                            ?.invoke(androidx.compose.ui.Modifier)
+                        if (isServerAuthenticated) {
+                            remoteController?.RenderOverlay(
+                                modifier = androidx.compose.ui.Modifier,
+                                isTv = true,
+                                isXrFullSpace = false,
+                                onCollapseFocusRestore = {
+                                    requestFocusLogged(
+                                        contentFocusRequester,
+                                        "ContentPane(RemoteCollapse)",
+                                        currentRoute.name,
+                                    )
+                                },
+                                slot = dev.jdtech.jellyfin.presentation.shell.RemoteControlOverlaySlot.BANNER_AND_SHEET,
+                            )
+                        }
                         if (maOverlayAllowed) {
                             dev.spatialfin.unified.music.MaMiniPlayer(
                                 session = maSession,
@@ -1564,6 +1608,7 @@ private fun TvSettingsScreen(
     appPreferences: AppPreferences,
     homeRowPreferences: dev.jdtech.jellyfin.settings.domain.HomeRowPreferences,
     isServerAuthenticated: Boolean,
+    canRemoteControlOtherUsers: Boolean?,
     hasServers: Boolean,
     onOpenSetUpFromDevice: () -> Unit,
     onOpenAddShare: () -> Unit,
@@ -1584,6 +1629,7 @@ private fun TvSettingsScreen(
                 appPreferences = appPreferences,
                 homeRowPreferences = homeRowPreferences,
                 isServerAuthenticated = isServerAuthenticated,
+                canRemoteControlOtherUsers = canRemoteControlOtherUsers,
                 hasServers = hasServers,
                 onOpenSetUpFromDevice = onOpenSetUpFromDevice,
                 onOpenAddShare = onOpenAddShare,

@@ -14,6 +14,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import timber.log.Timber
 
 /**
  * Device identity survives Jellyfin session restarts. Idle clients remain selectable for Resume.
@@ -32,6 +33,8 @@ data class RelaySession(
     val audioStreamIndex: Int? = null,
     val subtitleStreamIndex: Int? = null,
     val metadata: JsonObject? = null,
+    val userId: String? = null,
+    val userName: String? = null,
 ) {
     val hasPlayback: Boolean
         get() = itemId != null || !nowPlayingTitle.isNullOrBlank()
@@ -69,15 +72,38 @@ internal constructor(
                     .addQueryParameter("ControllableByUserId", creds.userId)
                     .build()
             val body = get(creds, url)
-            json
-                .parseToJsonElement(body)
-                .jsonArray
-                .mapNotNull { toRelaySession(it) }
-                .sortedWith(
-                    compareByDescending<RelaySession> { it.hasPlayback }
-                        .thenBy { it.isPaused }
-                        .thenByDescending { it.deviceId == creds.deviceId }
-                )
+            val normalizedOwnUserId = normalizeUuid(creds.userId)
+            val parsed = json.parseToJsonElement(body).jsonArray.mapNotNull { toRelaySession(it) }
+            var droppedMissingUser = 0
+            var droppedOtherUser = 0
+            val filtered = parsed.filter { session ->
+                val sessionUserId = normalizeUuid(session.userId)
+                if (sessionUserId == null) {
+                    droppedMissingUser++
+                    false
+                } else if (!creds.allowOtherUsersRemoteControl && sessionUserId != normalizedOwnUserId) {
+                    droppedOtherUser++
+                    false
+                } else {
+                    true
+                }
+            }
+            Timber.tag("WearRelay").d(
+                "Wear relay sessions: raw=%d eligible=%d allowOther=%s droppedMissingUser=%d droppedOtherUser=%d",
+                parsed.size,
+                filtered.size,
+                creds.allowOtherUsersRemoteControl,
+                droppedMissingUser,
+                droppedOtherUser,
+            )
+            filtered.sortedWith(
+                compareByDescending<RelaySession> {
+                    normalizedOwnUserId != null && normalizeUuid(it.userId) == normalizedOwnUserId
+                }
+                    .thenByDescending { it.hasPlayback }
+                    .thenBy { it.isPaused }
+                    .thenByDescending { it.deviceId == creds.deviceId },
+            )
         }
 
     fun nowPlayingFrom(session: RelaySession): WearNowPlayingState {
@@ -400,6 +426,8 @@ internal constructor(
             audioStreamIndex = play?.get("AudioStreamIndex")?.jsonPrimitive?.intOrNull,
             subtitleStreamIndex = play?.get("SubtitleStreamIndex")?.jsonPrimitive?.intOrNull,
             metadata = item,
+            userId = obj.string("UserId"),
+            userName = obj.string("UserName"),
         )
     }
         .getOrNull()
@@ -418,6 +446,9 @@ internal constructor(
     private companion object {
         const val TICKS_PER_SECOND = 10_000_000L
         val JSON_MEDIA_TYPE = "application/json".toMediaType()
+
+        fun normalizeUuid(raw: String?): String? =
+            raw?.trim()?.replace("-", "")?.lowercase()?.takeIf { it.isNotEmpty() }
     }
 }
 

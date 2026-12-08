@@ -284,6 +284,10 @@ constructor(
                     this@PlayerViewModel.skipToNextItem()
                 }
 
+                override fun skipToPreviousItem() {
+                    this@PlayerViewModel.skipToPreviousItem(restartIfPastThreshold = true)
+                }
+
                 override fun toMediaItem(item: PlayerItem): MediaItem = with(item) { toMediaItem() }
             },
         )
@@ -1867,10 +1871,14 @@ constructor(
                         PlayerContentSource.JELLYFIN -> {
                             if (!isAuthenticatedSessionValidForWrites()) return@let
                             val itemId = UUID.fromString(player.currentMediaItem?.mediaId ?: return@let)
+                            val volumePercent = Math.round(player.volume * 100f).coerceIn(0, 100)
+                            val isMuted = player.volume <= 0.001f
                             repository.postPlaybackProgress(
-                                itemId,
-                                player.currentPosition.times(10000),
-                                !player.isPlaying,
+                                itemId = itemId,
+                                positionTicks = player.currentPosition.times(10000),
+                                isPaused = !player.isPlaying,
+                                volumeLevel = volumePercent,
+                                isMuted = isMuted,
                             )
                         }
                         PlayerContentSource.LOCAL -> {
@@ -2843,8 +2851,13 @@ constructor(
         }
     }
 
-    fun skipToPreviousItem() {
+    fun skipToPreviousItem(restartIfPastThreshold: Boolean = false) {
+        if (_forceClosed.value || isMainProcessLocked()) return
         viewModelScope.launch {
+            if (restartIfPastThreshold && player.currentPosition > 5_000L) {
+                player.seekTo(0L)
+                return@launch
+            }
             if (syncPlay.isActive() && !syncPlay.shouldSuppressEvents()) {
                 syncPlay.currentPlaylistItemId?.let { playlistItemId ->
                     runCatching { repository.previousSyncPlayItem(playlistItemId) }
@@ -3283,6 +3296,18 @@ constructor(
 
     fun clearSubtitleSearchState() {
         _subtitleSearchState.value = SubtitleSearchState.Idle
+    }
+
+    private var volumeProgressJob: kotlinx.coroutines.Job? = null
+
+    override fun onVolumeChanged(volume: Float) {
+        super.onVolumeChanged(volume)
+        volumeProgressJob?.cancel()
+        volumeProgressJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(150L)
+            runCatching { updatePlaybackProgress() }
+                .onFailure { Timber.e(it, "Failed to update playback progress on volume change") }
+        }
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {

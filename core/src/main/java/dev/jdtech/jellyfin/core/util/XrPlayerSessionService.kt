@@ -72,6 +72,7 @@ class XrPlayerSessionCoordinator @Inject constructor(
     private val systemModalGraceState: SystemModalGraceState,
     private val appPreferences: AppPreferences,
     private val xrProcessPreferenceBridge: dagger.Lazy<XrProcessPreferenceBridge>,
+    private val jellyfinApi: dagger.Lazy<dev.jdtech.jellyfin.api.JellyfinApi>,
 ) {
     private data class ClientRegistration(
         val token: IBinder,
@@ -110,6 +111,9 @@ class XrPlayerSessionCoordinator @Inject constructor(
             Timber.w(t, "XrPlayerSessionCoordinator background job failed")
         },
     )
+
+    private val _hasActiveXrPlayer = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val hasActiveXrPlayer: kotlinx.coroutines.flow.StateFlow<Boolean> = _hasActiveXrPlayer
 
     val xrPlayerActive: Boolean
         get() = synchronized(lock) { activeClients.isNotEmpty() }
@@ -210,6 +214,13 @@ class XrPlayerSessionCoordinator @Inject constructor(
             pendingXrLaunchUntilElapsedMs = 0L
             pendingLockJob?.cancel()
             pendingLockJob = null
+            _hasActiveXrPlayer.value = activeClients.isNotEmpty()
+        }
+        // Synchronously close the main-process Jellyfin WebSocket BEFORE returning Registered
+        // to `:xrplayer` so `:xrplayer` becomes the sole WebSocket on Jellyfin Server for this deviceId.
+        runBlocking(Dispatchers.IO) {
+            runCatching { jellyfinApi.get().setWebSocketSuspended(true) }
+                .onFailure { Timber.w(it, "XrPlayerSessionCoordinator: failed to suspend main WebSocket") }
         }
         return RegisterSessionResult.Registered(
             authoritativeSessionEpoch = snapshot.sessionEpoch,
@@ -219,12 +230,21 @@ class XrPlayerSessionCoordinator @Inject constructor(
 
     fun unregisterSession(clientToken: IBinder, isFinishing: Boolean): Boolean {
         if (!appPreferences.isMainProcess) return false
+        val hasRemainingClients: Boolean
         val removedReg = synchronized(lock) {
             val removed = activeClients.remove(clientToken)
             if (removed != null) {
                 runCatching { removed.token.unlinkToDeath(removed.deathRecipient, 0) }
             }
+            hasRemainingClients = activeClients.isNotEmpty()
+            _hasActiveXrPlayer.value = hasRemainingClients
             removed
+        }
+        if (!hasRemainingClients) {
+            scope.launch(Dispatchers.IO) {
+                runCatching { jellyfinApi.get().setWebSocketSuspended(false) }
+                    .onFailure { Timber.w(it, "XrPlayerSessionCoordinator: failed to resume main WebSocket") }
+            }
         }
         removedReg?.usbReaderSession?.closeAllHandles()
         val shouldScheduleGraceLock = synchronized(lock) {

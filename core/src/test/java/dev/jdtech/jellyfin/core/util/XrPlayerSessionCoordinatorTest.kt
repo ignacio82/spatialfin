@@ -81,6 +81,7 @@ class XrPlayerSessionCoordinatorTest {
             systemModalGraceState = systemModalGraceState,
             appPreferences = prefs,
             xrProcessPreferenceBridge = Lazy { mockk<XrProcessPreferenceBridge>(relaxed = true) },
+            jellyfinApi = Lazy { mockk<dev.jdtech.jellyfin.api.JellyfinApi>(relaxed = true) },
         )
 
     private fun fakeClientBinder(): IBinder = mockk<Binder>(relaxed = true) {

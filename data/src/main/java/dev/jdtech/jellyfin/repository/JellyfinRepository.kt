@@ -227,7 +227,7 @@ interface JellyfinRepository {
 
     fun observeSessions(): Flow<List<org.jellyfin.sdk.model.api.SessionInfoDto>>
 
-    suspend fun getSessions(): List<org.jellyfin.sdk.model.api.SessionInfoDto>
+    suspend fun getSessions(controllableByUserId: UUID? = null): List<org.jellyfin.sdk.model.api.SessionInfoDto>
 
     suspend fun sendPlaystateCommand(sessionId: String, command: org.jellyfin.sdk.model.api.PlaystateCommand, seekPositionTicks: Long? = null)
 
@@ -248,7 +248,13 @@ interface JellyfinRepository {
         markedPlayed: Boolean = false,
     )
 
-    suspend fun postPlaybackProgress(itemId: UUID, positionTicks: Long, isPaused: Boolean)
+    suspend fun postPlaybackProgress(
+        itemId: UUID,
+        positionTicks: Long,
+        isPaused: Boolean,
+        volumeLevel: Int? = null,
+        isMuted: Boolean = false,
+    )
 
     suspend fun markAsFavorite(itemId: UUID)
 
@@ -300,6 +306,13 @@ interface JellyfinRepository {
     suspend fun updateDeviceName(name: String)
 
     suspend fun getUserConfiguration(): UserConfiguration?
+
+    /**
+     * Returns whether the signed-in Jellyfin user is permitted to remotely control other users'
+     * sessions (`isAdministrator || enableRemoteControlOfOtherUsers`), or `null` when offline,
+     * unauthenticated, or the policy fetch fails.
+     */
+    suspend fun getCurrentUserPolicy(): Boolean?
 
     suspend fun getDownloads(): List<SpatialFinItem>
 

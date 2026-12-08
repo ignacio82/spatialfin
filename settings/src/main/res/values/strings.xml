@@ -489,4 +489,13 @@
     <string name="welcome_companion_fetching">Fetching configuration…</string>
     <string name="welcome_companion_error">Failed to configure: %s</string>
     <string name="welcome_companion_success">Configuration applied!</string>
+
+    <!-- Remote control -->
+    <string name="settings_remote_control_title">Remote Control</string>
+    <string name="settings_remote_control_other_users_title">Control other users\' SpatialFin devices</string>
+    <string name="settings_remote_control_other_users_summary">Show and control SpatialFin devices signed into other accounts on this Jellyfin server.</string>
+    <string name="settings_remote_control_other_users_denied">Requires \'Allow remote control of other users\' permission in Jellyfin server settings.</string>
+    <string name="settings_remote_control_other_users_offline">Available when connected to your Jellyfin server.</string>
+    <string name="settings_remote_control_notification_title">Show remote control in notification bar</string>
+    <string name="settings_remote_control_notification_summary">Show active own-device remote controls in the notification shade and lock screen. Hidden while App Lock is locked.</string>
 </resources>

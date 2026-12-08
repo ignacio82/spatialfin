@@ -2,6 +2,9 @@ package dev.jdtech.jellyfin.fcast.receiver
 
 import dev.jdtech.jellyfin.fcast.protocol.PlaybackUpdateMessage
 import dev.jdtech.jellyfin.fcast.protocol.VolumeUpdateMessage
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Process-wide bridge between the receiver Activity that owns the active ExoPlayer and the
@@ -18,6 +21,8 @@ import dev.jdtech.jellyfin.fcast.protocol.VolumeUpdateMessage
 object FCastInboundSession {
 
     @Volatile private var control: ExternalStreamPlayer? = null
+    private val _isActive = MutableStateFlow(false)
+    val isActive: StateFlow<Boolean> = _isActive.asStateFlow()
     @Volatile private var playbackBroadcaster: ((PlaybackUpdateMessage) -> Unit)? = null
     @Volatile private var volumeBroadcaster: ((VolumeUpdateMessage) -> Unit)? = null
     @Volatile private var tracksBroadcaster: ((dev.jdtech.jellyfin.fcast.protocol.SpatialFinTracksUpdateMessage) -> Unit)? = null
@@ -53,6 +58,7 @@ object FCastInboundSession {
 
     fun bindControl(c: ExternalStreamPlayer) {
         control = c
+        _isActive.value = true
         // Snapshot then clear so a redundant onCreate (rare but possible — singleTask + new
         // intent re-binds) can't double-apply the same pending intent.
         val stop = pendingStop
@@ -82,6 +88,7 @@ object FCastInboundSession {
     fun unbindControl(c: ExternalStreamPlayer) {
         if (control === c) {
             control = null
+            _isActive.value = false
             // Clear any stale pending intents — they belonged to the now-departed Activity.
             pendingPlayIntent = null
             pendingSeekSeconds = null

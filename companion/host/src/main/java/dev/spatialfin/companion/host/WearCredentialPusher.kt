@@ -5,6 +5,7 @@ import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.jdtech.jellyfin.database.ServerDatabaseDao
+import dev.jdtech.jellyfin.remote.RemoteControlSessionCoordinator
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import dev.jdtech.jellyfin.session.ActiveSessionBus
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
@@ -20,6 +21,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,6 +38,7 @@ constructor(
     private val repository: JellyfinRepository,
     private val sessionBus: ActiveSessionBus,
     private val appLockObserver: AppLockObserver,
+    private val remoteControlSessionCoordinator: RemoteControlSessionCoordinator,
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -60,6 +63,11 @@ constructor(
                         previous = state
                     }
                 }
+                launch {
+                    remoteControlSessionCoordinator.effectiveAllowOtherUsers
+                        .drop(1)
+                        .collect { pushCredentials() }
+                }
             }
     }
 
@@ -70,13 +78,14 @@ constructor(
         val user = data.user ?: return null
         val token = user.accessToken?.takeIf { it.isNotBlank() } ?: return null
         return WearCredentials(
-            address,
-            token,
-            user.id.toString(),
-            repository.getDeviceId().orEmpty(),
-            data.server.id,
-            data.server.name,
-            user.name,
+            serverUrl = address,
+            accessToken = token,
+            userId = user.id.toString(),
+            deviceId = repository.getDeviceId().orEmpty(),
+            serverId = data.server.id,
+            serverName = data.server.name,
+            username = user.name,
+            allowOtherUsersRemoteControl = remoteControlSessionCoordinator.effectiveAllowOtherUsers.value,
         )
     }
 

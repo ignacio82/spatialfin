@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.jdtech.jellyfin.models.User
 import dev.jdtech.jellyfin.offline.ServerConnectionMonitor
+import dev.jdtech.jellyfin.remote.RemoteControlSessionCoordinator
 import dev.jdtech.jellyfin.session.SessionActivationCoordinator
 import dev.jdtech.jellyfin.session.SessionChangeReason
 import dev.jdtech.jellyfin.session.SessionMode
@@ -30,6 +31,7 @@ constructor(
     private val appPreferences: AppPreferences,
     private val connectionMonitor: ServerConnectionMonitor,
     private val sessionActivationCoordinator: SessionActivationCoordinator,
+    private val remoteControlSessionCoordinator: RemoteControlSessionCoordinator,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(MainState())
@@ -45,7 +47,8 @@ constructor(
             combine(
                 sessionActivationCoordinator.sessionState,
                 connectionMonitor.state,
-            ) { session, conn ->
+                remoteControlSessionCoordinator.canControlOtherUsers,
+            ) { session, conn, canRemoteControlOtherUsers ->
                 MainState(
                     isLoading = session.isLoading,
                     coordinatorInstanceId = session.coordinatorInstanceId,
@@ -61,6 +64,7 @@ constructor(
                     hasServers = session.hasServers,
                     savedServerIds = session.savedServerIds,
                     hasNetworkShares = session.hasNetworkShares,
+                    canRemoteControlOtherUsers = canRemoteControlOtherUsers,
                 )
             }.collect { next ->
                 _state.value = next
@@ -100,6 +104,7 @@ data class MainState(
     val hasServers: Boolean = false,
     val savedServerIds: Set<String> = emptySet(),
     val hasNetworkShares: Boolean = false,
+    val canRemoteControlOtherUsers: Boolean? = null,
 ) {
     val hasCurrentServer: Boolean
         get() = activeServerId != null

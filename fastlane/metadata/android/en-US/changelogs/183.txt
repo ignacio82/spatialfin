@@ -1,0 +1,4 @@
+SpatialFin Remote Control Improvements:
+- Personal-by-default remote control across phones, tablets, TV, and XR (Home & Full Space) with optional server-gated toggle for other users.
+- Phone notification & lock-screen remote card with one-tap Switch Device button when multiple screens are playing.
+- Reopenable minimized remote pill, direct multi-device switcher in banner & sheet, monotonic seek/volume syncing, and reliable Galaxy XR remote command handoff.

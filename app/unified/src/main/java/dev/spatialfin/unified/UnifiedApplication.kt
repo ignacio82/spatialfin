@@ -43,6 +43,7 @@ import dev.jdtech.jellyfin.core.util.XrPlayerSessionCoordinator
 import dev.jdtech.jellyfin.player.core.audio.FfmpegAudioDecoders
 import dev.jdtech.jellyfin.player.core.external.PluginHttpDataSourceFactory
 import dev.jdtech.jellyfin.plugins.bridge.HttpBridge
+import dev.jdtech.jellyfin.remote.RemoteControlSessionCoordinator
 import dev.jdtech.jellyfin.session.SessionActivationCoordinator
 import dev.jdtech.jellyfin.session.SessionMode
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
@@ -56,9 +57,13 @@ import dev.spatialfin.fcast.FCastReceiverWiring
 import dev.spatialfin.fcast.debug.SplitAvDebugBridge
 import dev.spatialfin.sendspin.SendspinReceiverWiring
 import dev.spatialfin.unified.applock.AppLockManager
+import dev.spatialfin.unified.remote.RemoteMediaSessionController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
@@ -85,6 +90,8 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
     @Inject lateinit var httpBridge: Lazy<HttpBridge>
     @Inject lateinit var xrPlayerSessionCoordinator: Lazy<XrPlayerSessionCoordinator>
     @Inject lateinit var usbVolumeLifecycleCoordinator: Lazy<UsbVolumeLifecycleCoordinator>
+    @Inject lateinit var remoteControlSessionCoordinator: Lazy<RemoteControlSessionCoordinator>
+    @Inject lateinit var remoteMediaSessionController: Lazy<RemoteMediaSessionController>
 
     private val usbBroadcastReceiver = object : BroadcastReceiver() {
         @Suppress("DEPRECATION")
@@ -129,6 +136,8 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
     private val deferredStartupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val deferredStartupStarted = AtomicBoolean(false)
     private val startedActivityCount = AtomicInteger(0)
+    private val _isAppInForeground = MutableStateFlow(false)
+    val isAppInForegroundFlow: StateFlow<Boolean> = _isAppInForeground.asStateFlow()
     private val isAppInForeground: () -> Boolean = { startedActivityCount.get() > 0 }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val deferredStartupFallback = Runnable { startDeferredInitialization() }
@@ -156,13 +165,15 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
         object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
             override fun onActivityStarted(activity: Activity) {
-                startedActivityCount.incrementAndGet()
+                val count = startedActivityCount.incrementAndGet()
+                _isAppInForeground.value = count > 0
                 xrPlayerSessionCoordinator.get().onMainActivityStarted(activity)
             }
             override fun onActivityResumed(activity: Activity) = Unit
             override fun onActivityPaused(activity: Activity) = Unit
             override fun onActivityStopped(activity: Activity) {
-                startedActivityCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+                val count = startedActivityCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+                _isAppInForeground.value = count > 0
                 xrPlayerSessionCoordinator.get().onMainActivityStopped(activity)
             }
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
@@ -260,6 +271,10 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
             DownloadIntegrityWorker.enqueue(WorkManager.getInstance(this@UnifiedApplication))
             usbVolumeLifecycleCoordinator.get().startObserving()
             usbVolumeLifecycleCoordinator.get().scanConnectedDevices()
+            remoteControlSessionCoordinator.get().bindForegroundState(isAppInForegroundFlow)
+            if (deviceClass == DeviceClass.PHONE) {
+                remoteMediaSessionController.get().startObserving(isAppInForegroundFlow)
+            }
 
             splitAvDebugBridge.get().installIfDebug(this@UnifiedApplication)
 

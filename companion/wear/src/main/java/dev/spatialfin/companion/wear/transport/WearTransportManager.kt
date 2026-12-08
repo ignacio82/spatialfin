@@ -83,6 +83,8 @@ internal constructor(
     private var selectedDeviceId: String? = credentialsStore.selectedDeviceId
     private var selectedLan: dev.jdtech.jellyfin.fcast.sender.FCastReceiver? = null
     private var accountKey = accountKey()
+    private var lastAllowOtherUsers: Boolean =
+        credentialsStore.credentials.value?.allowOtherUsersRemoteControl == true
     private val _targetAvailable = MutableStateFlow(false)
     val targetAvailability = _targetAvailable.asStateFlow()
     private var targetAvailable: Boolean
@@ -358,10 +360,15 @@ internal constructor(
         // Check freshness inside the lock to avoid a second identical network round trip.
         if (maxAgeMs > 0 && System.currentTimeMillis() - lastRefreshAt < maxAgeMs) return@withLock
         val key = accountKey()
-        if (key != accountKey) {
+        val currentCreds = credentialsStore.credentials.value
+        val currentAllowOtherUsers = currentCreds?.allowOtherUsersRemoteControl == true
+        val policyDowngraded = lastAllowOtherUsers && !currentAllowOtherUsers
+        lastAllowOtherUsers = currentAllowOtherUsers
+        if (key != accountKey || policyDowngraded) {
             accountKey = key
             selectedDeviceId = null
             selectedRemoteSessionId = null
+            credentialsStore.selectedDeviceId = null
             _remoteSessions.value = emptyList()
             _relayPlaybackState.value = null
             _relayNextUp.value = null
@@ -446,8 +453,15 @@ internal constructor(
                     discoveryError.message ?: "Cannot reach Jellyfin. Check the watch connection."
                 credentialsStore.credentials.value == null ->
                     "Sync your account from the paired phone. Nearby cast receivers need no account."
-                else ->
-                    "No active Jellyfin playback. Open Target to choose an idle player or cast receiver."
+                else -> {
+                    val creds = credentialsStore.credentials.value
+                    val user = creds?.username?.takeIf { it.isNotBlank() }
+                    if (creds?.allowOtherUsersRemoteControl == false && user != null) {
+                        "No active playback for $user. Open Target to choose an idle player or cast receiver."
+                    } else {
+                        "No active Jellyfin playback. Open Target to choose an idle player or cast receiver."
+                    }
+                }
             }
     }
 

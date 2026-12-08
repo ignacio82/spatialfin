@@ -55,6 +55,8 @@ class JellyfinRepositoryOfflineImplTest {
     fun `observeSessions and observeSocketState emit empty and Disconnected immediately`() = runTest {
         assertEquals(emptyList<Any>(), repo.observeSessions().first())
         assertTrue(repo.observeSocketState().first() is SocketApiState.Disconnected)
+        assertEquals(null, repo.getCurrentUserPolicy())
+        assertEquals(emptyList<Any>(), repo.getSessions(controllableByUserId = UUID.randomUUID()))
     }
 
     @Test

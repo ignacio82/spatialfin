@@ -17,6 +17,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.edit
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -161,15 +162,20 @@ import timber.log.Timber
 class UnifiedMainActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_INITIAL_SEARCH_QUERY = "initial_search_query"
+        const val ACTION_OPEN_REMOTE_CONTROL = "dev.spatialfin.action.OPEN_REMOTE_CONTROL"
+        const val EXTRA_REMOTE_SESSION_ID = "extra_remote_session_id"
         private const val HAND_TRACKING_PERMISSION = "android.permission.HAND_TRACKING"
         private const val PERMISSIONS_PREFS = "startup_permissions"
         private const val STARTUP_PERMISSIONS_REQUESTED_KEY = "startup_permissions_requested"
+        private const val REMOTE_NOTIFICATION_PERMISSION_REQUESTED_KEY =
+            "remote_notification_permission_requested"
         private const val XR_APP_PANEL_WIDTH_DP = 1400
         private const val XR_APP_PANEL_HEIGHT_DP = 824
         private const val VIEW_VIDEO_INTENT_TTL_MS = 5L * 60L * 1000L
         private const val KEY_VIEW_VIDEO_INTENT_CONSUMED = "view_video_intent_consumed"
         private const val KEY_MA_DEEP_LINK_CONSUMED = "ma_deep_link_consumed"
         private const val KEY_SEARCH_INTENT_CONSUMED = "search_intent_consumed"
+        private const val KEY_REMOTE_DEEP_LINK_CONSUMED = "remote_deep_link_consumed"
     }
 
     private val deviceClass by lazy { detectDeviceClass() }
@@ -224,6 +230,12 @@ class UnifiedMainActivity : AppCompatActivity() {
     @Inject
     lateinit var usbVolumeLifecycleCoordinator: dev.jdtech.jellyfin.usb.UsbVolumeLifecycleCoordinator
 
+    @Inject
+    lateinit var remoteControlSessionCoordinator: dev.jdtech.jellyfin.remote.RemoteControlSessionCoordinator
+
+    @Inject
+    lateinit var xrPlayerSessionCoordinator: dev.jdtech.jellyfin.core.util.XrPlayerSessionCoordinator
+
     private val llmModelManager: LlmModelManager by lazy(LazyThreadSafetyMode.NONE) {
         modelManager.get()
     }
@@ -252,11 +264,13 @@ class UnifiedMainActivity : AppCompatActivity() {
     private var viewVideoIntentConsumed: Boolean = false
     private var maDeepLinkConsumed: Boolean = false
     private var searchIntentConsumed: Boolean = false
+    private var remoteDeepLinkConsumed: Boolean = false
 
     private val pendingSearchQuery = MutableStateFlow<String?>(null)
     private val pendingMaActionDeepLink = MutableStateFlow<MaDeepLink.Parsed?>(null)
     private val maUiDeepLink = MutableStateFlow<MaDeepLink.Parsed?>(null)
     private val pendingOpenUsbInitDialog = MutableStateFlow(false)
+    private val pendingRemoteDeepLinkSessionId = MutableStateFlow<Pair<Long, String?>?>(null)
 
     override fun startActivity(intent: Intent?, options: Bundle?) {
         XrPlayerSessionClient.notifyPendingLaunch(intent)
@@ -268,6 +282,7 @@ class UnifiedMainActivity : AppCompatActivity() {
         outState.putBoolean(KEY_VIEW_VIDEO_INTENT_CONSUMED, viewVideoIntentConsumed)
         outState.putBoolean(KEY_MA_DEEP_LINK_CONSUMED, maDeepLinkConsumed)
         outState.putBoolean(KEY_SEARCH_INTENT_CONSUMED, searchIntentConsumed)
+        outState.putBoolean(KEY_REMOTE_DEEP_LINK_CONSUMED, remoteDeepLinkConsumed)
     }
 
     private fun ingestSearchIntent(incoming: Intent?, fromOnCreate: Boolean) {
@@ -317,6 +332,26 @@ class UnifiedMainActivity : AppCompatActivity() {
             if (MaDeepLink.parse(current.data) != null) {
                 current.action = null
                 current.data = null
+            }
+        }
+    }
+
+    private fun ingestRemoteDeepLink(incoming: Intent?, fromOnCreate: Boolean) {
+        if (incoming == null) return
+        if (fromOnCreate && remoteDeepLinkConsumed) return
+        if (incoming.action != ACTION_OPEN_REMOTE_CONTROL) {
+            return
+        }
+        val sessionId = incoming.getStringExtra(EXTRA_REMOTE_SESSION_ID)
+        pendingRemoteDeepLinkSessionId.value = SystemClock.elapsedRealtime() to sessionId
+    }
+
+    private fun clearConsumedRemoteIntent() {
+        remoteDeepLinkConsumed = true
+        intent?.let { current ->
+            if (current.action == ACTION_OPEN_REMOTE_CONTROL) {
+                current.action = null
+                current.removeExtra(EXTRA_REMOTE_SESSION_ID)
             }
         }
     }
@@ -390,6 +425,7 @@ class UnifiedMainActivity : AppCompatActivity() {
         }
         ingestSearchIntent(intent, fromOnCreate = false)
         ingestMaDeepLink(intent, fromOnCreate = false)
+        ingestRemoteDeepLink(intent, fromOnCreate = false)
         ingestUsbTrampolineExtras(intent)
         ingestIncomingViewOrPlayIntent(intent, finishAfterLaunch = false)
     }
@@ -507,6 +543,8 @@ class UnifiedMainActivity : AppCompatActivity() {
             savedInstanceState?.getBoolean(KEY_MA_DEEP_LINK_CONSUMED, false) ?: false
         searchIntentConsumed =
             savedInstanceState?.getBoolean(KEY_SEARCH_INTENT_CONSUMED, false) ?: false
+        remoteDeepLinkConsumed =
+            savedInstanceState?.getBoolean(KEY_REMOTE_DEEP_LINK_CONSUMED, false) ?: false
 
         // Refresh lock state BEFORE evaluating incoming ACTION_VIEW / PlayDeepLink intents.
         appLockManager.refreshState()
@@ -559,6 +597,7 @@ class UnifiedMainActivity : AppCompatActivity() {
 
         ingestSearchIntent(intent, fromOnCreate = true)
         ingestMaDeepLink(intent, fromOnCreate = true)
+        ingestRemoteDeepLink(intent, fromOnCreate = true)
         ingestUsbTrampolineExtras(intent)
 
         // Scope Wear browsing and idle remote media launcher strictly to RESUMED + unlocked + authenticated.
@@ -572,8 +611,9 @@ class UnifiedMainActivity : AppCompatActivity() {
                             sessionActivationCoordinator.sessionState.map {
                                 Pair(it.sessionMode, it.connectionEpoch)
                             },
-                        ) { locked, modeAndEpoch ->
-                            Triple(locked, modeAndEpoch.first, modeAndEpoch.second)
+                            xrPlayerSessionCoordinator.hasActiveXrPlayer,
+                        ) { locked, modeAndEpoch, xrPlayerActive ->
+                            Triple(locked || xrPlayerActive, modeAndEpoch.first, modeAndEpoch.second)
                         }.distinctUntilChanged()
 
                     combine(
@@ -875,6 +915,49 @@ class UnifiedMainActivity : AppCompatActivity() {
                     maServiceClient = maServiceClient,
                     jellyfinDispatcher = jellyfinAudioDispatcher,
                 )
+                val remoteControlHostController = remember(remoteControlSessionCoordinator) {
+                    dev.spatialfin.unified.remote.RemoteControlHostControllerImpl(
+                        coordinator = remoteControlSessionCoordinator,
+                    )
+                }
+
+                val pendingRemoteDeepLink by pendingRemoteDeepLinkSessionId.collectAsStateWithLifecycle()
+                LaunchedEffect(state.isLoading, state.sessionMode, pendingRemoteDeepLink) {
+                    val pending = pendingRemoteDeepLink ?: return@LaunchedEffect
+                    if (state.isLoading) return@LaunchedEffect
+                    pendingRemoteDeepLinkSessionId.value = null
+                    clearConsumedRemoteIntent()
+                    if (state.sessionMode == SessionMode.SERVER_AUTHENTICATED) {
+                        remoteControlHostController.openSheet(pending.second)
+                    }
+                }
+
+                val ownUserRemoteSession by
+                    remoteControlSessionCoordinator.ownUserRemoteSession.collectAsStateWithLifecycle()
+                val remoteNotifEnabled by
+                    appPreferences
+                        .observe(appPreferences.remoteControlNotificationEnabled)
+                        .collectAsStateWithLifecycle(
+                            initialValue =
+                                appPreferences.getValue(appPreferences.remoteControlNotificationEnabled),
+                        )
+                LaunchedEffect(
+                    deviceClass,
+                    state.isLoading,
+                    state.sessionMode,
+                    ownUserRemoteSession?.id,
+                    remoteNotifEnabled,
+                ) {
+                    if (
+                        deviceClass == DeviceClass.PHONE &&
+                            !state.isLoading &&
+                            state.sessionMode == SessionMode.SERVER_AUTHENTICATED &&
+                            ownUserRemoteSession != null &&
+                            remoteNotifEnabled
+                    ) {
+                        requestRemoteNotificationPermissionIfNeeded()
+                    }
+                }
 
                 when (deviceClass) {
                     DeviceClass.TV -> {
@@ -882,8 +965,8 @@ class UnifiedMainActivity : AppCompatActivity() {
                             LocalOfflineMode provides state.isOfflineMode,
                             dev.spatialfin.unified.audio.LocalAudioPlaybackDispatcher provides
                                 jellyfinAudioDispatcher,
-                            dev.jdtech.jellyfin.presentation.shell.LocalRemoteControlMiniPlayerHost provides
-                                { modifier -> RemoteControlMiniPlayerHost(modifier) },
+                            dev.jdtech.jellyfin.presentation.shell.LocalRemoteControlHostController provides
+                                remoteControlHostController,
                             dev.jdtech.jellyfin.presentation.shell.LocalFCastReceiverController provides
                                 AppFCastReceiverController,
                             dev.spatialfin.fcast.session.LocalFCastSession provides fcastSession,
@@ -924,8 +1007,8 @@ class UnifiedMainActivity : AppCompatActivity() {
                             LocalOfflineMode provides state.isOfflineMode,
                             dev.spatialfin.unified.audio.LocalAudioPlaybackDispatcher provides
                                 jellyfinAudioDispatcher,
-                            dev.jdtech.jellyfin.presentation.shell.LocalRemoteControlMiniPlayerHost provides
-                                { modifier -> RemoteControlMiniPlayerHost(modifier) },
+                            dev.jdtech.jellyfin.presentation.shell.LocalRemoteControlHostController provides
+                                remoteControlHostController,
                             dev.jdtech.jellyfin.presentation.shell.LocalFCastReceiverController provides
                                 AppFCastReceiverController,
                             dev.jdtech.jellyfin.presentation.settings.LocalVoicePickerDialog provides
@@ -981,7 +1064,9 @@ class UnifiedMainActivity : AppCompatActivity() {
 
                         CompositionLocalProvider(
                             dev.spatialfin.unified.audio.LocalAudioPlaybackDispatcher provides
-                                jellyfinAudioDispatcher
+                                jellyfinAudioDispatcher,
+                            dev.jdtech.jellyfin.presentation.shell.LocalRemoteControlHostController provides
+                                remoteControlHostController,
                         ) {
                             SpatialFinTheme(dynamicColor = state.isDynamicColors) {
                                 val lifecycleOwner = LocalLifecycleOwner.current
@@ -1737,9 +1822,6 @@ class UnifiedMainActivity : AppCompatActivity() {
                         .padding(horizontal = 24.dp, vertical = 16.dp),
                 ) {
                     Column {
-                        if (state.sessionMode == SessionMode.SERVER_AUTHENTICATED) {
-                            RemoteControlMiniPlayerHost()
-                        }
                         if (maOverlayAllowed) {
                             dev.spatialfin.unified.music.MaMiniPlayer(
                                 session = maSession,
@@ -2136,6 +2218,27 @@ class UnifiedMainActivity : AppCompatActivity() {
                 systemModalGraceHook.setSystemModalActive(true)
             }
             startupPermissionsLauncher.launch(missingPermissions.toTypedArray())
+        }
+    }
+
+    private fun requestRemoteNotificationPermissionIfNeeded() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return
+        val prefs = getSharedPreferences(PERMISSIONS_PREFS, MODE_PRIVATE)
+        if (prefs.getBoolean(REMOTE_NOTIFICATION_PERMISSION_REQUESTED_KEY, false)) return
+        val granted =
+            ContextCompat.checkSelfPermission(
+                this@UnifiedMainActivity,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        prefs.edit {
+            putBoolean(REMOTE_NOTIFICATION_PERMISSION_REQUESTED_KEY, true)
+        }
+        if (!granted) {
+            if (!startupPermissionModalActive) {
+                startupPermissionModalActive = true
+                systemModalGraceHook.setSystemModalActive(true)
+            }
+            startupPermissionsLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
         }
     }
 

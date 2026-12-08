@@ -390,4 +390,61 @@ class WearTransportManagerTest {
         coVerify(exactly = 0) { messages.sendAction(any(), any()) }
         coVerify(exactly = 0) { relay.dispatch(any(), any(), any()) }
     }
+
+    @Test
+    fun `allowOtherUsersRemoteControl downgrade clears saved selectedDeviceId`() = runTest {
+        var persistedSelected: String? = "other-xr"
+        val persistedWrites = mutableListOf<String?>()
+        every { credentials.selectedDeviceId } answers { persistedSelected }
+        every { credentials.selectedDeviceId = any() } answers {
+            persistedSelected = firstArg()
+            persistedWrites.add(persistedSelected)
+        }
+        credentialState.value = WearCredentials(
+            serverUrl = "http://server",
+            accessToken = "token",
+            userId = "user-1",
+            deviceId = "phone",
+            serverId = "server",
+            allowOtherUsersRemoteControl = true,
+        )
+        val otherSession = xr.copy(sessionId = "other-sess", deviceId = "other-xr")
+        coEvery { relay.listControllableSessions() } returns listOf(otherSession)
+
+        val manager = manager(backgroundScope)
+        runCurrent()
+        assertEquals("other-xr", persistedSelected)
+        persistedWrites.clear()
+
+        // Downgrading allowOtherUsersRemoteControl true -> false must clear persisted selectedDeviceId
+        // before re-selecting an own-user session.
+        coEvery { relay.listControllableSessions() } returns listOf(xr)
+        credentialState.value = credentialState.value!!.copy(allowOtherUsersRemoteControl = false)
+        runCurrent()
+
+        assertTrue(persistedWrites.contains(null))
+        assertEquals("xr", persistedSelected)
+        assertEquals(
+            xr.sessionId,
+            (manager.transportState.value as TransportState.ConnectedViaJellyfinRelay).sessionId,
+        )
+    }
+
+    @Test
+    fun `switching Jellyfin user account clears saved selectedDeviceId`() = runTest {
+        var persistedSelected: String? = "xr"
+        every { credentials.selectedDeviceId } answers { persistedSelected }
+        every { credentials.selectedDeviceId = any() } answers { persistedSelected = firstArg() }
+        credentialState.value = WearCredentials("http://server", "tok1", "user-1", "phone", "server")
+        val manager = manager(backgroundScope)
+        runCurrent()
+        assertEquals("xr", persistedSelected)
+
+        coEvery { relay.listControllableSessions() } returns emptyList()
+        credentialState.value = WearCredentials("http://server", "tok2", "user-2", "phone", "server")
+        runCurrent()
+
+        assertNull(persistedSelected)
+        assertNull(manager.nowPlaying.value)
+    }
 }

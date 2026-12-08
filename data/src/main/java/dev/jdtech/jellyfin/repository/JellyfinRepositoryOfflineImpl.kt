@@ -493,7 +493,7 @@ class JellyfinRepositoryOfflineImpl(
 
     override fun observeSessions(): Flow<List<org.jellyfin.sdk.model.api.SessionInfoDto>> = flowOf(emptyList())
 
-    override suspend fun getSessions(): List<org.jellyfin.sdk.model.api.SessionInfoDto> = emptyList()
+    override suspend fun getSessions(controllableByUserId: UUID?): List<org.jellyfin.sdk.model.api.SessionInfoDto> = emptyList()
 
     override suspend fun sendPlaystateCommand(sessionId: String, command: org.jellyfin.sdk.model.api.PlaystateCommand, seekPositionTicks: Long?) = Unit
 
@@ -538,6 +538,8 @@ class JellyfinRepositoryOfflineImpl(
         itemId: UUID,
         positionTicks: Long,
         isPaused: Boolean,
+        volumeLevel: Int?,
+        isMuted: Boolean,
     ) {
         withContext(Dispatchers.IO) {
             val activeUserId = jellyfinApi.userId ?: return@withContext
@@ -610,6 +612,8 @@ class JellyfinRepositoryOfflineImpl(
     override suspend fun getUserConfiguration(): UserConfiguration? {
         return null
     }
+
+    override suspend fun getCurrentUserPolicy(): Boolean? = null
 
     override suspend fun getDownloads(): List<SpatialFinItem> =
         withContext(Dispatchers.IO) {

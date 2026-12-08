@@ -318,6 +318,18 @@
             </intent-filter>
         </service>
 
+        <!-- Phone-only System MediaSession host for own-user SpatialFin remote
+             control (shade / lock-screen playback card). Uses an explicit session
+             ID so it coexists cleanly with MA and Jellyfin Audio sessions. -->
+        <service
+            android:name="dev.spatialfin.unified.remote.RemoteControlMediaSessionService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+
     </application>
 
 </manifest>

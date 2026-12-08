@@ -8,17 +8,22 @@ import dev.jdtech.jellyfin.network.withSsrfGuard
 import dev.jdtech.jellyfin.settings.domain.Constants
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.DurationUnit
 import kotlin.time.toDuration
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.StateFlow
 import okhttp3.OkHttpClient
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.ApiClientFactory
 import org.jellyfin.sdk.api.client.HttpClientOptions
 import org.jellyfin.sdk.api.okhttp.OkHttpFactory
+import org.jellyfin.sdk.api.sockets.DefaultSocketApi
 import org.jellyfin.sdk.api.sockets.SocketConnection
 import org.jellyfin.sdk.api.sockets.SocketConnectionFactory
+import org.jellyfin.sdk.api.sockets.SocketConnectionState
 import org.jellyfin.sdk.model.DeviceInfo
+import timber.log.Timber
 import org.jellyfin.sdk.api.client.extensions.artistApi
 import org.jellyfin.sdk.api.client.extensions.audioApi
 import org.jellyfin.sdk.api.client.extensions.authenticationApi
@@ -88,8 +93,45 @@ class JellyfinApi(
             socketTimeout = socketTimeout.toDuration(DurationUnit.MILLISECONDS),
         )
 
+    @Volatile
+    private var webSocketSuspended: Boolean = false
+    private val trackedSockets = CopyOnWriteArrayList<SuspendableSocketConnection>()
+
     private fun wrapNoRedirectFactory(client: OkHttpClient): NoRedirectOkHttpFactory =
-        NoRedirectOkHttpFactory(OkHttpFactory(client))
+        NoRedirectOkHttpFactory(
+            delegate = OkHttpFactory(client),
+            isSuspended = { webSocketSuspended },
+            onSocketCreated = { trackedSockets.add(it) },
+        )
+
+    /**
+     * Suspends or resumes the Jellyfin WebSocket in this process.
+     *
+     * `DefaultSocketApi` keeps its underlying TCP/WebSocket open even after all
+     * flow subscribers cancel (`_subscriptionCount == 0`). On Android XR, the
+     * main process must physically disconnect its WebSocket while the isolated
+     * `:xrplayer` process is active (both share the same `deviceId`/token),
+     * otherwise Jellyfin Server routes `Playstate`/`GeneralCommand` frames to
+     * socket #0 (the main process) instead of `:xrplayer`.
+     */
+    suspend fun setWebSocketSuspended(suspended: Boolean) {
+        val previous = webSocketSuspended
+        webSocketSuspended = suspended
+        if (suspended) {
+            Timber.tag("JellyfinSocket").i(
+                "Suspending main-process Jellyfin WebSocket (%d tracked sockets)",
+                trackedSockets.size,
+            )
+            for (socket in trackedSockets) {
+                runCatching { socket.disconnect() }
+                    .onFailure { Timber.tag("JellyfinSocket").w(it, "Failed to disconnect Jellyfin WebSocket") }
+            }
+        } else if (previous) {
+            Timber.tag("JellyfinSocket").i("Resuming main-process Jellyfin WebSocket")
+            runCatching { (api.webSocket as? DefaultSocketApi)?.notifyApiClientUpdate() }
+                .onFailure { Timber.tag("JellyfinSocket").w(it, "Failed to notify Jellyfin WebSocket resume") }
+        }
+    }
 
     val jellyfin = createJellyfin {
         clientInfo =
@@ -205,8 +247,51 @@ class JellyfinApi(
     }
 }
 
+internal class SuspendableSocketConnection(
+    private val delegate: SocketConnection,
+    private val isSuspended: () -> Boolean,
+) : SocketConnection {
+    override val state: StateFlow<SocketConnectionState>
+        get() = delegate.state
+
+    override suspend fun connect(
+        url: String,
+        authorization: String,
+        clientName: String,
+        clientVersion: String,
+        deviceId: String,
+        deviceName: String,
+        capabilities: List<String>,
+    ): Boolean {
+        if (isSuspended()) {
+            Timber.tag("JellyfinSocket").d("Blocked WebSocket connect while suspended")
+            return false
+        }
+        return delegate.connect(
+            url,
+            authorization,
+            clientName,
+            clientVersion,
+            deviceId,
+            deviceName,
+            capabilities,
+        )
+    }
+
+    override suspend fun send(message: String): Boolean {
+        if (isSuspended()) return false
+        return delegate.send(message)
+    }
+
+    override suspend fun disconnect() {
+        delegate.disconnect()
+    }
+}
+
 internal class NoRedirectOkHttpFactory(
     private val delegate: OkHttpFactory,
+    private val isSuspended: () -> Boolean = { false },
+    private val onSocketCreated: (SuspendableSocketConnection) -> Unit = {},
 ) : ApiClientFactory, SocketConnectionFactory {
     override fun create(
         baseUrl: String?,
@@ -229,10 +314,13 @@ internal class NoRedirectOkHttpFactory(
         clientOptions: HttpClientOptions,
         scope: CoroutineScope,
     ): SocketConnection =
-        delegate.create(
-            clientOptions = clientOptions.copy(followRedirects = false),
-            scope = scope,
-        )
+        SuspendableSocketConnection(
+            delegate = delegate.create(
+                clientOptions = clientOptions.copy(followRedirects = false),
+                scope = scope,
+            ),
+            isSuspended = isSuspended,
+        ).also(onSocketCreated)
 }
 
 /**

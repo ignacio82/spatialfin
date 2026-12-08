@@ -193,9 +193,9 @@ internal val BEAM_SETTINGS_CATEGORIES = listOf(
     ),
     BeamSettingsCategoryDef(
         "cast",
-        "Cast",
-        "Receiver name & enabled state",
-        "cast fcast receiver chromecast name display advertise",
+        "Cast & Remote",
+        "Receiver name, remote control & notifications",
+        "cast fcast receiver chromecast name display advertise remote control notification lock screen users",
     ),
     BeamSettingsCategoryDef(
         "diagnostics",
@@ -227,6 +227,7 @@ fun BeamSettingsScreen(
     appPreferences: AppPreferences,
     homeRowPreferences: HomeRowPreferences,
     isServerAuthenticated: Boolean,
+    canRemoteControlOtherUsers: Boolean? = null,
     hasServers: Boolean = false,
     onOpenCompanion: () -> Unit,
     onConnectToServer: () -> Unit,
@@ -1235,7 +1236,12 @@ fun BeamSettingsScreen(
         }
         if (shouldShow("cast")) {
             item {
-                BeamCastSettingsSection(appPreferences = appPreferences, prefChanges = prefChanges)
+                BeamCastSettingsSection(
+                    appPreferences = appPreferences,
+                    prefChanges = prefChanges,
+                    isServerAuthenticated = isServerAuthenticated,
+                    canRemoteControlOtherUsers = canRemoteControlOtherUsers,
+                )
             }
         }
         if (shouldShow("diagnostics")) {
@@ -1383,9 +1389,17 @@ private val legacyVoiceValues = setOf("male", "female", "system")
 private fun BeamCastSettingsSection(
     appPreferences: AppPreferences,
     prefChanges: BeamPrefChanges,
+    isServerAuthenticated: Boolean,
+    canRemoteControlOtherUsers: Boolean?,
 ) {
     val context = LocalContext.current
     val fcastController = dev.jdtech.jellyfin.presentation.shell.LocalFCastReceiverController.current
+    val remoteOtherUsersEnabled by appPreferences
+        .observe(appPreferences.remoteControlOtherUsers)
+        .collectAsStateWithLifecycle(initialValue = appPreferences.getValue(appPreferences.remoteControlOtherUsers))
+    val remoteNotificationEnabled by appPreferences
+        .observe(appPreferences.remoteControlNotificationEnabled)
+        .collectAsStateWithLifecycle(initialValue = appPreferences.getValue(appPreferences.remoteControlNotificationEnabled))
     var enabled by rememberSaveable {
         mutableStateOf(fcastController?.isReceiverEnabled(appPreferences) ?: true)
     }
@@ -1466,6 +1480,80 @@ private fun BeamCastSettingsSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+
+        androidx.compose.material3.HorizontalDivider(
+            modifier = Modifier.padding(vertical = 8.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        )
+        Text(
+            text = androidx.compose.ui.res.stringResource(
+                dev.jdtech.jellyfin.settings.R.string.settings_remote_control_title,
+            ),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        val otherUsersTogglePermitted = isServerAuthenticated && canRemoteControlOtherUsers == true
+        val otherUsersSummaryRes = when {
+            !isServerAuthenticated || canRemoteControlOtherUsers == null ->
+                dev.jdtech.jellyfin.settings.R.string.settings_remote_control_other_users_offline
+            canRemoteControlOtherUsers ->
+                dev.jdtech.jellyfin.settings.R.string.settings_remote_control_other_users_summary
+            else ->
+                dev.jdtech.jellyfin.settings.R.string.settings_remote_control_other_users_denied
+        }
+        Row(
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = androidx.compose.ui.res.stringResource(
+                        dev.jdtech.jellyfin.settings.R.string.settings_remote_control_other_users_title,
+                    ),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = androidx.compose.ui.res.stringResource(otherUsersSummaryRes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            androidx.compose.material3.Switch(
+                checked = remoteOtherUsersEnabled && otherUsersTogglePermitted,
+                enabled = otherUsersTogglePermitted,
+                onCheckedChange = {
+                    appPreferences.setValue(appPreferences.remoteControlOtherUsers, it)
+                },
+            )
+        }
+        Row(
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = androidx.compose.ui.res.stringResource(
+                        dev.jdtech.jellyfin.settings.R.string.settings_remote_control_notification_title,
+                    ),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = androidx.compose.ui.res.stringResource(
+                        dev.jdtech.jellyfin.settings.R.string.settings_remote_control_notification_summary,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            androidx.compose.material3.Switch(
+                checked = remoteNotificationEnabled,
+                onCheckedChange = {
+                    appPreferences.setValue(appPreferences.remoteControlNotificationEnabled, it)
+                },
+            )
         }
     }
 }

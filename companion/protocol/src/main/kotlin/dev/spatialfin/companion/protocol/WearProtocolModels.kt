@@ -261,6 +261,7 @@ data class WearCredentials(
     val serverId: String,
     val serverName: String? = null,
     val username: String? = null,
+    val allowOtherUsersRemoteControl: Boolean = false,
 )
 
 @Serializable
