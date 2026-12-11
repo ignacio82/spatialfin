@@ -1,0 +1,2 @@
+SpatialFin for Android TV 2.7.83:
+- Maintenance release aligned with v2.7.83, including R8 release stability fixes and shared Companion setup improvements.

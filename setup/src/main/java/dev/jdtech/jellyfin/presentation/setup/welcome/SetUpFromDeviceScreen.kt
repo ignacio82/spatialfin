@@ -49,8 +49,11 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.jdtech.jellyfin.companion.CompanionCandidate
@@ -67,6 +70,7 @@ import dev.jdtech.jellyfin.setup.onboarding.openCompanionUrlInBrowser
 import dev.jdtech.jellyfin.setup.onboarding.resolveCompanionRecoveryAction
 import dev.jdtech.jellyfin.setup.quickconnect.QuickConnectController
 import dev.jdtech.jellyfin.utils.ObserveAsEvents
+import dev.spatialfin.unified.deviceCapabilities
 import java.util.Date
 import java.util.UUID
 
@@ -82,6 +86,7 @@ fun SetUpFromDeviceScreen(
         failureCode: OnboardingFailureCode,
     ) -> Unit,
     onBackClick: () -> Unit,
+    showReceiverQr: Boolean? = null,
     viewModel: CompanionViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -91,6 +96,8 @@ fun SetUpFromDeviceScreen(
     val connectedUrl by viewModel.connectedCompanionUrl.collectAsStateWithLifecycle()
     val lastSyncMs by viewModel.lastSyncTimestampMs.collectAsStateWithLifecycle()
     val cameraAvailable = remember(context) { isCompanionCameraAvailable(context) }
+    val shouldShowReceiverQr =
+        showReceiverQr ?: remember(context) { context.deviceCapabilities().canDisplayScannableQr }
 
     LaunchedEffect(Unit) {
         viewModel.onScreenEntered()
@@ -307,7 +314,7 @@ fun SetUpFromDeviceScreen(
                     Text(stringResource(SetupR.string.cancel))
                 }
             } else {
-                // Receiver pairing QR + manual Companion pairing code
+                // Receiver pairing QR (non-XR only) + manual Companion pairing code
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -318,20 +325,22 @@ fun SetUpFromDeviceScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        val qrJson = lanState.receiverPairingQrJson
-                        val qrBitmap = qrJson?.let { rememberQrBitmap(it, size = 480) }
-                        if (qrBitmap != null) {
-                            Box(
-                                modifier =
-                                    Modifier.clip(RoundedCornerShape(12.dp))
-                                        .background(Color.White)
-                                        .padding(16.dp),
-                            ) {
-                                Image(
-                                    bitmap = qrBitmap,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(220.dp),
-                                )
+                        if (shouldShowReceiverQr) {
+                            val qrJson = lanState.receiverPairingQrJson
+                            val qrBitmap = qrJson?.let { rememberQrBitmap(it, size = 480) }
+                            if (qrBitmap != null) {
+                                Box(
+                                    modifier =
+                                        Modifier.clip(RoundedCornerShape(12.dp))
+                                            .background(Color.White)
+                                            .padding(16.dp),
+                                ) {
+                                    Image(
+                                        bitmap = qrBitmap,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(220.dp),
+                                    )
+                                }
                             }
                         }
 
@@ -345,15 +354,42 @@ fun SetUpFromDeviceScreen(
                             val spokenCode = QuickConnectController.formatSpacedForAccessibility(manualCode)
                             Text(
                                 text = manualCode,
-                                style = MaterialTheme.typography.headlineMedium,
+                                style =
+                                    if (shouldShowReceiverQr) {
+                                        MaterialTheme.typography.headlineMedium
+                                    } else {
+                                        MaterialTheme.typography.displayMedium
+                                    },
+                                fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
+                                letterSpacing = if (shouldShowReceiverQr) 2.sp else 4.sp,
                                 modifier = Modifier.semantics { contentDescription = spokenCode },
                             )
                             Text(
-                                text = stringResource(SetupR.string.companion_manual_code_version_hint),
+                                text =
+                                    stringResource(
+                                        when {
+                                            shouldShowReceiverQr -> SetupR.string.companion_manual_code_version_hint
+                                            cameraAvailable -> SetupR.string.companion_xr_pairing_hint
+                                            else -> SetupR.string.companion_xr_pairing_hint_no_camera
+                                        },
+                                    ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
                             )
+                        } else if (!shouldShowReceiverQr && !lanState.manualCodeExpired) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                                Text(
+                                    text = stringResource(SetupR.string.companion_generating_code),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
 
                         if (lanState.manualCodeExpired) {
@@ -376,8 +412,37 @@ fun SetUpFromDeviceScreen(
                                 text = OnboardingFailureMessages.message(context, warning),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
                                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             )
+                        }
+                    }
+                }
+
+                // Camera QR scanning (gated on camera availability; promoted on XR since
+                // headsets don't display a scannable receiver QR)
+                if (cameraAvailable) {
+                    if (shouldShowReceiverQr) {
+                        OutlinedButton(
+                            onClick = { viewModel.startScanning() },
+                            enabled = companionState !is CompanionState.Fetching,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(SetupR.string.setup_scan_qr))
+                        }
+                    } else {
+                        Button(
+                            onClick = { viewModel.startScanning() },
+                            enabled = companionState !is CompanionState.Fetching,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                painter = painterResource(CoreR.drawable.ic_qr_code),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(stringResource(SetupR.string.setup_scan_qr_with_camera))
                         }
                     }
                 }
@@ -432,17 +497,6 @@ fun SetUpFromDeviceScreen(
                                 }
                             }
                         }
-                    }
-                }
-
-                // Camera QR scanning (gated on camera availability)
-                if (cameraAvailable) {
-                    OutlinedButton(
-                        onClick = { viewModel.startScanning() },
-                        enabled = companionState !is CompanionState.Fetching,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(stringResource(SetupR.string.setup_scan_qr))
                     }
                 }
 

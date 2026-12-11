@@ -92,6 +92,7 @@ fun RawQrCodeScanner(
             ) == PackageManager.PERMISSION_GRANTED,
         )
     }
+    var cameraError by remember { mutableStateOf<String?>(null) }
     val permissionDialogOpen = remember { AtomicBoolean(false) }
 
     val launcher = rememberLauncherForActivityResult(
@@ -195,6 +196,7 @@ fun RawQrCodeScanner(
                                 cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
                                 else -> {
                                     Timber.w("COMPANION: No camera available on device")
+                                    cameraError = "No camera available for QR scanning"
                                     return@addListener
                                 }
                             }
@@ -206,15 +208,23 @@ fun RawQrCodeScanner(
                                 preview,
                                 imageAnalysis,
                             )
+                            cameraError = null
                             Timber.d("COMPANION: CameraX bound successfully")
                         } catch (e: Exception) {
                             Timber.e(e, "COMPANION: Camera binding failed")
+                            cameraError = e.localizedMessage ?: "Could not open camera for QR scanning"
                         }
                     }, executor)
                     previewView
                 },
                 modifier = Modifier.fillMaxSize(),
             )
+            cameraError?.let { errorMessage ->
+                Text(
+                    text = errorMessage,
+                    modifier = Modifier.align(Alignment.Center).padding(16.dp),
+                )
+            }
         } else {
             Column(
                 modifier = Modifier.align(Alignment.Center).padding(16.dp),

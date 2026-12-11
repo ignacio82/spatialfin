@@ -9,6 +9,15 @@
 -keep class androidx.xr.runtime.** { *; }
 -keep class androidx.lifecycle.** { *; }
 
+# Jetpack XR SceneCore / Impress JNI callbacks.
+# scenecore-spatial-rendering's consumer rules only -keep the interfaces, so R8 full mode
+# strips overriding methods on ImpressApiImpl's anonymous implementations, causing a JNI
+# NoSuchMethodError / SIGABRT in libimpress_api_jni.so when loading/animating GLTF assets.
+-keep class androidx.xr.scenecore.spatial.rendering.impress.AssetLoader { *; }
+-keep class ** implements androidx.xr.scenecore.spatial.rendering.impress.AssetLoader { *; }
+-keep class androidx.xr.scenecore.spatial.rendering.impress.AssetAnimator { *; }
+-keep class ** implements androidx.xr.scenecore.spatial.rendering.impress.AssetAnimator { *; }
+
 # ML Kit Barcode Scanning & Google Play Services Dynamite Loader
 # Prevents R8 from stripping or mangling reflection / AIDL interfaces when
 # communicating with unbundled Play Services barcode scanning models.

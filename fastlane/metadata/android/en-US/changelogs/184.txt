@@ -1,0 +1,3 @@
+Android XR Stability & Companion Setup Improvements:
+- Fixed a crash in Android XR release builds when pausing video playback and loading the 3D paused mascot (preserved Jetpack XR SceneCore Impress JNI callbacks under R8).
+- Improved "Set up with Companion app" on Android XR: hides the unscannable receiver QR code inside the headset, displays the 6-character pairing code prominently in monospace, and surfaces a direct "Use camera to scan QR code" button.

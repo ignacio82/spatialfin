@@ -39,6 +39,13 @@ data class DeviceClassCapabilities(val deviceClass: DeviceClass) {
     val hasPersistedPanelPose: Boolean = deviceClass == DeviceClass.XR
 
     /**
+     * Whether another device's camera can scan a pairing QR code rendered on this screen.
+     * False on XR headsets where UI renders inside the wearer's visor — XR shows the
+     * human-readable pairing code instead and relies on the headset camera to scan Companion's QR.
+     */
+    val canDisplayScannableQr: Boolean = deviceClass != DeviceClass.XR
+
+    /**
      * TV deliberately disables Coil crossfade; stacked fades during rapid D-pad nav stall on
      * low-end Google TV GPUs (Chromecast with Google TV / Sabrina).
      */

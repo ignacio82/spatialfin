@@ -19,6 +19,7 @@ class DeviceClassCapabilitiesTest {
         assertTrue(caps.hasVoiceUi)
         assertFalse(caps.hasLeanback)
         assertTrue(caps.hasPersistedPanelPose)
+        assertFalse(caps.canDisplayScannableQr)
         assertTrue(caps.useImageCrossfades)
         assertEquals(64, caps.defaultImageCacheSizeMb)
         assertFalse(caps.eagerInitLlm)
@@ -33,6 +34,7 @@ class DeviceClassCapabilitiesTest {
         assertEquals(32, caps.defaultImageCacheSizeMb)
         assertFalse(caps.eagerInitLlm)
         assertFalse(caps.hasPersistedPanelPose)
+        assertTrue(caps.canDisplayScannableQr)
     }
 
     @Test fun `Phone has voice UI, crossfades, and eager LLM`() {
@@ -44,5 +46,6 @@ class DeviceClassCapabilitiesTest {
         assertTrue(caps.eagerInitLlm)
         assertFalse(caps.hasLeanback)
         assertFalse(caps.hasPersistedPanelPose)
+        assertTrue(caps.canDisplayScannableQr)
     }
 }
