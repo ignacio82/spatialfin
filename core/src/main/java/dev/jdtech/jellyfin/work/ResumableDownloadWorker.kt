@@ -49,6 +49,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -320,7 +321,7 @@ constructor(
                     .replace(Regex("(?i)(api_key|apikey)=[^&\\s]+"), "$1=***")
 
             val call: Call = client.newCall(requestBuilder.build())
-            val currentJob = coroutineContext.job
+            val currentJob = currentCoroutineContext().job
             val cancelRegistration = currentJob.invokeOnCompletion { cause ->
                 if (cause != null) {
                     runCatching { call.cancel() }
@@ -905,7 +906,7 @@ constructor(
             ?.apply { setReferenceCounted(false) }
         wakeLock?.acquire(USB_WAKELOCK_TIMEOUT_MS)
 
-        val currentJob = coroutineContext.job
+        val currentJob = currentCoroutineContext().job
         var activeCall: Call? = null
         var registryHandle: ActiveDownloadRegistry.Handle? = null
         val cancelRegistration = currentJob.invokeOnCompletion { cause ->

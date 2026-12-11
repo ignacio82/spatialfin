@@ -93,7 +93,7 @@ class RemoteControlMediaSessionService : MediaSessionService() {
                 .buildUpon()
                 .add(SWITCH_DEVICE_COMMAND)
                 .build()
-            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
                 .setAvailableSessionCommands(sessionCommands)
                 .build()
         }
