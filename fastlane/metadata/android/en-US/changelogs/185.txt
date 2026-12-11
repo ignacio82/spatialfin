@@ -1,0 +1,3 @@
+SpatialFin 2.7.84 Stability Improvements:
+- Fixed USB download coroutine cancellation handling in ResumableDownloadWorker by using currentCoroutineContext().job instead of CoroutineWorker's deprecated coroutineContext dispatcher.
+- Updated remote MediaSession connection handling to pass controller info via Media3's non-deprecated AcceptedResultBuilder.

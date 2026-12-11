@@ -1,0 +1,2 @@
+SpatialFin for Android TV 2.7.84:
+- Fixed USB download coroutine cancellation handling and updated Media3 MediaSession connection handling for improved stability.
