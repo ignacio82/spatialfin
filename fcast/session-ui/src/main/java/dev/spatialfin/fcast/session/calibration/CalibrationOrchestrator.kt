@@ -10,6 +10,7 @@ import dev.jdtech.jellyfin.fcast.protocol.AudioRouteInfo
 import dev.jdtech.jellyfin.fcast.protocol.PlaybackUpdateMessage
 import dev.jdtech.jellyfin.fcast.protocol.SplitAvMetadata
 import dev.jdtech.jellyfin.fcast.protocol.SplitAvRole
+import dev.jdtech.jellyfin.player.core.splitav.CalibrationCapture
 import dev.jdtech.jellyfin.fcast.protocol.withSplitAv
 import dev.jdtech.jellyfin.cast.toCastReceiver
 import dev.jdtech.jellyfin.fcast.sender.FCastCastingController
@@ -192,7 +193,10 @@ class CalibrationOrchestrator @Inject constructor(
             // Run capture concurrently with playback. Slight head start to AudioRecord so it's
             // already buffering by the time TV starts playing the lead silence.
             val captureDeferred = async(Dispatchers.IO) {
-                CalibrationCapture().capture()
+                CalibrationCapture(
+                    sampleRateHz = ChirpGenerator.SAMPLE_RATE_HZ,
+                    durationSeconds = ChirpGenerator.totalSeconds + CalibrationCapture.EXTRA_TAIL_SECONDS,
+                ).capture()
             }
             val capture = captureDeferred.await()
 

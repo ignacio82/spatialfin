@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "type": "room.set_sync_delay",
+  "id": "req-sync-delay-1",
+  "session_id": "550e8400-e29b-41d4-a716-446655440001",
+  "ts_us": 1712000105000000,
+  "payload": {
+    "delay_us": 145000,
+    "persist": true,
+    "source": "manual"
+  }
+}

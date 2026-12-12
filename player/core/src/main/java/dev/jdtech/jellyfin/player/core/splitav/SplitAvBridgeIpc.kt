@@ -86,6 +86,14 @@ object SplitAvBridgeIpcMessage {
     /** Client → service. JSON event payload ([KEY_JSON_PAYLOAD]) of [TheaterClientEvent]. */
     const val MSG_THEATER_EVENT: Int = 24
 
+    /** Service → client. Auto-Sync arm + clock burst reply (or error_code so client never deadlocks). */
+    const val MSG_AUTO_SYNC_PREPARED: Int = 25
+
+    /** Service → client. Bounded `<= 128 KiB` 8 kHz mono LE i16 reference PCM + timing headers (or error_code). */
+    const val MSG_AUTO_SYNC_REFERENCE: Int = 26
+
+    const val MAX_AUTO_SYNC_REFERENCE_IPC_BYTES: Int = 128 * 1024
+
     const val UNREGISTER_REASON_HANDOFF: Int = 0
     const val UNREGISTER_REASON_USER_EXIT: Int = 1
 
@@ -102,6 +110,20 @@ object SplitAvBridgeIpcMessage {
     const val KEY_ACTUAL_PTS_US: String = "actualPtsUs"
     const val KEY_T_PLAY_CLIENT_US: String = "tPlayClientUs"
     const val KEY_JSON_PAYLOAD: String = "jsonPayload"
+    const val KEY_SYNC_ATTEMPT_ID: String = "syncAttemptId"
+    const val KEY_THETA_US: String = "thetaUs"
+    const val KEY_CLOCK_UNCERTAINTY_US: String = "clockUncertaintyUs"
+    const val KEY_ARMED_AT_BOOTTIME_US: String = "armedAtBoottimeUs"
+    const val KEY_ERROR_CODE: String = "errorCode"
+    const val KEY_ERROR_MESSAGE: String = "errorMessage"
+    const val KEY_REF_PCM_BYTES: String = "refPcmBytes"
+    const val KEY_REF_START_AVR_US: String = "refStartAvrUs"
+    const val KEY_REF_SAMPLE_RATE_HZ: String = "refSampleRateHz"
+    const val KEY_DRIFT_EDIT_EPOCH: String = "driftEditEpoch"
+    const val KEY_APPLIED_HW_DELAY_US: String = "appliedHwDelayUs"
+    const val KEY_AIR_FLIGHT_US: String = "airFlightUs"
+    const val KEY_OUTPUT_MODE: String = "outputMode"
+    const val KEY_CODEC_FAMILY: String = "codecFamily"
 }
 
 /**
@@ -201,6 +223,43 @@ class ProxyVideoMaster(
     fun sendTheaterSnapshot(snapshot: TheaterSessionSnapshot) {
         send(SplitAvBridgeIpcMessage.MSG_THEATER_SNAPSHOT) {
             putString(SplitAvBridgeIpcMessage.KEY_JSON_PAYLOAD, snapshot.toJsonString())
+        }
+    }
+
+    fun sendAutoSyncPrepared(reply: AutoSyncPreparedReply) {
+        send(SplitAvBridgeIpcMessage.MSG_AUTO_SYNC_PREPARED) {
+            putString(SplitAvBridgeIpcMessage.KEY_SYNC_ATTEMPT_ID, reply.syncAttemptId)
+            putLong(SplitAvBridgeIpcMessage.KEY_THETA_US, reply.thetaUs)
+            putLong(SplitAvBridgeIpcMessage.KEY_CLOCK_UNCERTAINTY_US, reply.clockUncertaintyUs)
+            putLong(SplitAvBridgeIpcMessage.KEY_BARRIER_SEQ, reply.barrierSeq)
+            putLong(SplitAvBridgeIpcMessage.KEY_ARMED_AT_BOOTTIME_US, reply.armedAtBoottimeUs)
+            reply.errorCode?.let { putString(SplitAvBridgeIpcMessage.KEY_ERROR_CODE, it) }
+            reply.errorMessage?.let { putString(SplitAvBridgeIpcMessage.KEY_ERROR_MESSAGE, it) }
+        }
+    }
+
+    fun sendAutoSyncReference(reply: AutoSyncReferenceReply) {
+        if (reply.pcm8kLeI16Bytes.size > SplitAvBridgeIpcMessage.MAX_AUTO_SYNC_REFERENCE_IPC_BYTES) {
+            send(SplitAvBridgeIpcMessage.MSG_AUTO_SYNC_REFERENCE) {
+                putString(SplitAvBridgeIpcMessage.KEY_SYNC_ATTEMPT_ID, reply.syncAttemptId)
+                putString(SplitAvBridgeIpcMessage.KEY_ERROR_CODE, "payload_too_large")
+                putString(SplitAvBridgeIpcMessage.KEY_ERROR_MESSAGE, "Reference slice exceeded 128 KiB IPC limit")
+            }
+            return
+        }
+        send(SplitAvBridgeIpcMessage.MSG_AUTO_SYNC_REFERENCE) {
+            putString(SplitAvBridgeIpcMessage.KEY_SYNC_ATTEMPT_ID, reply.syncAttemptId)
+            putByteArray(SplitAvBridgeIpcMessage.KEY_REF_PCM_BYTES, reply.pcm8kLeI16Bytes)
+            putLong(SplitAvBridgeIpcMessage.KEY_REF_START_AVR_US, reply.refStartAvrUs)
+            putInt(SplitAvBridgeIpcMessage.KEY_REF_SAMPLE_RATE_HZ, reply.sampleRateHz)
+            putLong(SplitAvBridgeIpcMessage.KEY_BARRIER_SEQ, reply.barrierSeq)
+            putLong(SplitAvBridgeIpcMessage.KEY_DRIFT_EDIT_EPOCH, reply.driftEditEpoch)
+            putLong(SplitAvBridgeIpcMessage.KEY_APPLIED_HW_DELAY_US, reply.appliedHwDelayUs)
+            putLong(SplitAvBridgeIpcMessage.KEY_AIR_FLIGHT_US, reply.airFlightUs)
+            putString(SplitAvBridgeIpcMessage.KEY_OUTPUT_MODE, reply.outputMode)
+            putString(SplitAvBridgeIpcMessage.KEY_CODEC_FAMILY, reply.codecFamily)
+            reply.errorCode?.let { putString(SplitAvBridgeIpcMessage.KEY_ERROR_CODE, it) }
+            reply.errorMessage?.let { putString(SplitAvBridgeIpcMessage.KEY_ERROR_MESSAGE, it) }
         }
     }
 
@@ -312,6 +371,41 @@ class SplitAvBridgeIpcClient(
                 runCatching { TheaterSessionSnapshot.fromJsonString(payload) }
                     .onSuccess { SplitAvTheaterBridge.updateSnapshot(it) }
                     .onFailure { Timber.tag(TAG).w(it, "Invalid MSG_THEATER_SNAPSHOT JSON") }
+            }
+            SplitAvBridgeIpcMessage.MSG_AUTO_SYNC_PREPARED -> {
+                val data = msg.data ?: return@Handler true
+                val attemptId = data.getString(SplitAvBridgeIpcMessage.KEY_SYNC_ATTEMPT_ID) ?: return@Handler true
+                SplitAvTheaterBridge.emitAutoSyncPrepared(
+                    AutoSyncPreparedReply(
+                        syncAttemptId = attemptId,
+                        thetaUs = data.getLong(SplitAvBridgeIpcMessage.KEY_THETA_US, 0L),
+                        clockUncertaintyUs = data.getLong(SplitAvBridgeIpcMessage.KEY_CLOCK_UNCERTAINTY_US, Long.MAX_VALUE),
+                        barrierSeq = data.getLong(SplitAvBridgeIpcMessage.KEY_BARRIER_SEQ, 0L),
+                        armedAtBoottimeUs = data.getLong(SplitAvBridgeIpcMessage.KEY_ARMED_AT_BOOTTIME_US, 0L),
+                        errorCode = data.getString(SplitAvBridgeIpcMessage.KEY_ERROR_CODE),
+                        errorMessage = data.getString(SplitAvBridgeIpcMessage.KEY_ERROR_MESSAGE),
+                    ),
+                )
+            }
+            SplitAvBridgeIpcMessage.MSG_AUTO_SYNC_REFERENCE -> {
+                val data = msg.data ?: return@Handler true
+                val attemptId = data.getString(SplitAvBridgeIpcMessage.KEY_SYNC_ATTEMPT_ID) ?: return@Handler true
+                SplitAvTheaterBridge.emitAutoSyncReference(
+                    AutoSyncReferenceReply(
+                        syncAttemptId = attemptId,
+                        pcm8kLeI16Bytes = data.getByteArray(SplitAvBridgeIpcMessage.KEY_REF_PCM_BYTES) ?: ByteArray(0),
+                        refStartAvrUs = data.getLong(SplitAvBridgeIpcMessage.KEY_REF_START_AVR_US, 0L),
+                        sampleRateHz = data.getInt(SplitAvBridgeIpcMessage.KEY_REF_SAMPLE_RATE_HZ, 8_000),
+                        barrierSeq = data.getLong(SplitAvBridgeIpcMessage.KEY_BARRIER_SEQ, 0L),
+                        driftEditEpoch = data.getLong(SplitAvBridgeIpcMessage.KEY_DRIFT_EDIT_EPOCH, 0L),
+                        appliedHwDelayUs = data.getLong(SplitAvBridgeIpcMessage.KEY_APPLIED_HW_DELAY_US, 0L),
+                        airFlightUs = data.getLong(SplitAvBridgeIpcMessage.KEY_AIR_FLIGHT_US, 0L),
+                        outputMode = data.getString(SplitAvBridgeIpcMessage.KEY_OUTPUT_MODE) ?: "lpcm",
+                        codecFamily = data.getString(SplitAvBridgeIpcMessage.KEY_CODEC_FAMILY) ?: "lpcm",
+                        errorCode = data.getString(SplitAvBridgeIpcMessage.KEY_ERROR_CODE),
+                        errorMessage = data.getString(SplitAvBridgeIpcMessage.KEY_ERROR_MESSAGE),
+                    ),
+                )
             }
             else -> return@Handler false
         }

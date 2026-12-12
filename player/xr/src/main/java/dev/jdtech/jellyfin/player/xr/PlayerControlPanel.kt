@@ -70,6 +70,7 @@ internal fun ControlPanelUI(
     showChaptersButton: Boolean = true,
     theaterSnapshot: TheaterSessionSnapshot? = null,
     onFoldBackToLocal: (() -> Unit)? = null,
+    onTriggerAutoSync: (() -> Unit)? = null,
 ) {
     Surface(
         shape = RoundedCornerShape(48.dp),
@@ -137,26 +138,128 @@ internal fun ControlPanelUI(
                 }
             }
 
-            val theaterBanner = theaterSnapshot?.banner
-            if (theaterBanner != null && !theaterSnapshot.active && !isLocked) {
+            val isRecoveryUi = theaterSnapshot != null && (
+                theaterSnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING ||
+                theaterSnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERY_PROMPT
+            )
+            if (isRecoveryUi && theaterSnapshot != null) {
+                val roomName = theaterSnapshot.availableRooms.firstOrNull { it.isCurrent }?.roomName
+                    ?: theaterSnapshot.serverName?.takeIf { it.isNotBlank() }
+                    ?: "Theater"
+                val message = theaterSnapshot.banner?.message?.takeIf { it.isNotBlank() }
+                    ?: TheaterHudHelpers.formatFaultMessage(
+                        stage = theaterSnapshot.telemetry.lastFaultStage,
+                        code = theaterSnapshot.telemetry.lastFaultCode,
+                        roomName = roomName,
+                        deviceLabel = "Headset",
+                    )
+                val isRecoveringPhase =
+                    theaterSnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING
+                val remaining = theaterSnapshot.recoveryRemainingSeconds
                 Spacer(Modifier.height(16.dp))
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = Color(0xFFB71C1C).copy(alpha = 0.85f),
+                    color = if (isRecoveringPhase) Color(0xE61E293B) else Color(0xE67F1D1D),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        text = theaterBanner.message,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = Color.White,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (isRecoveringPhase && remaining != null) {
+                                "$message (${remaining}s)"
+                            } else {
+                                message
+                            },
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (theaterSnapshot.canRetryRoom || isRecoveringPhase) {
+                            TextButton(
+                                onClick = {
+                                    SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.ReconnectRequested)
+                                    resetAutoHide()
+                                },
+                            ) {
+                                Text(
+                                    text = TheaterHudHelpers.retryButtonLabel(theaterSnapshot.phase, roomName),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = Color(0xFF4FC3F7),
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = {
+                                SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.FoldBackRequested)
+                                resetAutoHide()
+                            },
+                        ) {
+                            Text(
+                                text = TheaterHudHelpers.switchToLocalAudioLabel("Headset"),
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = Color(0xFF81C784),
+                            )
+                        }
+                    }
                 }
             }
 
-            if (theaterSnapshot != null && (theaterSnapshot.active || theaterSnapshot.availableRooms.isNotEmpty()) && !isLocked) {
+            val autoSyncStatus = theaterSnapshot?.autoSync
+            if (!isRecoveryUi && autoSyncStatus != null &&
+                autoSyncStatus.state != dev.jdtech.jellyfin.player.core.splitav.TheaterAutoSyncState.IDLE
+            ) {
+                val pillBg = when (autoSyncStatus.state) {
+                    dev.jdtech.jellyfin.player.core.splitav.TheaterAutoSyncState.SUCCEEDED -> Color(0xE6143D2B)
+                    dev.jdtech.jellyfin.player.core.splitav.TheaterAutoSyncState.FAILED -> Color(0xE67F1D1D)
+                    else -> Color(0xE61E293B)
+                }
+                Spacer(Modifier.height(14.dp))
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = pillBg,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = autoSyncStatus.message ?: "Auto-Sync",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (autoSyncStatus.canUndo) {
+                            TextButton(
+                                onClick = {
+                                    SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.UndoAutoSyncRequested)
+                                    resetAutoHide()
+                                },
+                            ) {
+                                Text(
+                                    text = "Undo",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = Color(0xFF4FC3F7),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (theaterSnapshot != null && !isRecoveryUi && (theaterSnapshot.active || theaterSnapshot.availableRooms.isNotEmpty()) && !isLocked) {
                 var roomPickerExpanded by remember { mutableStateOf(false) }
                 Spacer(Modifier.height(16.dp))
                 val activeRoomName = if (theaterSnapshot.active) {
@@ -274,6 +377,22 @@ internal fun ControlPanelUI(
                                         color = Color.White,
                                     )
                                 }
+                                if (theaterSnapshot.liveAutoSyncSupported && onTriggerAutoSync != null) {
+                                    val syncBusy = theaterSnapshot.autoSync.state.isInProgress
+                                    TextButton(
+                                        enabled = !syncBusy,
+                                        onClick = {
+                                            onTriggerAutoSync()
+                                            resetAutoHide()
+                                        },
+                                    ) {
+                                        Text(
+                                            text = if (syncBusy) "Syncing…" else "Auto-Sync",
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            color = if (syncBusy) Color.White.copy(alpha = 0.5f) else Color(0xFF4FC3F7),
+                                        )
+                                    }
+                                }
                                 when (theaterSnapshot.telemetry.volumeControl) {
                                     "hardware_fixed" -> {
                                         Surface(
@@ -388,6 +507,25 @@ internal fun ControlPanelUI(
                                         )
                                     }
                                 }
+                            } else if (
+                                theaterSnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.FOLDED_BACK_LOCAL &&
+                                theaterSnapshot.canRetryRoom
+                            ) {
+                                val retryRoom = theaterSnapshot.availableRooms.firstOrNull { it.isCurrent }?.roomName
+                                    ?: theaterSnapshot.serverName
+                                    ?: "Room"
+                                TextButton(
+                                    onClick = {
+                                        SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.ReconnectRequested)
+                                        resetAutoHide()
+                                    },
+                                ) {
+                                    Text(
+                                        text = TheaterHudHelpers.retryButtonLabel(theaterSnapshot.phase, retryRoom),
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        color = Color(0xFF4FC3F7),
+                                    )
+                                }
                             }
                         }
 
@@ -498,6 +636,10 @@ internal fun ControlPanelUI(
 
                 FilledIconButton(
                     onClick = {
+                        if (theaterSnapshot?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING) {
+                            resetAutoHide()
+                            return@FilledIconButton
+                        }
                         if (isPlaying) {
                             timber.log.Timber.tag("SplitAvPauseTrace").w("pause source=PlayerControlPanel button")
                             player.pause()

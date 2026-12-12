@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "room.arm_sync_reference",
+  "id": "req-arm-sync-1",
+  "session_id": "sess-theater-01",
+  "ts_us": 1700000000000000,
+  "payload": {
+    "duration_ms": 15000
+  }
+}

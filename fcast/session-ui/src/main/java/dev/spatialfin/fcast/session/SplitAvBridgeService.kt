@@ -69,6 +69,16 @@ class SplitAvBridgeService : Service() {
                 }
             }
         }
+        serviceScope.launch {
+            dev.jdtech.jellyfin.player.core.splitav.SplitAvTheaterBridge.autoSyncPrepared.collect { reply ->
+                proxy.sendAutoSyncPrepared(reply)
+            }
+        }
+        serviceScope.launch {
+            dev.jdtech.jellyfin.player.core.splitav.SplitAvTheaterBridge.autoSyncReference.collect { reply ->
+                proxy.sendAutoSyncReference(reply)
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder = messenger.binder
@@ -93,9 +103,11 @@ class SplitAvBridgeService : Service() {
                     return true
                 }
                 val activeReceiver = SplitAvSessionRegistry.activeReceiver.value
-                if (activeReceiver == null || CastCapability.SplitAv !in activeReceiver.capabilities) {
+                val hasActiveSplitAv =
+                    activeReceiver != null && CastCapability.SplitAv in activeReceiver.capabilities
+                if (!hasActiveSplitAv && !splitAvController.hasRecoverableTheaterSession()) {
                     Timber.tag(TAG).w(
-                        "REGISTER rejected — no SplitAv-capable session (active=%s)",
+                        "REGISTER rejected — no SplitAv-capable or recoverable session (active=%s)",
                         activeReceiver?.protocol?.displayName ?: "none",
                     )
                     return true

@@ -1,6 +1,7 @@
 package dev.spatialfin.fcast.session.calibration
 
 import dev.jdtech.jellyfin.fcast.protocol.PlaybackUpdateMessage
+import dev.jdtech.jellyfin.player.core.splitav.CalibrationCapture
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.nio.ByteBuffer

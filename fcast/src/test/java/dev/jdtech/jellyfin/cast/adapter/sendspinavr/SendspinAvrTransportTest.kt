@@ -215,6 +215,7 @@ class SendspinAvrTransportTest {
             assertFalse("session_id forbidden in session.start payload", "session_id" in startFrame["payload"]!!.jsonObject)
             assertTrue(serverWs != null)
         } finally {
+            serverWs?.close(1000, "done")
             transport.disconnect()
         }
     }
@@ -387,5 +388,97 @@ class SendspinAvrTransportTest {
             serverWs?.close(1000, "done")
             transport.disconnect()
         }
+    }
+
+    @Test
+    fun `decodes audio interrupted and recovered pushes and closes dead socket after 3 ping timeouts`() = runBlocking {
+        var serverWs: WebSocket? = null
+        server.enqueue(
+            MockResponse.Builder()
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            serverWs = webSocket
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val obj = json.parseToJsonElement(text).jsonObject
+                            val type = obj["type"]!!.jsonPrimitive.content
+                            val id = obj["id"]?.jsonPrimitive?.content ?: return
+                            if (type == "hello") {
+                                webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","payload":${helloOkJsonString()}}""")
+                            }
+                            // Intentionally ignore clock.ping so maintenance ping detects dead link.
+                        }
+                    },
+                )
+                .build(),
+        )
+        val transport = SendspinAvrTransport(
+            okHttpClient = OkHttpClient(),
+            clockUs = { 10_000_000L },
+        )
+        val endpoint = SendspinAvrHttpClient.Endpoint(host = server.hostName, port = server.port, useTls = false)
+        try {
+            transport.connect(
+                endpoint = endpoint,
+                bearerToken = "savr_tok_abc123",
+                hello = helloReq(),
+                initialClockSamples = 0,
+                pingIntervalMs = 50L,
+            )
+            val collector = async(start = CoroutineStart.UNDISPATCHED) {
+                transport.pushEvents.take(3).toList()
+            }
+            while (serverWs == null) delay(5L)
+            val ws = checkNotNull(serverWs)
+            ws.send(
+                """{"v":1,"type":"playback.audio_interrupted","session_id":"sess-1","payload":{"barrier_seq":1,"stage":"ingest","code":"http_timeout","retryable":true,"recovering":true,"recovery_budget_ms":4500}}""",
+            )
+            ws.send(
+                """{"v":1,"type":"playback.audio_recovered","session_id":"sess-1","payload":{"barrier_seq":1,"stage":"ingest","elapsed_ms":850}}""",
+            )
+            // 3 consecutive ping timeouts (~3 * 1550ms) should trigger Disconnected(1006).
+            val events = withTimeout(9_000L) { collector.await() }
+            val interrupted = events[0] as SendspinAvrPushEvent.AudioInterrupted
+            assertEquals("ingest", interrupted.payload.stage)
+            assertEquals("http_timeout", interrupted.payload.code)
+            assertTrue(interrupted.payload.retryable)
+            assertTrue(interrupted.payload.recovering)
+            val recovered = events[1] as SendspinAvrPushEvent.AudioRecovered
+            assertEquals("ingest", recovered.payload.stage)
+            assertEquals(850, recovered.payload.elapsedMs)
+            val disconnected = events[2] as SendspinAvrPushEvent.Disconnected
+            assertEquals(1006, disconnected.code)
+        } finally {
+            serverWs?.close(1000, "done")
+            transport.disconnect()
+        }
+    }
+
+    @Test
+    fun `clock sync drops single worst RTT outlier when 5 or more samples exist`() {
+        val sync = SendspinAvrClockSync()
+        val theta = 500_000L
+        // 4 clean 2 ms RTT probes + 1 single 40 ms Wi-Fi beacon spike
+        val rtts = listOf(2_000L, 2_400L, 2_800L, 2_200L, 40_000L)
+        var t = 1_000_000L
+        for (rtt in rtts) {
+            sync.recordSample(
+                t1ClientUs = t,
+                t2AvrRxUs = t + (rtt / 2L) + theta,
+                t3AvrTxUs = t + (rtt / 2L) + theta,
+                t4ClientRxUs = t + rtt,
+            )
+            t += 50_000L
+        }
+        val snap = sync.snapshot(nowClientUs = t)
+        assertEquals(theta, snap.thetaUs)
+        assertEquals(2_000L, snap.minRttUs)
+        // Trimmed upper RTT is 2_800 (dropping 40_000 outlier) -> spread 800/2 = 400 us + tiny drift << 5_000 us
+        assertTrue(
+            "Expected trimmed uncertainty < 2000 us, got ${snap.uncertaintyUs}",
+            snap.uncertaintyUs < 2_000L,
+        )
     }
 }

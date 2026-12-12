@@ -3073,7 +3073,14 @@ class CastSessionManager @Inject constructor(
                 }
         }
 
-        val manualOffsetUs = (remembered?.routes?.firstOrNull()?.manualVideoOffsetMs ?: 0) * 1_000L
+        val deviceDisplayOffsetMs = appPreferences
+            .getValue(appPreferences.theaterClientDisplayOffsetMs)
+            .coerceIn(-300, 300)
+        val manualOffsetUs = if (deviceDisplayOffsetMs != 0) {
+            deviceDisplayOffsetMs * 1_000L
+        } else {
+            (remembered?.routes?.firstOrNull()?.manualVideoOffsetMs ?: 0) * 1_000L
+        }
         val lcrLockEnabled = appPreferences.getValue(appPreferences.xrTheaterLcrScreenLock)
         val clientId = theaterAvrTokenStore.getOrCreateClientId()
         val clientName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "SpatialFin"

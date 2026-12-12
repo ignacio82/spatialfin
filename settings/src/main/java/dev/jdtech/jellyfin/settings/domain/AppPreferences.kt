@@ -234,6 +234,8 @@ class AppPreferences(
     val xrPlayerWallAnchorUuid = Preference("pref_xr_player_wall_anchor_uuid", "")
     // Main-process preference controlling Theater Audio Room LCR lock vs free screen placement.
     val xrTheaterLcrScreenLock = Preference("pref_xr_theater_lcr_screen_lock", false)
+    // Device-local Theater Audio display latency offset in ms (-300..+300), written exclusively from :main.
+    val theaterClientDisplayOffsetMs = Preference("pref_theater_client_display_offset_ms", 0)
 
     // XR Cinema Immersion (graduated passthrough dimming opacity in [0.0f, 1.0f] and curved screen)
     val xrPlayerPassthroughOpacity = Preference("pref_xr_player_passthrough_opacity", 0.0f)

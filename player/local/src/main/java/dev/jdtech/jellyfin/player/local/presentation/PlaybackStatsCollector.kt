@@ -78,6 +78,9 @@ class PlaybackStatsCollector : AnalyticsListener {
     private val renderedFramesAccum = AtomicLong(0L)
     private val audioUnderrunsAccum = AtomicLong(0L)
 
+    @Volatile
+    private var lastTheaterTelemetry: TheaterAudioTelemetry? = null
+
     override fun onVideoDecoderInitialized(
         eventTime: AnalyticsListener.EventTime,
         decoderName: String,
@@ -159,6 +162,7 @@ class PlaybackStatsCollector : AnalyticsListener {
         droppedFramesAccum.set(0L)
         renderedFramesAccum.set(0L)
         audioUnderrunsAccum.set(0L)
+        lastTheaterTelemetry = null
     }
 
     /**
@@ -219,10 +223,17 @@ class PlaybackStatsCollector : AnalyticsListener {
             audioOffsetMs = viewModel.audioOffsetMs.value,
             exoRenderedFrames = exoRendered,
             exoDroppedFrames = exoDropped,
-            theaterAudioTelemetry = SplitAvTheaterBridge.snapshot.value
-                ?.takeIf { it.active }
-                ?.telemetry,
+            theaterAudioTelemetry = resolveTheaterTelemetry(),
         )
+    }
+
+    private fun resolveTheaterTelemetry(): TheaterAudioTelemetry? {
+        val snapshot = SplitAvTheaterBridge.snapshot.value
+        if (snapshot != null && snapshot.phase != dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.IDLE) {
+            lastTheaterTelemetry = snapshot.telemetry
+            return snapshot.telemetry
+        }
+        return lastTheaterTelemetry
     }
 
     /**

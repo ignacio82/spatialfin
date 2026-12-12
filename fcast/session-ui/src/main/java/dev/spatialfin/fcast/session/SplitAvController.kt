@@ -1,6 +1,7 @@
 package dev.spatialfin.fcast.session
 
 import dev.jdtech.jellyfin.cast.CastProtocol
+import dev.jdtech.jellyfin.cast.adapter.sendspinavr.SendspinAvrHttpClient
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.SendspinAvrTransport
 import dev.jdtech.jellyfin.fcast.protocol.PlayMessage
 import dev.jdtech.jellyfin.fcast.sender.FCastCastingController
@@ -65,6 +66,8 @@ class SplitAvController @Inject constructor(
 
     private val fcastEngine = FCastSplitAvEngine(castingController, rememberedReceiversStore)
 
+    private val sendspinHttpClient = SendspinAvrHttpClient(sendspinOkHttpClient)
+
     private val sendspinEngine = SendspinAvrSplitAvEngine(
         transportFactory = { config ->
             val allowedHost = runCatching { URI(config.streamUrl).host }.getOrNull()
@@ -73,9 +76,16 @@ class SplitAvController @Inject constructor(
                 allowedJellyfinHost = allowedHost,
             )
         },
+        httpClient = sendspinHttpClient,
         onAuthInvalid = { serverId -> theaterAvrTokenStore.removeToken(serverId) },
         onLcrScreenLockChanged = { enabled ->
             appPreferences.setValue(appPreferences.xrTheaterLcrScreenLock, enabled)
+        },
+        onClientDisplayOffsetChanged = { offsetMs ->
+            appPreferences.setValue(
+                appPreferences.theaterClientDisplayOffsetMs,
+                offsetMs.coerceIn(-300, 300),
+            )
         },
     )
 
@@ -158,6 +168,9 @@ class SplitAvController @Inject constructor(
     fun setAvailableTheaterRooms(rooms: List<TheaterRoomSummaryContract>) {
         _availableTheaterRooms.value = rooms
     }
+
+    fun hasRecoverableTheaterSession(): Boolean =
+        _activeProtocol.value == CastProtocol.SendspinAvr && sendspinEngine.hasRecoverableSession()
 
     fun emitTheaterToast(message: String?) {
         _ephemeralToast.value = message

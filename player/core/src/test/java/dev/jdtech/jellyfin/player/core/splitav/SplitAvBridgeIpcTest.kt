@@ -337,4 +337,144 @@ class SplitAvBridgeIpcTest {
             TheaterHudHelpers.formatVolumeControlLabel("software", 0.5, true),
         )
     }
+
+    @Test
+    fun `TheaterSessionPhase round-trips and derives active state and fault copy`() {
+        val recovering = TheaterSessionSnapshot(
+            phase = TheaterSessionPhase.RECOVERING,
+            recoveryAttempt = 2,
+            recoveryRemainingSeconds = 9,
+            canRetryRoom = true,
+            serverName = "Living Room",
+            telemetry = TheaterAudioTelemetry(
+                pipelineHealth = "recovering",
+                lastFaultStage = "ingest",
+                lastFaultCode = "http_timeout",
+                httpRetries = 2,
+                decodeSkips = 1,
+                alsaXruns = 3,
+                alsaReopens = 1,
+            ),
+        )
+        val decoded = TheaterSessionSnapshot.fromJsonString(recovering.toJsonString())
+        assertEquals(TheaterSessionPhase.RECOVERING, decoded.phase)
+        assertTrue(decoded.active)
+        assertEquals(2, decoded.recoveryAttempt)
+        assertEquals(9, decoded.recoveryRemainingSeconds)
+        assertTrue(decoded.canRetryRoom)
+        assertEquals("recovering", decoded.telemetry.pipelineHealth)
+        assertEquals("http_timeout", decoded.telemetry.lastFaultCode)
+        assertEquals(2, decoded.telemetry.httpRetries)
+        assertEquals(1, decoded.telemetry.alsaReopens)
+
+        val prompt = TheaterSessionSnapshot(phase = TheaterSessionPhase.RECOVERY_PROMPT, canRetryRoom = true)
+        val decodedPrompt = TheaterSessionSnapshot.fromJsonString(prompt.toJsonString())
+        assertEquals(TheaterSessionPhase.RECOVERY_PROMPT, decodedPrompt.phase)
+        assertEquals(false, decodedPrompt.active)
+
+        val faultMsg = TheaterHudHelpers.formatFaultMessage(
+            stage = "ingest",
+            code = "http_timeout",
+            roomName = "Living Room",
+            deviceLabel = "Tablet",
+        )
+        assertTrue(faultMsg.contains("Living Room"))
+        assertEquals("Retry Now", TheaterHudHelpers.retryButtonLabel(TheaterSessionPhase.RECOVERING, "Living Room"))
+        assertEquals("Retry Living Room", TheaterHudHelpers.retryButtonLabel(TheaterSessionPhase.RECOVERY_PROMPT, "Living Room"))
+        assertEquals("Switch to Tablet Audio", TheaterHudHelpers.switchToLocalAudioLabel("Tablet"))
+    }
+
+    @Test
+    fun `Phase 2 sync delay snapshot fields and client events round-trip cleanly`() {
+        val snap = TheaterSessionSnapshot(
+            active = true,
+            phase = TheaterSessionPhase.PLAYING,
+            clientDisplayOffsetMs = 35,
+            perCodecDelaysSupported = true,
+            liveAutoSyncSupported = true,
+            telemetry = TheaterAudioTelemetry(
+                effectiveHwDelayUs = 145_000L,
+                hwDelaySource = "learned",
+                delayKey = "local-hdmi-0:bitstream:truehd",
+                actualPrerollUs = 80_000L,
+                maxAirFlightUs = 8_000L,
+                totalLeadUs = 283_000L,
+            ),
+        )
+        val decoded = TheaterSessionSnapshot.fromJsonString(snap.toJsonString())
+        assertEquals(snap, decoded)
+
+        val events = listOf(
+            TheaterClientEvent.AdjustTheaterSyncDelay(delayUs = 165_000L, persist = true, source = "manual", confidence = 0.92),
+            TheaterClientEvent.ResetTheaterSyncDelays(key = "local-hdmi-0:bitstream:truehd"),
+            TheaterClientEvent.ResetTheaterSyncDelays(key = null),
+            TheaterClientEvent.SetClientDisplayOffset(offsetMs = -40),
+        )
+        events.forEach { ev ->
+            assertEquals(ev, TheaterClientEvent.fromJsonString(ev.toJsonString()))
+        }
+    }
+
+    @Test
+    fun `Phase 3 Auto-Sync IPC messages enforce 128 KiB cap and round-trip events`() {
+        val handled = mutableListOf<Message>()
+        val clientMessenger = Messenger(
+            Handler(Looper.getMainLooper()) { msg ->
+                handled += Message.obtain(msg)
+                true
+            },
+        )
+        val proxy = ProxyVideoMaster()
+        proxy.attachClient(clientMessenger)
+
+        proxy.sendAutoSyncPrepared(
+            AutoSyncPreparedReply(
+                syncAttemptId = "sync-ipc-1",
+                thetaUs = 123_456L,
+                clockUncertaintyUs = 1_500L,
+                barrierSeq = 5L,
+                armedAtBoottimeUs = 9_000_000L,
+            ),
+        )
+        proxy.sendAutoSyncReference(
+            AutoSyncReferenceReply(
+                syncAttemptId = "sync-ipc-1",
+                pcm8kLeI16Bytes = ByteArray(1_024) { 7 },
+                refStartAvrUs = 10_000_000L,
+                sampleRateHz = 8_000,
+                barrierSeq = 5L,
+                driftEditEpoch = 2L,
+                appliedHwDelayUs = 145_000L,
+                airFlightUs = 8_000L,
+                outputMode = "hdmi_bitstream",
+                codecFamily = "truehd",
+            ),
+        )
+        // Oversized > 128 KiB reference must be converted to explicit payload_too_large error (never crash Binder)
+        proxy.sendAutoSyncReference(
+            AutoSyncReferenceReply(
+                syncAttemptId = "sync-ipc-big",
+                pcm8kLeI16Bytes = ByteArray(SplitAvBridgeIpcMessage.MAX_AUTO_SYNC_REFERENCE_IPC_BYTES + 1),
+            ),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(3, handled.size)
+        assertEquals(SplitAvBridgeIpcMessage.MSG_AUTO_SYNC_PREPARED, handled[0].what)
+        assertEquals(123_456L, handled[0].data.getLong(SplitAvBridgeIpcMessage.KEY_THETA_US))
+        assertEquals(SplitAvBridgeIpcMessage.MSG_AUTO_SYNC_REFERENCE, handled[1].what)
+        assertEquals(1_024, handled[1].data.getByteArray(SplitAvBridgeIpcMessage.KEY_REF_PCM_BYTES)?.size)
+        assertEquals(SplitAvBridgeIpcMessage.MSG_AUTO_SYNC_REFERENCE, handled[2].what)
+        assertEquals("payload_too_large", handled[2].data.getString(SplitAvBridgeIpcMessage.KEY_ERROR_CODE))
+
+        val phase3Events = listOf(
+            TheaterClientEvent.AutoSyncStartRequested("sync-1", 15_000),
+            TheaterClientEvent.AutoSyncReferenceRequested("sync-1", 10_000_000L, 14_500_000L, 3L),
+            TheaterClientEvent.AutoSyncStatusUpdate(TheaterAutoSyncStatus(TheaterAutoSyncState.CAPTURING, "Listening…", false)),
+            TheaterClientEvent.UndoAutoSyncRequested,
+        )
+        phase3Events.forEach { ev ->
+            assertEquals(ev, TheaterClientEvent.fromJsonString(ev.toJsonString()))
+        }
+    }
 }

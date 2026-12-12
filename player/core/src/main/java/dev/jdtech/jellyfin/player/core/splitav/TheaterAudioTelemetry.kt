@@ -24,6 +24,19 @@ data class TheaterAudioTelemetry(
     val bitstreamCodec: String? = null,
     val volumeControl: String = "software",
     val hdmiRouteReason: String? = null,
+    val pipelineHealth: String? = null,
+    val lastFaultStage: String? = null,
+    val lastFaultCode: String? = null,
+    val httpRetries: Long = 0L,
+    val decodeSkips: Long = 0L,
+    val alsaXruns: Long = 0L,
+    val alsaReopens: Long = 0L,
+    val effectiveHwDelayUs: Long? = null,
+    val hwDelaySource: String? = null,
+    val delayKey: String? = null,
+    val actualPrerollUs: Long = 0L,
+    val maxAirFlightUs: Long = 0L,
+    val totalLeadUs: Long = 0L,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("session_id", sessionId ?: JSONObject.NULL)
@@ -44,6 +57,19 @@ data class TheaterAudioTelemetry(
         put("bitstream_codec", bitstreamCodec ?: JSONObject.NULL)
         put("volume_control", volumeControl)
         put("hdmi_route_reason", hdmiRouteReason ?: JSONObject.NULL)
+        put("pipeline_health", pipelineHealth ?: JSONObject.NULL)
+        put("last_fault_stage", lastFaultStage ?: JSONObject.NULL)
+        put("last_fault_code", lastFaultCode ?: JSONObject.NULL)
+        put("http_retries", httpRetries)
+        put("decode_skips", decodeSkips)
+        put("alsa_xruns", alsaXruns)
+        put("alsa_reopens", alsaReopens)
+        put("effective_hw_delay_us", effectiveHwDelayUs ?: JSONObject.NULL)
+        put("hw_delay_source", hwDelaySource ?: JSONObject.NULL)
+        put("delay_key", delayKey ?: JSONObject.NULL)
+        put("actual_preroll_us", actualPrerollUs)
+        put("max_air_flight_us", maxAirFlightUs)
+        put("total_lead_us", totalLeadUs)
     }
 
     companion object {
@@ -66,6 +92,19 @@ data class TheaterAudioTelemetry(
             bitstreamCodec = obj.optNullableString("bitstream_codec"),
             volumeControl = obj.optString("volume_control", "software").ifBlank { "software" },
             hdmiRouteReason = obj.optNullableString("hdmi_route_reason"),
+            pipelineHealth = obj.optNullableString("pipeline_health"),
+            lastFaultStage = obj.optNullableString("last_fault_stage"),
+            lastFaultCode = obj.optNullableString("last_fault_code"),
+            httpRetries = obj.optLong("http_retries", 0L),
+            decodeSkips = obj.optLong("decode_skips", 0L),
+            alsaXruns = obj.optLong("alsa_xruns", 0L),
+            alsaReopens = obj.optLong("alsa_reopens", 0L),
+            effectiveHwDelayUs = obj.optNullableLong("effective_hw_delay_us"),
+            hwDelaySource = obj.optNullableString("hw_delay_source"),
+            delayKey = obj.optNullableString("delay_key"),
+            actualPrerollUs = obj.optLong("actual_preroll_us", 0L),
+            maxAirFlightUs = obj.optLong("max_air_flight_us", 0L),
+            totalLeadUs = obj.optLong("total_lead_us", 0L),
         )
     }
 }

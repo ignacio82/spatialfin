@@ -453,4 +453,97 @@ class SendspinAvrHttpClientTest {
         assertEquals("/api/v1/outputs/noise/provision", provReq.target)
         assertEquals("room-family", provReq.headers["X-Avr-Room-Id"])
     }
+
+    @Test
+    fun `deleteSyncDelays supports room-wide clear and single-key removal`() = runBlocking {
+        server.enqueue(MockResponse(code = 200, body = """{"deleted_count":2}"""))
+        val clearAll = client.deleteSyncDelays(
+            endpoint = endpoint().copy(roomId = "living-room"),
+            bearerToken = "tok-valid",
+            roomId = "living-room",
+            key = null,
+        )
+        assertTrue(clearAll is SendspinAvrHttpClient.HttpResult.Success)
+        assertEquals(2, (clearAll as SendspinAvrHttpClient.HttpResult.Success).value.deletedCount)
+        val req1 = server.takeRequest()
+        assertEquals("DELETE", req1.method)
+        assertEquals("/api/v1/room/sync-delays?room_id=living-room", req1.target)
+        assertEquals("Bearer tok-valid", req1.headers["Authorization"])
+
+        server.enqueue(MockResponse(code = 200, body = """{"deleted_count":1}"""))
+        val deleteOne = client.deleteSyncDelays(
+            endpoint = endpoint(),
+            bearerToken = "tok-valid",
+            roomId = "living-room",
+            key = "local-hdmi-0:bitstream:truehd",
+        )
+        assertTrue(deleteOne is SendspinAvrHttpClient.HttpResult.Success)
+        assertEquals(1, (deleteOne as SendspinAvrHttpClient.HttpResult.Success).value.deletedCount)
+        val req2 = server.takeRequest()
+        assertEquals("DELETE", req2.method)
+        assertEquals("/api/v1/room/sync-delays?room_id=living-room&key=local-hdmi-0%3Abitstream%3Atruehd", req2.target)
+    }
+
+    @Test
+    fun `fetchSyncReference parses timing headers and surfaces 403 409 429 504 errors`() = runBlocking {
+        val pcmBytes = byteArrayOf(0x01, 0x00, 0xFE.toByte(), 0xFF.toByte()) // [1, -2] LE i16
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .headers(
+                    headersOf(
+                        "Content-Type", "application/octet-stream",
+                        "X-Ref-Start-Avr-Us", "10500000",
+                        "X-Ref-Sample-Rate-Hz", "8000",
+                        "X-Barrier-Seq", "4",
+                        "X-Drift-Edit-Epoch", "2",
+                        "X-Applied-Hw-Delay-Us", "145000",
+                        "X-Air-Flight-Us", "8000",
+                        "X-Output-Mode", "hdmi_bitstream",
+                        "X-Codec-Family", "truehd",
+                    ),
+                )
+                .body(okio.Buffer().write(pcmBytes))
+                .build(),
+        )
+        val ok = client.fetchSyncReference(
+            endpoint = endpoint(),
+            bearerToken = "tok-owner",
+            sessionId = "sess-42",
+            windowStartAvrUs = 10_000_000L,
+            windowEndAvrUs = 14_500_000L,
+            barrierSeq = 4L,
+        )
+        assertTrue(ok is SendspinAvrHttpClient.HttpResult.Success)
+        val slice = (ok as SendspinAvrHttpClient.HttpResult.Success).value
+        assertEquals(10_500_000L, slice.refStartAvrUs)
+        assertEquals(8_000, slice.sampleRateHz)
+        assertEquals(4L, slice.barrierSeq)
+        assertEquals(2L, slice.driftEditEpoch)
+        assertEquals(145_000L, slice.appliedHwDelayUs)
+        assertEquals(8_000L, slice.airFlightUs)
+        assertEquals("hdmi_bitstream", slice.outputMode)
+        assertEquals("truehd", slice.codecFamily)
+        val decoded = slice.decodeSamples()
+        assertEquals(2, decoded.size)
+        assertEquals(1.toShort(), decoded[0])
+        assertEquals((-2).toShort(), decoded[1])
+
+        for ((status, code) in listOf(
+            403 to "sync_not_owner",
+            409 to "sync_discontinuity",
+            429 to "sync_busy",
+            504 to "sync_decode_timeout",
+        )) {
+            server.enqueue(
+                MockResponse(
+                    code = status,
+                    body = """{"error_code":"$code","message":"err $code","retryable":false}""",
+                ),
+            )
+            val errRes = client.fetchSyncReference(endpoint(), "tok", "sess-42", 0L, 3_000_000L, 4L)
+            assertTrue(errRes is SendspinAvrHttpClient.HttpResult.Error)
+            assertEquals(code, (errRes as SendspinAvrHttpClient.HttpResult.Error).errorCode)
+        }
+    }
 }

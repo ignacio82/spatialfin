@@ -61,8 +61,109 @@ data class TheaterRoomSummaryContract(
     }
 }
 
+enum class TheaterSessionPhase(val wireName: String) {
+    IDLE("idle"),
+    CONNECTING("connecting"),
+    PLAYING("playing"),
+    RECOVERING("recovering"),
+    RECOVERY_PROMPT("recovery_prompt"),
+    FOLDED_BACK_LOCAL("folded_back_local"),
+    ;
+
+    val isActiveSession: Boolean
+        get() = this == CONNECTING || this == PLAYING || this == RECOVERING
+
+    companion object {
+        fun fromWireName(raw: String?, fallbackActive: Boolean = false): TheaterSessionPhase {
+            if (raw != null) {
+                entries.firstOrNull { it.wireName == raw }?.let { return it }
+            }
+            return if (fallbackActive) PLAYING else IDLE
+        }
+    }
+}
+
+enum class TheaterAutoSyncState(val wireName: String) {
+    IDLE("idle"),
+    PREPARING("preparing"),
+    CAPTURING("capturing"),
+    CORRELATING("correlating"),
+    APPLYING("applying"),
+    SUCCEEDED("succeeded"),
+    FAILED("failed"),
+    ;
+
+    val isInProgress: Boolean
+        get() = this == PREPARING || this == CAPTURING || this == CORRELATING || this == APPLYING
+
+    companion object {
+        fun fromWireName(raw: String?): TheaterAutoSyncState =
+            entries.firstOrNull { it.wireName == raw } ?: IDLE
+    }
+}
+
+data class TheaterAutoSyncStatus(
+    val state: TheaterAutoSyncState = TheaterAutoSyncState.IDLE,
+    val message: String? = null,
+    val canUndo: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("state", state.wireName)
+        put("message", message ?: JSONObject.NULL)
+        put("can_undo", canUndo)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): TheaterAutoSyncStatus = TheaterAutoSyncStatus(
+            state = TheaterAutoSyncState.fromWireName(obj.optNullableString("state")),
+            message = obj.optNullableString("message"),
+            canUndo = obj.optBoolean("can_undo", false),
+        )
+    }
+}
+
+data class AutoSyncPreparedReply(
+    val syncAttemptId: String,
+    val thetaUs: Long = 0L,
+    val clockUncertaintyUs: Long = Long.MAX_VALUE,
+    val barrierSeq: Long = 0L,
+    val armedAtBoottimeUs: Long = 0L,
+    val errorCode: String? = null,
+    val errorMessage: String? = null,
+)
+
+data class AutoSyncReferenceReply(
+    val syncAttemptId: String,
+    val pcm8kLeI16Bytes: ByteArray = ByteArray(0),
+    val refStartAvrUs: Long = 0L,
+    val sampleRateHz: Int = 8_000,
+    val barrierSeq: Long = 0L,
+    val driftEditEpoch: Long = 0L,
+    val appliedHwDelayUs: Long = 0L,
+    val airFlightUs: Long = 0L,
+    val outputMode: String = "lpcm",
+    val codecFamily: String = "lpcm",
+    val errorCode: String? = null,
+    val errorMessage: String? = null,
+) {
+    fun decodeSamples(): ShortArray {
+        val count = pcm8kLeI16Bytes.size / 2
+        val out = ShortArray(count)
+        for (i in 0 until count) {
+            val lo = pcm8kLeI16Bytes[i * 2].toInt() and 0xFF
+            val hi = pcm8kLeI16Bytes[i * 2 + 1].toInt()
+            out[i] = ((hi shl 8) or lo).toShort()
+        }
+        return out
+    }
+}
+
 data class TheaterSessionSnapshot(
     val active: Boolean = false,
+    val phase: TheaterSessionPhase = if (active) TheaterSessionPhase.PLAYING else TheaterSessionPhase.IDLE,
+    val recoveryAttempt: Int = 0,
+    val recoveryRemainingSeconds: Int? = null,
+    val canRetryRoom: Boolean = false,
     val serverId: String? = null,
     val serverName: String? = null,
     val sessionId: String? = null,
@@ -81,9 +182,17 @@ data class TheaterSessionSnapshot(
     val telemetry: TheaterAudioTelemetry = TheaterAudioTelemetry(),
     val banner: TheaterHudBanner? = null,
     val lastToast: String? = null,
+    val clientDisplayOffsetMs: Int = 0,
+    val perCodecDelaysSupported: Boolean = false,
+    val liveAutoSyncSupported: Boolean = false,
+    val autoSync: TheaterAutoSyncStatus = TheaterAutoSyncStatus(),
 ) {
     fun toJsonString(): String = JSONObject().apply {
-        put("active", active)
+        put("active", phase.isActiveSession)
+        put("phase", phase.wireName)
+        put("recovery_attempt", recoveryAttempt)
+        put("recovery_remaining_seconds", recoveryRemainingSeconds ?: JSONObject.NULL)
+        put("can_retry_room", canRetryRoom)
         put("server_id", serverId ?: JSONObject.NULL)
         put("server_name", serverName ?: JSONObject.NULL)
         put("session_id", sessionId ?: JSONObject.NULL)
@@ -112,6 +221,10 @@ data class TheaterSessionSnapshot(
         put("telemetry", telemetry.toJson())
         put("banner", banner?.toJson() ?: JSONObject.NULL)
         put("last_toast", lastToast ?: JSONObject.NULL)
+        put("client_display_offset_ms", clientDisplayOffsetMs)
+        put("per_codec_delays_supported", perCodecDelaysSupported)
+        put("live_auto_sync_supported", liveAutoSyncSupported)
+        put("auto_sync", autoSync.toJson())
     }.toString()
 
     companion object {
@@ -143,8 +256,23 @@ data class TheaterSessionSnapshot(
             } else {
                 obj.optJSONObject("banner")?.let(TheaterHudBanner::fromJson)
             }
+            val rawActive = obj.optBoolean("active", false)
+            val phase = TheaterSessionPhase.fromWireName(
+                raw = obj.optNullableString("phase"),
+                fallbackActive = rawActive,
+            )
+            val autoSync = if (!obj.has("auto_sync") || obj.isNull("auto_sync")) {
+                TheaterAutoSyncStatus()
+            } else {
+                obj.optJSONObject("auto_sync")?.let(TheaterAutoSyncStatus::fromJson)
+                    ?: TheaterAutoSyncStatus()
+            }
             return TheaterSessionSnapshot(
-                active = obj.optBoolean("active", false),
+                active = phase.isActiveSession,
+                phase = phase,
+                recoveryAttempt = obj.optInt("recovery_attempt", 0),
+                recoveryRemainingSeconds = obj.optNullableInt("recovery_remaining_seconds"),
+                canRetryRoom = obj.optBoolean("can_retry_room", false),
                 serverId = obj.optNullableString("server_id"),
                 serverName = obj.optNullableString("server_name"),
                 sessionId = obj.optNullableString("session_id"),
@@ -163,6 +291,10 @@ data class TheaterSessionSnapshot(
                 telemetry = telemetry,
                 banner = banner,
                 lastToast = obj.optNullableString("last_toast"),
+                clientDisplayOffsetMs = obj.optInt("client_display_offset_ms", 0),
+                perCodecDelaysSupported = obj.optBoolean("per_codec_delays_supported", false),
+                liveAutoSyncSupported = obj.optBoolean("live_auto_sync_supported", false),
+                autoSync = autoSync,
             )
         }
     }
@@ -188,6 +320,47 @@ sealed interface TheaterClientEvent {
     data class SwitchRoom(val receiverId: String) : TheaterClientEvent
     data object ReconnectRequested : TheaterClientEvent
     data object FoldBackRequested : TheaterClientEvent
+    data class AdjustTheaterSyncDelay(
+        val delayUs: Long,
+        val persist: Boolean,
+        val source: String = "manual",
+        val confidence: Double? = null,
+    ) : TheaterClientEvent
+    data class ResetTheaterSyncDelays(val key: String? = null) : TheaterClientEvent
+    data class SetClientDisplayOffset(val offsetMs: Int) : TheaterClientEvent
+    data class AutoSyncStartRequested(
+        val syncAttemptId: String,
+        val durationMs: Int = 15_000,
+    ) : TheaterClientEvent
+    data class AutoSyncReferenceRequested(
+        val syncAttemptId: String,
+        val windowStartAvrUs: Long,
+        val windowEndAvrUs: Long,
+        val barrierSeq: Long,
+    ) : TheaterClientEvent
+    data class AutoSyncResult(
+        val syncAttemptId: String,
+        val accepted: Boolean,
+        val withinDeadband: Boolean,
+        val rejectReason: String?,
+        val measuredLagUs: Long,
+        val recommendedHwDelayUs: Long,
+        val appliedHwDelayUs: Long,
+        val clockUncertaintyUs: Long,
+        val refRmsDbfs: Double,
+        val micRmsDbfs: Double,
+        val psr: Double,
+        val subwindowSpreadUs: Long,
+        val confidence: Double,
+        val micSource: String,
+        val routedDeviceType: Int,
+        val outputMode: String,
+        val codecFamily: String,
+    ) : TheaterClientEvent
+    data class AutoSyncStatusUpdate(
+        val status: TheaterAutoSyncStatus,
+    ) : TheaterClientEvent
+    data object UndoAutoSyncRequested : TheaterClientEvent
 
     fun toJsonString(): String = JSONObject().apply {
         when (this@TheaterClientEvent) {
@@ -247,6 +420,58 @@ sealed interface TheaterClientEvent {
             }
             ReconnectRequested -> put("type", TYPE_RECONNECT_REQUESTED)
             FoldBackRequested -> put("type", TYPE_FOLD_BACK_REQUESTED)
+            is AdjustTheaterSyncDelay -> {
+                put("type", TYPE_ADJUST_THEATER_SYNC_DELAY)
+                put("delay_us", delayUs)
+                put("persist", persist)
+                put("source", source)
+                put("confidence", confidence ?: JSONObject.NULL)
+            }
+            is ResetTheaterSyncDelays -> {
+                put("type", TYPE_RESET_THEATER_SYNC_DELAYS)
+                put("key", key ?: JSONObject.NULL)
+            }
+            is SetClientDisplayOffset -> {
+                put("type", TYPE_SET_CLIENT_DISPLAY_OFFSET)
+                put("offset_ms", offsetMs)
+            }
+            is AutoSyncStartRequested -> {
+                put("type", TYPE_AUTO_SYNC_START_REQUESTED)
+                put("sync_attempt_id", syncAttemptId)
+                put("duration_ms", durationMs)
+            }
+            is AutoSyncReferenceRequested -> {
+                put("type", TYPE_AUTO_SYNC_REFERENCE_REQUESTED)
+                put("sync_attempt_id", syncAttemptId)
+                put("window_start_avr_us", windowStartAvrUs)
+                put("window_end_avr_us", windowEndAvrUs)
+                put("barrier_seq", barrierSeq)
+            }
+            is AutoSyncResult -> {
+                put("type", TYPE_AUTO_SYNC_RESULT)
+                put("sync_attempt_id", syncAttemptId)
+                put("accepted", accepted)
+                put("within_deadband", withinDeadband)
+                put("reject_reason", rejectReason ?: JSONObject.NULL)
+                put("measured_lag_us", measuredLagUs)
+                put("recommended_hw_delay_us", recommendedHwDelayUs)
+                put("applied_hw_delay_us", appliedHwDelayUs)
+                put("clock_uncertainty_us", clockUncertaintyUs)
+                put("ref_rms_dbfs", refRmsDbfs)
+                put("mic_rms_dbfs", micRmsDbfs)
+                put("psr", psr)
+                put("subwindow_spread_us", subwindowSpreadUs)
+                put("confidence", confidence)
+                put("mic_source", micSource)
+                put("routed_device_type", routedDeviceType)
+                put("output_mode", outputMode)
+                put("codec_family", codecFamily)
+            }
+            is AutoSyncStatusUpdate -> {
+                put("type", TYPE_AUTO_SYNC_STATUS_UPDATE)
+                put("status", status.toJson())
+            }
+            UndoAutoSyncRequested -> put("type", TYPE_UNDO_AUTO_SYNC_REQUESTED)
         }
     }.toString()
 
@@ -267,6 +492,14 @@ sealed interface TheaterClientEvent {
         private const val TYPE_SWITCH_ROOM = "switch_room"
         private const val TYPE_RECONNECT_REQUESTED = "reconnect_requested"
         private const val TYPE_FOLD_BACK_REQUESTED = "fold_back_requested"
+        private const val TYPE_ADJUST_THEATER_SYNC_DELAY = "adjust_theater_sync_delay"
+        private const val TYPE_RESET_THEATER_SYNC_DELAYS = "reset_theater_sync_delays"
+        private const val TYPE_SET_CLIENT_DISPLAY_OFFSET = "set_client_display_offset"
+        private const val TYPE_AUTO_SYNC_START_REQUESTED = "auto_sync_start_requested"
+        private const val TYPE_AUTO_SYNC_REFERENCE_REQUESTED = "auto_sync_reference_requested"
+        private const val TYPE_AUTO_SYNC_RESULT = "auto_sync_result"
+        private const val TYPE_AUTO_SYNC_STATUS_UPDATE = "auto_sync_status_update"
+        private const val TYPE_UNDO_AUTO_SYNC_REQUESTED = "undo_auto_sync_requested"
 
         fun fromJsonString(raw: String): TheaterClientEvent {
             val obj = JSONObject(raw)
@@ -307,6 +540,56 @@ sealed interface TheaterClientEvent {
                 )
                 TYPE_RECONNECT_REQUESTED -> ReconnectRequested
                 TYPE_FOLD_BACK_REQUESTED -> FoldBackRequested
+                TYPE_ADJUST_THEATER_SYNC_DELAY -> AdjustTheaterSyncDelay(
+                    delayUs = obj.getLong("delay_us"),
+                    persist = obj.optBoolean("persist", false),
+                    source = obj.optString("source", "manual").ifBlank { "manual" },
+                    confidence = if (!obj.has("confidence") || obj.isNull("confidence")) {
+                        null
+                    } else {
+                        obj.optDouble("confidence").takeUnless { it.isNaN() }
+                    },
+                )
+                TYPE_RESET_THEATER_SYNC_DELAYS -> ResetTheaterSyncDelays(
+                    key = obj.optNullableString("key"),
+                )
+                TYPE_SET_CLIENT_DISPLAY_OFFSET -> SetClientDisplayOffset(
+                    offsetMs = obj.getInt("offset_ms"),
+                )
+                TYPE_AUTO_SYNC_START_REQUESTED -> AutoSyncStartRequested(
+                    syncAttemptId = obj.getString("sync_attempt_id"),
+                    durationMs = obj.optInt("duration_ms", 15_000),
+                )
+                TYPE_AUTO_SYNC_REFERENCE_REQUESTED -> AutoSyncReferenceRequested(
+                    syncAttemptId = obj.getString("sync_attempt_id"),
+                    windowStartAvrUs = obj.getLong("window_start_avr_us"),
+                    windowEndAvrUs = obj.getLong("window_end_avr_us"),
+                    barrierSeq = obj.getLong("barrier_seq"),
+                )
+                TYPE_AUTO_SYNC_RESULT -> AutoSyncResult(
+                    syncAttemptId = obj.getString("sync_attempt_id"),
+                    accepted = obj.optBoolean("accepted", false),
+                    withinDeadband = obj.optBoolean("within_deadband", false),
+                    rejectReason = obj.optNullableString("reject_reason"),
+                    measuredLagUs = obj.optLong("measured_lag_us", 0L),
+                    recommendedHwDelayUs = obj.optLong("recommended_hw_delay_us", 0L),
+                    appliedHwDelayUs = obj.optLong("applied_hw_delay_us", 0L),
+                    clockUncertaintyUs = obj.optLong("clock_uncertainty_us", 0L),
+                    refRmsDbfs = obj.optDouble("ref_rms_dbfs", -96.0),
+                    micRmsDbfs = obj.optDouble("mic_rms_dbfs", -96.0),
+                    psr = obj.optDouble("psr", 0.0),
+                    subwindowSpreadUs = obj.optLong("subwindow_spread_us", 0L),
+                    confidence = obj.optDouble("confidence", 0.0),
+                    micSource = obj.optString("mic_source", "MIC"),
+                    routedDeviceType = obj.optInt("routed_device_type", -1),
+                    outputMode = obj.optString("output_mode", "lpcm"),
+                    codecFamily = obj.optString("codec_family", "lpcm"),
+                )
+                TYPE_AUTO_SYNC_STATUS_UPDATE -> AutoSyncStatusUpdate(
+                    status = obj.optJSONObject("status")?.let(TheaterAutoSyncStatus::fromJson)
+                        ?: TheaterAutoSyncStatus(),
+                )
+                TYPE_UNDO_AUTO_SYNC_REQUESTED -> UndoAutoSyncRequested
                 else -> throw IllegalArgumentException("Unknown TheaterClientEvent type: $type")
             }
         }
@@ -372,6 +655,59 @@ object TheaterHudHelpers {
         "cec" -> "HDMI-CEC Volume"
         else -> if (muted) "Muted" else "Vol ${(masterVolume * 100).toInt()}%"
     }
+
+    /**
+     * Maps server fault `(stage, code)` pairs onto user-facing recovery copy per Phase 1 §1.4.
+     */
+    fun formatFaultMessage(
+        stage: String?,
+        code: String?,
+        roomName: String,
+        deviceLabel: String = "Device",
+    ): String {
+        val room = roomName.ifBlank { "Theater Room" }
+        val normalizedCode = code?.lowercase().orEmpty()
+        val normalizedStage = stage?.lowercase().orEmpty()
+        return when (normalizedCode) {
+            "http_timeout", "http_reset", "http_5xx", "http_truncated" ->
+                "Connection to media server interrupted — reconnecting to $room…"
+            "http_auth", "http_not_found", "ssrf_rejected" ->
+                "Media stream unavailable for $room. Switch to $deviceLabel Audio or retry."
+            "decode_error", "codec_unsupported", "fatal_decode_error" ->
+                "$room could not decode this audio track. Switch to $deviceLabel Audio."
+            "alsa_xrun", "alsa_io", "alsa_stalled" ->
+                "HDMI audio output stalled on $room — reconnecting…"
+            "hdmi_unplugged", "alsa_open_failed" ->
+                "HDMI output unavailable on $room. Check soundbar power or switch to $deviceLabel Audio."
+            "critical_speaker_offline", "speaker_offline_critical" ->
+                "Front speaker offline in $room — waiting to reconnect…"
+            "taken_over" ->
+                "$room is now playing from another device."
+            "ws_disconnected", "disconnected" ->
+                "Lost connection to $room — reconnecting…"
+            else -> when (normalizedStage) {
+                "ingest" -> "Connection to media server interrupted — reconnecting to $room…"
+                "decode" -> "$room could not decode this audio track. Switch to $deviceLabel Audio."
+                "alsa" -> "HDMI audio output stalled on $room — reconnecting…"
+                "speaker" -> "Front speaker offline in $room — waiting to reconnect…"
+                "transport" -> "Lost connection to $room — reconnecting…"
+                else -> "Reconnecting to $room audio…"
+            }
+        }
+    }
+
+    /** Formats the primary retry button label for the active recovery phase. */
+    fun retryButtonLabel(phase: TheaterSessionPhase, roomName: String?): String {
+        val room = roomName?.takeIf { it.isNotBlank() } ?: "Room"
+        return when (phase) {
+            TheaterSessionPhase.RECOVERING -> "Retry Now"
+            else -> "Retry $room"
+        }
+    }
+
+    /** Formats the local fallback button label for the active form factor (`Tablet`/`Phone`/`Headset`/`TV`). */
+    fun switchToLocalAudioLabel(deviceLabel: String): String =
+        "Switch to ${deviceLabel.ifBlank { "Device" }} Audio"
 }
 
 /**
@@ -388,11 +724,31 @@ object SplitAvTheaterBridge {
     )
     val clientEvents: SharedFlow<TheaterClientEvent> = _clientEvents.asSharedFlow()
 
+    private val _autoSyncPrepared = MutableSharedFlow<AutoSyncPreparedReply>(
+        replay = 0,
+        extraBufferCapacity = 8,
+    )
+    val autoSyncPrepared: SharedFlow<AutoSyncPreparedReply> = _autoSyncPrepared.asSharedFlow()
+
+    private val _autoSyncReference = MutableSharedFlow<AutoSyncReferenceReply>(
+        replay = 0,
+        extraBufferCapacity = 4,
+    )
+    val autoSyncReference: SharedFlow<AutoSyncReferenceReply> = _autoSyncReference.asSharedFlow()
+
     @Volatile
     private var outboundEventForwarder: ((TheaterClientEvent) -> Unit)? = null
 
     fun updateSnapshot(snapshot: TheaterSessionSnapshot?) {
         _snapshot.value = snapshot
+    }
+
+    fun emitAutoSyncPrepared(reply: AutoSyncPreparedReply) {
+        _autoSyncPrepared.tryEmit(reply)
+    }
+
+    fun emitAutoSyncReference(reply: AutoSyncReferenceReply) {
+        _autoSyncReference.tryEmit(reply)
     }
 
     fun setOutboundEventForwarder(forwarder: ((TheaterClientEvent) -> Unit)?) {

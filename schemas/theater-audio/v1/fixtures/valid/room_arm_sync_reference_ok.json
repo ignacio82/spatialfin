@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "type": "rpc.ok",
+  "id": "req-arm-sync-1",
+  "session_id": "sess-theater-01",
+  "ts_us": 1700000000005000,
+  "payload": {
+    "armed_until_avr_us": 125000000,
+    "barrier_seq": 3,
+    "mode": "hdmi_bitstream",
+    "codec_family": "truehd"
+  }
+}

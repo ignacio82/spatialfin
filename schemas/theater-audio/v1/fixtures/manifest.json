@@ -179,6 +179,28 @@
       "expected_error_code": null
     },
     {
+      "path": "valid/playback_audio_interrupted.json",
+      "category": "valid",
+      "transport": "ws",
+      "message_type": "playback.audio_interrupted",
+      "schema_kind": "playback_audio_interrupted",
+      "direction": "server_to_client",
+      "expect_valid": true,
+      "enforced_by": "both",
+      "expected_error_code": null
+    },
+    {
+      "path": "valid/playback_audio_recovered.json",
+      "category": "valid",
+      "transport": "ws",
+      "message_type": "playback.audio_recovered",
+      "schema_kind": "playback_audio_recovered",
+      "direction": "server_to_client",
+      "expect_valid": true,
+      "enforced_by": "both",
+      "expected_error_code": null
+    },
+    {
       "path": "valid/room_set_volume_req.json",
       "category": "valid",
       "transport": "ws",
@@ -558,6 +580,61 @@
       "transport": "http",
       "message_type": null,
       "schema_kind": "local_outputs_discover_ok",
+      "direction": "server_to_client",
+      "expect_valid": true,
+      "enforced_by": "both",
+      "expected_error_code": null
+    },
+    {
+      "path": "valid/room_set_sync_delay_req.json",
+      "category": "valid",
+      "transport": "ws",
+      "message_type": "room.set_sync_delay",
+      "schema_kind": "room_set_sync_delay_req",
+      "direction": "client_to_server",
+      "expect_valid": true,
+      "enforced_by": "both",
+      "expected_error_code": null
+    },
+    {
+      "path": "valid/room_set_sync_delay_ok.json",
+      "category": "valid",
+      "transport": "ws",
+      "message_type": "rpc.ok",
+      "schema_kind": "room_set_sync_delay_ok",
+      "direction": "server_to_client",
+      "expect_valid": true,
+      "enforced_by": "both",
+      "expected_error_code": null
+    },
+    {
+      "path": "valid/sync_delays_delete_ok.json",
+      "category": "valid",
+      "transport": "http",
+      "message_type": null,
+      "schema_kind": "sync_delays_delete_ok",
+      "direction": "server_to_client",
+      "expect_valid": true,
+      "enforced_by": "both",
+      "expected_error_code": null
+    },
+    {
+      "path": "valid/room_arm_sync_reference_req.json",
+      "category": "valid",
+      "transport": "ws",
+      "message_type": "room.arm_sync_reference",
+      "schema_kind": "room_arm_sync_reference_req",
+      "direction": "client_to_server",
+      "expect_valid": true,
+      "enforced_by": "both",
+      "expected_error_code": null
+    },
+    {
+      "path": "valid/room_arm_sync_reference_ok.json",
+      "category": "valid",
+      "transport": "ws",
+      "message_type": "rpc.ok",
+      "schema_kind": "room_arm_sync_reference_ok",
       "direction": "server_to_client",
       "expect_valid": true,
       "enforced_by": "both",

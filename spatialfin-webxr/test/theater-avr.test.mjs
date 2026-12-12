@@ -251,4 +251,93 @@ describe('WebXR Theater Audio (spatialfin-avr) client', () => {
     assert.equal(client.getState().volumeControl, 'software');
     assert.equal(client.getState().fallbackActive, true);
   });
+
+  it('ignores additive Phase 1/2/3 WS events and extra telemetry fields without disconnecting', async () => {
+    fetchHandler = async (req) => {
+      if (req.url.endsWith('/api/v1/pair/claim')) {
+        return new Response(
+          JSON.stringify({ avr_token: 'savr_tok_compat', server_id: 'avr-11223344' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (req.url.endsWith('/api/v1/rooms')) {
+        return new Response(JSON.stringify({ rooms: [] }), { status: 200 });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const client = new theater.TheaterAvrClient();
+    await client.pairWithPin('https://avr.lan:1987', '123456', 'SpatialFin WebXR', 'https:');
+    assert.equal(client.getState().enabled, true);
+
+    // Unknown additive Phase 1 push events must be ignored safely without throwing or clearing session state
+    client.handleIncomingFrame(JSON.stringify({
+      v: 1,
+      type: 'playback.audio_interrupted',
+      session_id: 's1',
+      ts_us: 100,
+      payload: {
+        barrier_seq: 1,
+        stage: 'ingest',
+        code: 'http_timeout',
+        retryable: true,
+        recovering: true,
+        recovery_budget_ms: 4500,
+      },
+    }));
+    client.handleIncomingFrame(JSON.stringify({
+      v: 1,
+      type: 'playback.audio_recovered',
+      session_id: 's1',
+      ts_us: 200,
+      payload: {
+        barrier_seq: 1,
+        stage: 'ingest',
+        elapsed_ms: 620,
+      },
+    }));
+    // Additive Phase 1/2 telemetry fields must parse cleanly without disturbing existing state
+    client.handleIncomingFrame(JSON.stringify({
+      v: 1,
+      type: 'telemetry.session',
+      session_id: 's1',
+      ts_us: 300,
+      payload: {
+        state: 'playing',
+        codec_active: 'truehd',
+        renderer_mode: 'hdmi_bitstream',
+        active_decode_chain: 'truehd-atmos -> iec61937-spdif -> alsa-hdmi',
+        bitstream_codec: 'truehd-atmos',
+        volume_control: 'cec',
+        drift_us: 120,
+        resampler_ppm: 0.0,
+        dsp_group_delay_us: 0,
+        master_volume: 0.8,
+        muted: false,
+        eq_bypass: false,
+        upmix_mode: 'native',
+        ma_zone_state: 'paused_for_cinema',
+        speakers: [],
+        pipeline_health: 'streaming',
+        recovery_counters: { http_retries: 1, decode_skips: 0, alsa_xruns: 0, alsa_reopens: 0 },
+        delay_budget_us: {
+          decode_prime_us: 10000,
+          sendspin_buffer_us: 80000,
+          actual_preroll_us: 80000,
+          dsp_group_delay_us: 0,
+          effective_hw_delay_us: 145000,
+          max_air_flight_us: 8000,
+          launch_margin_us: 40000,
+          total_lead_us: 283000,
+        },
+        hw_delay_source: 'auto_sync',
+        delay_key: 'local-hdmi-0:bitstream:truehd',
+      },
+    }));
+
+    assert.equal(client.getState().enabled, true);
+    assert.equal(client.getState().rendererMode, 'hdmi_bitstream');
+    assert.equal(client.getState().bitstreamCodec, 'truehd-atmos');
+    assert.equal(client.getState().volumeControl, 'cec');
+  });
 });

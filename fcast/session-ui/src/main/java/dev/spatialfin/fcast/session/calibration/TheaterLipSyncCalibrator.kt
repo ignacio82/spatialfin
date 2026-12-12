@@ -10,6 +10,7 @@ import dev.jdtech.jellyfin.cast.adapter.sendspinavr.SendspinAvrHttpClient
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.SendspinAvrTransport
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.TheaterAudioProtocol
 import dev.jdtech.jellyfin.core.audio.VoiceCaptureSuspensionRegistry
+import dev.jdtech.jellyfin.player.core.splitav.CalibrationCapture
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos

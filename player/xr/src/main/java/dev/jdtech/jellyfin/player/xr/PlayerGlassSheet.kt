@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,10 +48,15 @@ internal fun XrGlassSheet(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     width: androidx.compose.ui.unit.Dp = 560.dp,
+    responsive: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     Surface(
-        modifier = modifier.width(width),
+        modifier = if (responsive) {
+            modifier.fillMaxWidth(0.94f).widthIn(max = width)
+        } else {
+            modifier.width(width)
+        },
         shape = RoundedCornerShape(28.dp),
         color = SheetGlass.copy(alpha = 0.97f),
         tonalElevation = 12.dp,

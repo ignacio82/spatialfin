@@ -648,7 +648,9 @@ class BeamPlayerActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val snapshot = SplitAvTheaterBridge.snapshot.value
-        if (snapshot != null && snapshot.active && event.action == android.view.KeyEvent.ACTION_DOWN) {
+        val isRecovering = snapshot?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING ||
+            snapshot?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERY_PROMPT
+        if (snapshot != null && snapshot.active && !isRecovering && event.action == android.view.KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 android.view.KeyEvent.KEYCODE_VOLUME_UP,
                 android.view.KeyEvent.KEYCODE_VOLUME_DOWN,
@@ -952,6 +954,11 @@ class BeamPlayerActivity : AppCompatActivity() {
                                 .build()
                             Timber.i("split-A/V fold-back: re-enabled local audio track")
                         }
+                    }
+                },
+                onSplitAvAudioDisabledChanged = { disabled ->
+                    runOnUiThread {
+                        viewModel.splitAvAudioDisabled = disabled
                     }
                 },
             )
@@ -1476,6 +1483,52 @@ private fun BeamPlayerScreen(
         }
     }
 
+    val beamAutoSyncScope = rememberCoroutineScope()
+    val beamAutoSyncAudioManager = remember(context) {
+        context.getSystemService(android.media.AudioManager::class.java)
+    }
+    val beamAutoSyncController = remember(beamAutoSyncAudioManager, speechSynthesizer) {
+        dev.jdtech.jellyfin.player.core.splitav.LiveAutoSyncController(
+            audioManager = beamAutoSyncAudioManager,
+            suspendVoiceCapture = {
+                dev.jdtech.jellyfin.core.audio.VoiceCaptureSuspensionRegistry.acquire("theater_auto_sync")
+            },
+            onStopTts = { speechSynthesizer.stop() },
+        )
+    }
+    var showBeamAutoSyncRationale by remember { mutableStateOf(false) }
+    val beamAutoSyncPermissionLauncher =
+        androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            if (granted) {
+                beamAutoSyncScope.launch {
+                    beamAutoSyncController.runAutoSync(SplitAvTheaterBridge.snapshot.value)
+                }
+            }
+        }
+    val triggerBeamAutoSync: () -> Unit = {
+        val snap = theaterSnapshot
+        val eligibility = beamAutoSyncController.checkEligibility(snap)
+        if (!eligibility.canRun) {
+            SplitAvTheaterBridge.emitClientEvent(
+                TheaterClientEvent.AutoSyncStatusUpdate(
+                    dev.jdtech.jellyfin.player.core.splitav.TheaterAutoSyncStatus(
+                        state = dev.jdtech.jellyfin.player.core.splitav.TheaterAutoSyncState.FAILED,
+                        message = eligibility.userMessage ?: "Auto-Sync unavailable",
+                        canUndo = false,
+                    ),
+                ),
+            )
+        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            beamAutoSyncScope.launch { beamAutoSyncController.runAutoSync(snap) }
+        } else {
+            showBeamAutoSyncRationale = true
+        }
+    }
+
     BoxWithConstraints(
         modifier =
             Modifier
@@ -1629,6 +1682,35 @@ private fun BeamPlayerScreen(
                                             bitmap = bitmap.asImageBitmap(),
                                             contentDescription = "Subtitles",
                                             modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
+                                val extTheaterSnapshot = theaterSnapshot
+                                if (extTheaterSnapshot != null && (
+                                        extTheaterSnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING ||
+                                        extTheaterSnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERY_PROMPT
+                                    )
+                                ) {
+                                    val extRoomName = extTheaterSnapshot.availableRooms.firstOrNull { it.isCurrent }?.roomName
+                                        ?: extTheaterSnapshot.serverName?.takeIf { it.isNotBlank() }
+                                        ?: "Theater"
+                                    val extText = if (extTheaterSnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING) {
+                                        "Reconnecting to $extRoomName audio\u2026"
+                                    } else {
+                                        "$extRoomName audio disconnected — check phone/tablet"
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = Color(0xCC1E293B),
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .padding(top = 24.dp),
+                                    ) {
+                                        Text(
+                                            text = extText,
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                                         )
                                     }
                                 }
@@ -1839,6 +1921,184 @@ private fun BeamPlayerScreen(
                 )
             }
 
+            val beamRecoverySnapshot = theaterSnapshot
+            val beamInRecoveryUi = beamRecoverySnapshot != null && (
+                beamRecoverySnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING ||
+                beamRecoverySnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERY_PROMPT
+            )
+            if (beamInRecoveryUi && !isPipMode && beamRecoverySnapshot != null) {
+                val isTablet = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
+                val deviceLabel = if (isTablet) "Tablet" else "Phone"
+                val roomName = beamRecoverySnapshot.availableRooms.firstOrNull { it.isCurrent }?.roomName
+                    ?: beamRecoverySnapshot.serverName?.takeIf { it.isNotBlank() }
+                    ?: "Theater"
+                val message = beamRecoverySnapshot.banner?.message?.takeIf { it.isNotBlank() }
+                    ?: TheaterHudHelpers.formatFaultMessage(
+                        stage = beamRecoverySnapshot.telemetry.lastFaultStage,
+                        code = beamRecoverySnapshot.telemetry.lastFaultCode,
+                        roomName = roomName,
+                        deviceLabel = deviceLabel,
+                    )
+                val isRecoveringPhase =
+                    beamRecoverySnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING
+                val remaining = beamRecoverySnapshot.recoveryRemainingSeconds
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isRecoveringPhase) Color(0xE61E293B) else Color(0xE67F1D1D),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                            ),
+                        )
+                        .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+                        .widthIn(max = 600.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (isRecoveringPhase) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color(0xFF4FC3F7),
+                                )
+                            }
+                            Text(
+                                text = if (isRecoveringPhase && remaining != null) {
+                                    "$message (${remaining}s)"
+                                } else {
+                                    message
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (beamRecoverySnapshot.canRetryRoom || isRecoveringPhase) {
+                                TextButton(
+                                    onClick = {
+                                        SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.ReconnectRequested)
+                                    },
+                                ) {
+                                    Text(
+                                        text = TheaterHudHelpers.retryButtonLabel(beamRecoverySnapshot.phase, roomName),
+                                        color = Color(0xFF4FC3F7),
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.FoldBackRequested)
+                                },
+                            ) {
+                                Text(
+                                    text = TheaterHudHelpers.switchToLocalAudioLabel(deviceLabel),
+                                    color = Color(0xFF81C784),
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val beamAutoSyncStatus = theaterSnapshot?.autoSync
+            if (!beamInRecoveryUi && !isPipMode && beamAutoSyncStatus != null &&
+                beamAutoSyncStatus.state != dev.jdtech.jellyfin.player.core.splitav.TheaterAutoSyncState.IDLE
+            ) {
+                val pillBg = when (beamAutoSyncStatus.state) {
+                    dev.jdtech.jellyfin.player.core.splitav.TheaterAutoSyncState.SUCCEEDED -> Color(0xE6143D2B)
+                    dev.jdtech.jellyfin.player.core.splitav.TheaterAutoSyncState.FAILED -> Color(0xE67F1D1D)
+                    else -> Color(0xE61E293B)
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = pillBg,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                            ),
+                        )
+                        .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+                        .widthIn(max = 540.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (beamAutoSyncStatus.state.isInProgress) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = Color(0xFF4FC3F7),
+                            )
+                        }
+                        Text(
+                            text = beamAutoSyncStatus.message ?: "Auto-Sync",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (beamAutoSyncStatus.canUndo) {
+                            TextButton(
+                                onClick = {
+                                    SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.UndoAutoSyncRequested)
+                                },
+                            ) {
+                                Text(
+                                    text = "Undo",
+                                    color = Color(0xFF4FC3F7),
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showBeamAutoSyncRationale) {
+                AlertDialog(
+                    onDismissRequest = { showBeamAutoSyncRationale = false },
+                    title = { Text("Microphone Access for Auto-Sync") },
+                    text = {
+                        Text(
+                            "Auto-Sync listens for 4.5 seconds to align room speaker timing with video. Microphone audio stays in memory on this device and is never saved or sent over the network.",
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                showBeamAutoSyncRationale = false
+                                beamAutoSyncPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                        ) {
+                            Text("Continue")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showBeamAutoSyncRationale = false }) {
+                            Text(stringResource(CoreR.string.cancel))
+                        }
+                    },
+                )
+            }
+
             AnimatedVisibility(
                 visible = firstFrameRendered && controlsVisible && !isPipMode,
                 enter = fadeIn(),
@@ -1858,6 +2118,7 @@ private fun BeamPlayerScreen(
                     splitAvVideoRole = splitAvVideoRole,
                     theaterSnapshot = theaterSnapshot,
                     onEndSplitAvFromMaster = onEndSplitAvFromMaster,
+                    onTriggerAutoSync = triggerBeamAutoSync,
                     onBackClick = onBackClick,
                 onOpenDialog = { activeDialog = it },
                 onSelectQuality = onSelectQuality,
@@ -2071,7 +2332,8 @@ private fun BeamPlayerScreen(
                 },
                 onDismiss = { activeDialog = null },
             )
-        BeamPlayerDialog.Sync ->
+        BeamPlayerDialog.Sync -> {
+            val beamAutoSyncEligibility = beamAutoSyncController.checkEligibility(theaterSnapshot)
             Dialog(
                 onDismissRequest = { activeDialog = null },
                 properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -2083,10 +2345,18 @@ private fun BeamPlayerScreen(
                     onResetSubtitleOffset = { viewModel.setSubtitleOffsetMs(0L) },
                     onAdjustAudioOffsetMs = { viewModel.adjustAudioOffsetMs(it) },
                     onResetAudioOffset = { viewModel.setAudioOffsetMs(0L) },
+                    theaterSnapshot = theaterSnapshot,
+                    onTriggerAutoSync = if (theaterSnapshot?.active == true) triggerBeamAutoSync else null,
+                    autoSyncDisabledReason = if (theaterSnapshot?.active == true && !beamAutoSyncEligibility.canRun) {
+                        beamAutoSyncEligibility.userMessage
+                    } else {
+                        null
+                    },
                     onDismiss = { activeDialog = null },
                     showPassthroughControls = false,
                 )
             }
+        }
         BeamPlayerDialog.Source ->
             BeamSourceDialog(
                 sources = availableSources,
@@ -2279,6 +2549,7 @@ private fun BeamControllerOverlay(
     splitAvVideoRole: Boolean,
     theaterSnapshot: TheaterSessionSnapshot?,
     onEndSplitAvFromMaster: () -> Unit,
+    onTriggerAutoSync: (() -> Unit)? = null,
     onBackClick: () -> Unit,
     onOpenDialog: (BeamPlayerDialog) -> Unit,
     onSelectQuality: (Long) -> Unit,
@@ -2408,7 +2679,10 @@ private fun BeamControllerOverlay(
         }
 
         val theaterBanner = theaterSnapshot?.banner
-        if (theaterBanner != null && !theaterSnapshot.active) {
+        val isBannerInRecovery = theaterSnapshot?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING ||
+            theaterSnapshot?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERY_PROMPT
+        val hasRoomBar = theaterSnapshot != null && (theaterSnapshot.active || theaterSnapshot.availableRooms.isNotEmpty())
+        if (theaterBanner != null && !theaterSnapshot.active && !isBannerInRecovery && !hasRoomBar) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = Color(0xFFB71C1C).copy(alpha = 0.88f),
@@ -2431,7 +2705,7 @@ private fun BeamControllerOverlay(
             }
         }
 
-        if (theaterSnapshot != null && (theaterSnapshot.active || theaterSnapshot.availableRooms.isNotEmpty())) {
+        if (hasRoomBar && !isBannerInRecovery) {
             val activeRoomName = if (theaterSnapshot.active) {
                 theaterSnapshot.availableRooms.firstOrNull { it.isCurrent }?.roomName
                     ?: theaterSnapshot.serverName?.takeIf { it.isNotBlank() }
@@ -2534,6 +2808,18 @@ private fun BeamControllerOverlay(
                         ) {
                             Text(upmixLabel, color = Color.White)
                         }
+                        if (theaterSnapshot.liveAutoSyncSupported && onTriggerAutoSync != null) {
+                            val syncBusy = theaterSnapshot.autoSync.state.isInProgress
+                            TextButton(
+                                enabled = !syncBusy,
+                                onClick = { onTriggerAutoSync() },
+                            ) {
+                                Text(
+                                    text = if (syncBusy) "Syncing…" else "Auto-Sync",
+                                    color = if (syncBusy) Color.White.copy(alpha = 0.5f) else Color(0xFF4FC3F7),
+                                )
+                            }
+                        }
                         when (theaterSnapshot.telemetry.volumeControl) {
                             "hardware_fixed" -> {
                                 Surface(
@@ -2595,7 +2881,29 @@ private fun BeamControllerOverlay(
                             }
                         }
                         TextButton(onClick = onEndSplitAvFromMaster) {
-                            Text("Play on Phone", color = Color(0xFF81C784))
+                            val isTablet = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
+                            Text(
+                                text = if (isTablet) "Play on Tablet" else "Play on Phone",
+                                color = Color(0xFF81C784),
+                            )
+                        }
+                    } else if (
+                        theaterSnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.FOLDED_BACK_LOCAL &&
+                        theaterSnapshot.canRetryRoom
+                    ) {
+                        val retryRoom = theaterSnapshot.availableRooms.firstOrNull { it.isCurrent }?.roomName
+                            ?: theaterSnapshot.serverName
+                            ?: "Room"
+                        TextButton(
+                            onClick = {
+                                SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.ReconnectRequested)
+                            },
+                        ) {
+                            Text(
+                                text = TheaterHudHelpers.retryButtonLabel(theaterSnapshot.phase, retryRoom),
+                                color = Color(0xFF4FC3F7),
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                     }
                 }
@@ -2616,7 +2924,12 @@ private fun BeamControllerOverlay(
                 Icon(painterResource(CoreR.drawable.ic_rewind), null, tint = Color.White, modifier = Modifier.size(30.dp))
             }
             IconButton(
-                onClick = { if (isPlaying) player.pause() else player.play() },
+                onClick = {
+                    if (theaterSnapshot?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING) {
+                        return@IconButton
+                    }
+                    if (isPlaying) player.pause() else player.play()
+                },
                 modifier = Modifier.size(64.dp),
             ) {
                 Icon(
@@ -2793,6 +3106,10 @@ private class BeamSpeechSynthesizer(context: Context) : TextToSpeech.OnInitListe
     fun speak(text: String?) {
         if (!ready || text.isNullOrBlank()) return
         textToSpeech?.speak(text.take(320), TextToSpeech.QUEUE_FLUSH, null, "beam-voice-feedback")
+    }
+
+    fun stop() {
+        textToSpeech?.stop()
     }
 
     fun destroy() {

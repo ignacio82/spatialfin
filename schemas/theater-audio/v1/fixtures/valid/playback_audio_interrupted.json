@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "type": "playback.audio_interrupted",
+  "session_id": "550e8400-e29b-41d4-a716-446655440001",
+  "ts_us": 1764201600000000,
+  "payload": {
+    "barrier_seq": 3,
+    "stage": "ingest",
+    "code": "http_reset",
+    "retryable": true,
+    "recovering": true,
+    "recovery_budget_ms": 4500
+  }
+}

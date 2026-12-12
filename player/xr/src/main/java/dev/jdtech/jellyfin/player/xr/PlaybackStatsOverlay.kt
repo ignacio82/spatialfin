@@ -222,6 +222,39 @@ fun PlaybackStatsOverlay(
                     if (theater.eqBypass) "Bypass" else "Active",
                 ),
             )
+            if (theater.effectiveHwDelayUs != null || theater.totalLeadUs > 0L) {
+                val hwMs = (theater.effectiveHwDelayUs ?: 0L) / 1_000L
+                val src = theater.hwDelaySource?.ifBlank { null } ?: "default"
+                val prerollPart = if (theater.actualPrerollUs > 0L) " · Pre ${theater.actualPrerollUs / 1_000L}ms" else ""
+                val airPart = if (theater.maxAirFlightUs > 0L) " · Air ${theater.maxAirFlightUs / 1_000L}ms" else ""
+                val leadPart = if (theater.totalLeadUs > 0L) " · Lead ${theater.totalLeadUs / 1_000L}ms" else ""
+                StatsRow(
+                    label = "Delay",
+                    value = "HW ${hwMs}ms ($src)$prerollPart$airPart$leadPart",
+                )
+            }
+            theater.delayKey?.takeIf { it.isNotBlank() }?.let { key ->
+                StatsRow(
+                    label = "Delay Key",
+                    value = key,
+                )
+            }
+            val totalRecoveryEvents = theater.httpRetries + theater.decodeSkips + theater.alsaXruns + theater.alsaReopens
+            if (theater.pipelineHealth != "streaming" || theater.lastFaultCode != null || totalRecoveryEvents > 0L) {
+                val faultSuffix = theater.lastFaultCode?.let { code ->
+                    val stg = theater.lastFaultStage?.let { "$it:" } ?: ""
+                    " · $stg$code"
+                } ?: ""
+                val countersSuffix = if (totalRecoveryEvents > 0L) {
+                    " · R:${theater.httpRetries} S:${theater.decodeSkips} X:${theater.alsaXruns} O:${theater.alsaReopens}"
+                } else {
+                    ""
+                }
+                StatsRow(
+                    label = "Health",
+                    value = "${theater.pipelineHealth}$faultSuffix$countersSuffix",
+                )
+            }
             theater.degradedSpeaker?.takeIf { it.isNotBlank() }?.let { degraded ->
                 StatsRow(
                     label = "Degraded",

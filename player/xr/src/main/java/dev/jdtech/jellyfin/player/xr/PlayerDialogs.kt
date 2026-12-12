@@ -42,6 +42,9 @@ import androidx.media3.common.Player
 import dev.jdtech.jellyfin.core.R as CoreR
 import dev.jdtech.jellyfin.models.SpatialFinMediaStream
 import dev.jdtech.jellyfin.player.core.domain.models.PlayerChapter
+import dev.jdtech.jellyfin.player.core.splitav.SplitAvTheaterBridge
+import dev.jdtech.jellyfin.player.core.splitav.TheaterClientEvent
+import dev.jdtech.jellyfin.player.core.splitav.TheaterSessionSnapshot
 import dev.jdtech.jellyfin.player.local.domain.getTrackNames
 import dev.jdtech.jellyfin.player.local.domain.serverSideAudioTracks
 import dev.jdtech.jellyfin.player.local.R as LocalR
@@ -502,17 +505,32 @@ fun SyncOffsetDialogContent(
     showPassthroughControls: Boolean = false,
     passthroughOpacity: Float = 0f,
     onPassthroughOpacityChange: (Float) -> Unit = {},
+    theaterSnapshot: TheaterSessionSnapshot? = null,
+    onEmitTheaterEvent: (TheaterClientEvent) -> Unit = { SplitAvTheaterBridge.emitClientEvent(it) },
+    onTriggerAutoSync: (() -> Unit)? = null,
+    autoSyncDisabledReason: String? = null,
     onDismiss: () -> Unit,
 ) {
+    val theaterActive = theaterSnapshot?.active == true
+    val subtitleHeader = if (theaterActive) {
+        "Theater Audio room sync & subtitles"
+    } else {
+        "Session-ephemeral timing offsets"
+    }
     XrGlassSheet(
         title = "A/V & Subtitle Sync",
-        subtitle = "Session-ephemeral timing offsets",
+        subtitle = subtitleHeader,
         onDismiss = onDismiss,
         width = 560.dp,
+        responsive = true,
     ) {
         Spacer(Modifier.height(8.dp))
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 520.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -564,59 +582,251 @@ fun SyncOffsetDialogContent(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Audio Delay",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                    )
-                    Text(
-                        text = formatSignedMs(audioOffsetMs),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color(0xFF4FC3F7),
-                    )
+            if (theaterActive && theaterSnapshot != null) {
+                val telemetry = theaterSnapshot.telemetry
+                val serverDelayUs = (telemetry.effectiveHwDelayUs ?: 0L).coerceIn(0L, 500_000L)
+                var localDelayUs by remember(theaterSnapshot.sessionId, serverDelayUs) {
+                    mutableStateOf(serverDelayUs)
                 }
-                Text(
-                    text = "Negative values advance audio (for Bluetooth / AVR lag); positive values delay PCM audio.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.7f),
+                val roomName = theaterSnapshot.serverName?.takeIf { it.isNotBlank() } ?: "Room"
+                val formatLabel = formatTheaterModeAndCodec(
+                    rendererMode = telemetry.rendererMode,
+                    bitstreamCodec = telemetry.bitstreamCodec,
+                    codecActive = telemetry.codecActive,
                 )
-                if (isPositiveAudioDelayBypassedByPassthrough) {
+                val provenanceLabel = formatDelayProvenanceLabel(telemetry.hwDelaySource)
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Theater Audio Sync",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = "${localDelayUs / 1_000L} ms ($provenanceLabel)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color(0xFF4FC3F7),
+                        )
+                    }
                     Text(
-                        text = "Positive audio delay requires decoded PCM audio (inactive during HDMI bitstream passthrough).",
+                        text = "$formatLabel · Audio earlier increases delay compensation; Audio later decreases it.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFFFB74D),
+                        color = Color.White.copy(alpha = 0.7f),
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val next = (localDelayUs - 100_000L).coerceIn(0L, 500_000L)
+                                localDelayUs = next
+                                onEmitTheaterEvent(TheaterClientEvent.AdjustTheaterSyncDelay(next, persist = false))
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("-100ms") }
+                        OutlinedButton(
+                            onClick = {
+                                val next = (localDelayUs - 25_000L).coerceIn(0L, 500_000L)
+                                localDelayUs = next
+                                onEmitTheaterEvent(TheaterClientEvent.AdjustTheaterSyncDelay(next, persist = false))
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("-25ms") }
+                        OutlinedButton(
+                            onClick = {
+                                val next = (localDelayUs + 25_000L).coerceIn(0L, 500_000L)
+                                localDelayUs = next
+                                onEmitTheaterEvent(TheaterClientEvent.AdjustTheaterSyncDelay(next, persist = false))
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("+25ms") }
+                        OutlinedButton(
+                            onClick = {
+                                val next = (localDelayUs + 100_000L).coerceIn(0L, 500_000L)
+                                localDelayUs = next
+                                onEmitTheaterEvent(TheaterClientEvent.AdjustTheaterSyncDelay(next, persist = false))
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("+100ms") }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                onEmitTheaterEvent(
+                                    TheaterClientEvent.AdjustTheaterSyncDelay(
+                                        delayUs = localDelayUs,
+                                        persist = true,
+                                        source = "manual",
+                                    ),
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Save for $roomName", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onEmitTheaterEvent(TheaterClientEvent.ResetTheaterSyncDelays(key = null))
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Reset Learned", maxLines = 1)
+                        }
+                    }
+
+                    if (onTriggerAutoSync != null || autoSyncDisabledReason != null) {
+                        val canAutoSync = onTriggerAutoSync != null && autoSyncDisabledReason == null
+                        Button(
+                            onClick = {
+                                onDismiss()
+                                onTriggerAutoSync?.invoke()
+                            },
+                            enabled = canAutoSync,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Auto-Sync Audio")
+                        }
+                        if (autoSyncDisabledReason != null) {
+                            Text(
+                                text = autoSyncDisabledReason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFFFB74D),
+                            )
+                        }
+                    }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = { onAdjustAudioOffsetMs(-250L) },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("-250ms") }
-                    OutlinedButton(
-                        onClick = { onAdjustAudioOffsetMs(-50L) },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("-50ms") }
-                    Button(
-                        onClick = onResetAudioOffset,
-                        modifier = Modifier.weight(1f),
-                    ) { Text("0ms") }
-                    OutlinedButton(
-                        onClick = { onAdjustAudioOffsetMs(50L) },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("+50ms") }
-                    OutlinedButton(
-                        onClick = { onAdjustAudioOffsetMs(250L) },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("+250ms") }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val displayOffsetMs = theaterSnapshot.clientDisplayOffsetMs.coerceIn(-300, 300)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Device Display Offset",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = formatSignedMs(displayOffsetMs.toLong()),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color(0xFF4FC3F7),
+                        )
+                    }
+                    Text(
+                        text = "Compensates for this screen's video delay without modifying room speaker delays.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.7f),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                onEmitTheaterEvent(
+                                    TheaterClientEvent.SetClientDisplayOffset((displayOffsetMs - 50).coerceIn(-300, 300)),
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("-50ms") }
+                        OutlinedButton(
+                            onClick = {
+                                onEmitTheaterEvent(
+                                    TheaterClientEvent.SetClientDisplayOffset((displayOffsetMs - 10).coerceIn(-300, 300)),
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("-10ms") }
+                        Button(
+                            onClick = {
+                                onEmitTheaterEvent(TheaterClientEvent.SetClientDisplayOffset(0))
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("0ms") }
+                        OutlinedButton(
+                            onClick = {
+                                onEmitTheaterEvent(
+                                    TheaterClientEvent.SetClientDisplayOffset((displayOffsetMs + 10).coerceIn(-300, 300)),
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("+10ms") }
+                        OutlinedButton(
+                            onClick = {
+                                onEmitTheaterEvent(
+                                    TheaterClientEvent.SetClientDisplayOffset((displayOffsetMs + 50).coerceIn(-300, 300)),
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("+50ms") }
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Audio Delay",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = formatSignedMs(audioOffsetMs),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color(0xFF4FC3F7),
+                        )
+                    }
+                    Text(
+                        text = "Negative values advance audio (for Bluetooth / AVR lag); positive values delay PCM audio.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.7f),
+                    )
+                    if (isPositiveAudioDelayBypassedByPassthrough) {
+                        Text(
+                            text = "Positive audio delay requires decoded PCM audio (inactive during HDMI bitstream passthrough).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFFB74D),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { onAdjustAudioOffsetMs(-250L) },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("-250ms") }
+                        OutlinedButton(
+                            onClick = { onAdjustAudioOffsetMs(-50L) },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("-50ms") }
+                        Button(
+                            onClick = onResetAudioOffset,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("0ms") }
+                        OutlinedButton(
+                            onClick = { onAdjustAudioOffsetMs(50L) },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("+50ms") }
+                        OutlinedButton(
+                            onClick = { onAdjustAudioOffsetMs(250L) },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("+250ms") }
+                    }
                 }
             }
 
@@ -671,3 +881,34 @@ fun SyncOffsetDialogContent(
         Spacer(Modifier.height(8.dp))
     }
 }
+
+internal fun formatTheaterModeAndCodec(
+    rendererMode: String?,
+    bitstreamCodec: String?,
+    codecActive: String?,
+): String {
+    val isBitstream = rendererMode == "hdmi_bitstream"
+    val rawCodec = (bitstreamCodec ?: codecActive).orEmpty().lowercase()
+    val prettyCodec = when {
+        rawCodec.contains("truehd") -> "TrueHD"
+        rawCodec.contains("eac3") || rawCodec.contains("e-ac-3") -> "Dolby Digital+"
+        rawCodec.contains("ac3") -> "Dolby Digital"
+        rawCodec.contains("dts") -> "DTS"
+        rawCodec.isNotBlank() -> rawCodec.uppercase()
+        else -> ""
+    }
+    return if (isBitstream) {
+        if (prettyCodec.isNotBlank()) "$prettyCodec Bitstream" else "HDMI Bitstream"
+    } else {
+        if (prettyCodec.isNotBlank()) "LPCM ($prettyCodec)" else "LPCM"
+    }
+}
+
+internal fun formatDelayProvenanceLabel(source: String?): String =
+    when (source?.lowercase()) {
+        "auto_sync" -> "Auto-Sync"
+        "manual" -> "Manual"
+        "chirp" -> "Chirp"
+        "learned" -> "Learned"
+        else -> "Default"
+    }

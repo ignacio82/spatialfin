@@ -6,6 +6,7 @@ import dev.jdtech.jellyfin.cast.adapter.sendspinavr.CalibrationChimeRequest
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.RoomProfileResponse
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.SendspinAvrHttpClient
 import dev.jdtech.jellyfin.core.audio.VoiceCaptureSuspensionRegistry
+import dev.jdtech.jellyfin.player.core.splitav.CalibrationCapture
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs

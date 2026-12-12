@@ -644,6 +644,11 @@ class XrPlayerActivity : AppCompatActivity() {
                         }
                     }
                 },
+                onSplitAvAudioDisabledChanged = { disabled ->
+                    runOnUiThread {
+                        viewModel.splitAvAudioDisabled = disabled
+                    }
+                },
             )
             splitAvAdapter = adapter
 
@@ -860,17 +865,41 @@ class XrPlayerActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val snapshot = SplitAvTheaterBridge.snapshot.value
-        if (snapshot != null && snapshot.active && event.action == android.view.KeyEvent.ACTION_DOWN) {
+        val isRecovering = snapshot?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING ||
+            snapshot?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERY_PROMPT
+        if (snapshot != null && snapshot.active && !isRecovering && event.action == android.view.KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
-                android.view.KeyEvent.KEYCODE_VOLUME_UP -> {
-                    val next = (snapshot.masterVolume + 0.02).coerceIn(0.0, 1.0)
-                    SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.SetVolume(next, muted = false))
-                    return true
-                }
-                android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                    val next = (snapshot.masterVolume - 0.02).coerceIn(0.0, 1.0)
-                    SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.SetVolume(next, muted = false))
-                    return true
+                android.view.KeyEvent.KEYCODE_VOLUME_UP,
+                android.view.KeyEvent.KEYCODE_VOLUME_DOWN,
+                android.view.KeyEvent.KEYCODE_VOLUME_MUTE -> {
+                    when (snapshot.telemetry.volumeControl) {
+                        "hardware_fixed" -> return false
+                        "cec" -> {
+                            val step = when (event.keyCode) {
+                                android.view.KeyEvent.KEYCODE_VOLUME_UP -> "volume_up"
+                                android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> "volume_down"
+                                else -> "mute_toggle"
+                            }
+                            SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.CecVolumeStep(step))
+                            return true
+                        }
+                        else -> when (event.keyCode) {
+                            android.view.KeyEvent.KEYCODE_VOLUME_UP -> {
+                                val next = (snapshot.masterVolume + 0.02).coerceIn(0.0, 1.0)
+                                SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.SetVolume(next, muted = false))
+                                return true
+                            }
+                            android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                                val next = (snapshot.masterVolume - 0.02).coerceIn(0.0, 1.0)
+                                SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.SetVolume(next, muted = false))
+                                return true
+                            }
+                            android.view.KeyEvent.KEYCODE_VOLUME_MUTE -> {
+                                SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.SetMuted(!snapshot.muted))
+                                return true
+                            }
+                        }
+                    }
                 }
             }
         }

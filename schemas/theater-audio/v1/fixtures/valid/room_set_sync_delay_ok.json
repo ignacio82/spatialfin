@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "type": "rpc.ok",
+  "id": "req-sync-delay-1",
+  "session_id": "550e8400-e29b-41d4-a716-446655440001",
+  "ts_us": 1712000105005000,
+  "payload": {
+    "applied_delay_us": 145000,
+    "delay_key": "alsa-hdmi-0|hdmi_bitstream|truehd",
+    "persisted": true
+  }
+}

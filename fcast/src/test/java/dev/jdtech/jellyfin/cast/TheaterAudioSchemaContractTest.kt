@@ -12,6 +12,7 @@ import dev.jdtech.jellyfin.cast.adapter.sendspinavr.CalibrationSweepUploadRespon
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.ClockPingOkPayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.ClockPingPayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.DecoderFallbackPayload
+import dev.jdtech.jellyfin.cast.adapter.sendspinavr.DeleteSyncDelaysResponse
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.HelloOkPayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.HelloRequestPayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.HttpErrorResponse
@@ -20,6 +21,8 @@ import dev.jdtech.jellyfin.cast.adapter.sendspinavr.MaStateChangedPayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.PairClaimRequest
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.PairClaimResponse
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.PairPinResponse
+import dev.jdtech.jellyfin.cast.adapter.sendspinavr.PlaybackAudioInterruptedPayload
+import dev.jdtech.jellyfin.cast.adapter.sendspinavr.PlaybackAudioRecoveredPayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.PlaybackLoadPayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.PlaybackPausePayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.PlaybackReadyOkPayload
@@ -27,10 +30,14 @@ import dev.jdtech.jellyfin.cast.adapter.sendspinavr.PlaybackReadyPayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.PlaybackResyncRequiredPayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.PlaybackStallPayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.PlaybackVideoTimingPayload
+import dev.jdtech.jellyfin.cast.adapter.sendspinavr.RoomArmSyncReferenceOkPayload
+import dev.jdtech.jellyfin.cast.adapter.sendspinavr.RoomArmSyncReferencePayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.RoomControlsUpdateRequest
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.RoomProfileResponse
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.RoomProfileUpdatedPayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.RoomSetEqBypassPayload
+import dev.jdtech.jellyfin.cast.adapter.sendspinavr.RoomSetSyncDelayOkPayload
+import dev.jdtech.jellyfin.cast.adapter.sendspinavr.RoomSetSyncDelayPayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.RoomSetUpmixModePayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.RoomSetVolumePayload
 import dev.jdtech.jellyfin.cast.adapter.sendspinavr.RoomStateChangedPayload
@@ -131,11 +138,11 @@ class TheaterAudioSchemaContractTest {
         val manifest = loadManifest(fixturesDir)
 
         assertEquals(TheaterAudioProtocol.VERSION, manifest.protocolVersion)
-        assertEquals(63, manifest.fixtures.size)
-        assertEquals(51, manifest.fixtures.count { it.category == "valid" })
+        assertEquals(70, manifest.fixtures.size)
+        assertEquals(58, manifest.fixtures.count { it.category == "valid" })
         assertEquals(4, manifest.fixtures.count { it.category == "additive-forward-compat" })
         assertEquals(8, manifest.fixtures.count { it.category == "invalid" })
-        assertEquals(24, TheaterAudioProtocol.ERROR_CODES.size)
+        assertEquals(30, TheaterAudioProtocol.ERROR_CODES.size)
 
         manifest.fixtures.forEach { entry ->
             if (entry.category == "invalid") {
@@ -207,9 +214,16 @@ class TheaterAudioSchemaContractTest {
                     "playback_stall_req" -> roundTripWs(entry, raw, PlaybackStallPayload.serializer())
                     "playback_video_timing" -> roundTripWs(entry, raw, PlaybackVideoTimingPayload.serializer())
                     "playback_resync_required" -> roundTripWs(entry, raw, PlaybackResyncRequiredPayload.serializer())
+                    "playback_audio_interrupted" -> roundTripWs(entry, raw, PlaybackAudioInterruptedPayload.serializer())
+                    "playback_audio_recovered" -> roundTripWs(entry, raw, PlaybackAudioRecoveredPayload.serializer())
                     "room_set_volume_req" -> roundTripWs(entry, raw, RoomSetVolumePayload.serializer())
                     "room_set_eq_bypass_req" -> roundTripWs(entry, raw, RoomSetEqBypassPayload.serializer())
                     "room_set_upmix_mode_req" -> roundTripWs(entry, raw, RoomSetUpmixModePayload.serializer())
+                    "room_set_sync_delay_req" -> roundTripWs(entry, raw, RoomSetSyncDelayPayload.serializer())
+                    "room_set_sync_delay_ok" -> roundTripWs(entry, raw, RoomSetSyncDelayOkPayload.serializer())
+                    "sync_delays_delete_ok" -> roundTripHttp(entry, raw, DeleteSyncDelaysResponse.serializer())
+                    "room_arm_sync_reference_req" -> roundTripWs(entry, raw, RoomArmSyncReferencePayload.serializer())
+                    "room_arm_sync_reference_ok" -> roundTripWs(entry, raw, RoomArmSyncReferenceOkPayload.serializer())
                     "room_state_changed" -> roundTripWs(entry, raw, RoomStateChangedPayload.serializer())
                     "room_profile_get_ok" -> roundTripHttp(entry, raw, RoomProfileResponse.serializer())
                     "room_profile_updated" -> roundTripWs(entry, raw, RoomProfileUpdatedPayload.serializer())

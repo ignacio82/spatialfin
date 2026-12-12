@@ -10,6 +10,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
+import dev.jdtech.jellyfin.player.core.splitav.CalibrationCapture
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock

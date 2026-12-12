@@ -115,8 +115,15 @@ class SendspinAvrClockSync(
             )
         }
         val best = samples.minBy { it.rttUs }
-        val maxRtt = samples.maxOf { it.rttUs }
-        val rttSpreadUs = (maxRtt - best.rttUs).coerceAtLeast(0L)
+        // Drop the single worst RTT outlier when >= 5 samples exist so transient Wi-Fi beacon spikes
+        // do not artificially blow past the 5 ms Auto-Sync clock uncertainty gate.
+        val effectiveUpperRtt = if (samples.size >= 5) {
+            val sortedRtts = samples.map { it.rttUs }.sorted()
+            sortedRtts[sortedRtts.size - 2]
+        } else {
+            samples.maxOf { it.rttUs }
+        }
+        val rttSpreadUs = (effectiveUpperRtt - best.rttUs).coerceAtLeast(0L)
         val ageUs = (nowClientUs - best.t4ClientRxUs).coerceAtLeast(0L)
         val ageDriftUs = ((ageUs.toDouble() / 1_000_000.0) * driftPpmBound).toLong()
         return Snapshot(
@@ -138,6 +145,8 @@ class SendspinAvrClockSync(
 sealed interface SendspinAvrPushEvent {
     data class TelemetrySession(val sessionId: String?, val payload: TelemetrySessionPayload) : SendspinAvrPushEvent
     data class PlaybackResyncRequired(val sessionId: String?, val payload: PlaybackResyncRequiredPayload) : SendspinAvrPushEvent
+    data class AudioInterrupted(val sessionId: String?, val payload: PlaybackAudioInterruptedPayload) : SendspinAvrPushEvent
+    data class AudioRecovered(val sessionId: String?, val payload: PlaybackAudioRecoveredPayload) : SendspinAvrPushEvent
     data class SessionReleased(val sessionId: String?, val payload: SessionReleasedPayload) : SendspinAvrPushEvent
     data class RoomStateChanged(val sessionId: String?, val payload: RoomStateChangedPayload) : SendspinAvrPushEvent
     data class RoomProfileUpdated(val payload: RoomProfileUpdatedPayload) : SendspinAvrPushEvent
@@ -285,14 +294,33 @@ class SendspinAvrTransport(
                 ping(timeoutMs = rpcTimeoutMs)
             }
             if (pingIntervalMs > 0L) {
+                val pingTimeoutMs = minOf(rpcTimeoutMs, MAINTENANCE_PING_TIMEOUT_MS)
                 maintenancePingJob = scope.launch {
+                    var consecutiveFailures = 0
                     while (isActive && _connected.value) {
                         delay(pingIntervalMs)
-                        runCatching { ping(timeoutMs = rpcTimeoutMs) }
-                            .onFailure { err ->
-                                if (err is CancellationException) throw err
-                                Timber.tag(TAG).d(err, "Maintenance clock.ping failed")
+                        val result = runCatching { ping(timeoutMs = pingTimeoutMs) }
+                        if (result.isSuccess) {
+                            consecutiveFailures = 0
+                        } else {
+                            val err = result.exceptionOrNull()
+                            if (err is CancellationException && err !is kotlinx.coroutines.TimeoutCancellationException) {
+                                throw err
                             }
+                            consecutiveFailures++
+                            Timber.tag(TAG).w(
+                                err,
+                                "Maintenance clock.ping failed (%d/%d)",
+                                consecutiveFailures,
+                                MAX_CONSECUTIVE_PING_FAILURES,
+                            )
+                            if (consecutiveFailures >= MAX_CONSECUTIVE_PING_FAILURES) {
+                                val sock = activeSocket
+                                runCatching { sock?.close(WS_CLOSE_ABNORMAL, "Maintenance ping timeout") }
+                                handleSocketClosed(WS_CLOSE_ABNORMAL, "Maintenance ping timeout")
+                                break
+                            }
+                        }
                     }
                 }
             }
@@ -455,6 +483,59 @@ class SendspinAvrTransport(
         timeoutMs = timeoutMs,
     )
 
+    suspend fun setSyncDelay(
+        sessionId: String,
+        delayUs: Long,
+        persist: Boolean,
+        source: String = "manual",
+        confidence: Double? = null,
+        timeoutMs: Long = DEFAULT_RPC_TIMEOUT_MS,
+    ): RoomSetSyncDelayOkPayload = sendRpc(
+        msgType = "room.set_sync_delay",
+        sessionId = sessionId,
+        payload = RoomSetSyncDelayPayload(
+            delayUs = delayUs,
+            persist = persist,
+            source = source,
+            confidence = confidence,
+        ),
+        requestSerializer = RoomSetSyncDelayPayload.serializer(),
+        replySerializer = RoomSetSyncDelayOkPayload.serializer(),
+        timeoutMs = timeoutMs,
+    )
+
+    suspend fun armSyncReference(
+        sessionId: String,
+        durationMs: Int = 15_000,
+        timeoutMs: Long = DEFAULT_RPC_TIMEOUT_MS,
+    ): RoomArmSyncReferenceOkPayload = sendRpc(
+        msgType = "room.arm_sync_reference",
+        sessionId = sessionId,
+        payload = RoomArmSyncReferencePayload(durationMs = durationMs),
+        requestSerializer = RoomArmSyncReferencePayload.serializer(),
+        replySerializer = RoomArmSyncReferenceOkPayload.serializer(),
+        timeoutMs = timeoutMs,
+    )
+
+    /**
+     * Runs a fresh burst of [samples] sequential `clock.ping` probes to tighten `clock_uncertainty_us`
+     * immediately before Auto-Sync microphone capture.
+     */
+    suspend fun runBurstSync(
+        samples: Int = 5,
+        spacingMs: Long = 35L,
+        timeoutMs: Long = MAINTENANCE_PING_TIMEOUT_MS,
+    ): SendspinAvrClockSync.Snapshot {
+        val count = samples.coerceIn(1, 10)
+        repeat(count) { idx ->
+            ping(timeoutMs = timeoutMs)
+            if (idx + 1 < count && spacingMs > 0L) {
+                delay(spacingMs)
+            }
+        }
+        return clockSync.snapshot(clockUs())
+    }
+
     suspend fun centerSnap(
         sessionId: String?,
         durationMs: Int = 200,
@@ -551,7 +632,13 @@ class SendspinAvrTransport(
             payload = payload,
         )
         val encoded = json.encodeToString(SendspinAvrEnvelope.serializer(payloadSerializer), envelope)
-        return socket.send(encoded)
+        val sent = socket.send(encoded)
+        if (!sent && _connected.value) {
+            Timber.tag(TAG).w("WebSocket sendOneWay(%s) returned false — closing dead socket", msgType)
+            runCatching { socket.close(WS_CLOSE_ABNORMAL, "WebSocket send failed") }
+            handleSocketClosed(WS_CLOSE_ABNORMAL, "WebSocket send failed")
+        }
+        return sent
     }
 
     private suspend fun <Req, Res> sendRpc(
@@ -623,6 +710,12 @@ class SendspinAvrTransport(
             "playback.resync_required" -> decodeAndEmit(payload, PlaybackResyncRequiredPayload.serializer()) {
                 SendspinAvrPushEvent.PlaybackResyncRequired(sessionId, it)
             }
+            "playback.audio_interrupted" -> decodeAndEmit(payload, PlaybackAudioInterruptedPayload.serializer()) {
+                SendspinAvrPushEvent.AudioInterrupted(sessionId, it)
+            }
+            "playback.audio_recovered" -> decodeAndEmit(payload, PlaybackAudioRecoveredPayload.serializer()) {
+                SendspinAvrPushEvent.AudioRecovered(sessionId, it)
+            }
             "session.released" -> decodeAndEmit(payload, SessionReleasedPayload.serializer()) {
                 SendspinAvrPushEvent.SessionReleased(sessionId, it)
             }
@@ -676,9 +769,12 @@ class SendspinAvrTransport(
     companion object {
         const val DEFAULT_INITIAL_CLOCK_SAMPLES = 8
         const val DEFAULT_PING_INTERVAL_MS = 1_000L
+        const val MAINTENANCE_PING_TIMEOUT_MS = 1_500L
+        const val MAX_CONSECUTIVE_PING_FAILURES = 3
         const val DEFAULT_RPC_TIMEOUT_MS = 3_000L
         const val PLAYBACK_READY_TIMEOUT_MS = 5_000L
         const val STOP_SESSION_TIMEOUT_MS = 200L
+        const val WS_CLOSE_ABNORMAL = 1006
         const val WS_CLOSE_MESSAGE_TOO_BIG = 1009
         private const val TAG = "SendspinAvrTransport"
 

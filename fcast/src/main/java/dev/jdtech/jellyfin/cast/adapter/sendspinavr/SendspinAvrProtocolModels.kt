@@ -51,6 +51,12 @@ object TheaterAudioProtocol {
         "calibration_delay_exceeded",
         "payload_too_large",
         "internal_error",
+        "sync_not_owner",
+        "sync_busy",
+        "sync_discontinuity",
+        "sync_not_armed",
+        "invalid_sync_window",
+        "sync_decode_timeout",
     )
 }
 
@@ -82,6 +88,9 @@ data class AvrCapabilities(
     @SerialName("eac3_joc") val eac3Joc: Boolean = false,
     @SerialName("dts_height_upmix") val dtsHeightUpmix: Boolean = false,
     @SerialName("level_match_bandlimited") val levelMatchBandlimited: Boolean = false,
+    @SerialName("pipeline_health_events") val pipelineHealthEvents: Boolean = false,
+    @SerialName("per_codec_delays") val perCodecDelays: Boolean = false,
+    @SerialName("live_auto_sync") val liveAutoSync: Boolean = false,
 )
 
 @Serializable
@@ -151,6 +160,42 @@ data class SessionStopOkPayload(
 @Serializable
 data class SessionReleasedPayload(
     val reason: String,
+    val retryable: Boolean? = null,
+)
+
+@Serializable
+data class PlaybackAudioInterruptedPayload(
+    @SerialName("barrier_seq") val barrierSeq: Long,
+    val stage: String,
+    val code: String,
+    val retryable: Boolean,
+    val recovering: Boolean,
+    @SerialName("recovery_budget_ms") val recoveryBudgetMs: Int,
+)
+
+@Serializable
+data class PlaybackAudioRecoveredPayload(
+    @SerialName("barrier_seq") val barrierSeq: Long,
+    val stage: String,
+    @SerialName("elapsed_ms") val elapsedMs: Int,
+)
+
+@Serializable
+data class PipelineRecoveryCounters(
+    @SerialName("http_retries") val httpRetries: Long = 0L,
+    @SerialName("decode_skips") val decodeSkips: Long = 0L,
+    @SerialName("alsa_xruns") val alsaXruns: Long = 0L,
+    @SerialName("alsa_reopens") val alsaReopens: Long = 0L,
+)
+
+@Serializable
+data class RoomFaultEvent(
+    @SerialName("ts_us") val tsUs: Long,
+    @SerialName("barrier_seq") val barrierSeq: Long,
+    val stage: String,
+    val code: String,
+    val retryable: Boolean,
+    val recovered: Boolean = false,
 )
 
 @Serializable
@@ -187,6 +232,90 @@ data class LeadBreakdownUs(
 )
 
 @Serializable
+data class LearnedHardwareDelay(
+    @SerialName("delay_us") val delayUs: Long,
+    @SerialName("eld_monitor_name") val eldMonitorName: String? = null,
+    val source: String,
+    val confidence: Double? = null,
+    @SerialName("updated_at_ms") val updatedAtMs: Long,
+)
+
+@Serializable
+data class SyncDelayBudget(
+    @SerialName("decode_prime_us") val decodePrimeUs: Long,
+    @SerialName("dsp_group_delay_us") val dspGroupDelayUs: Long,
+    @SerialName("effective_hw_delay_us") val effectiveHwDelayUs: Long,
+    @SerialName("max_air_flight_us") val maxAirFlightUs: Long,
+    @SerialName("sendspin_buffer_us") val sendspinBufferUs: Long,
+    @SerialName("actual_preroll_us") val actualPrerollUs: Long,
+    @SerialName("launch_margin_us") val launchMarginUs: Long,
+    @SerialName("total_lead_us") val totalLeadUs: Long,
+)
+
+@Serializable
+data class RoomSetSyncDelayPayload(
+    @SerialName("delay_us") val delayUs: Long,
+    val persist: Boolean,
+    val source: String,
+    val confidence: Double? = null,
+)
+
+@Serializable
+data class RoomSetSyncDelayOkPayload(
+    @SerialName("applied_delay_us") val appliedDelayUs: Long,
+    @SerialName("delay_key") val delayKey: String,
+    val persisted: Boolean,
+)
+
+@Serializable
+data class DeleteSyncDelaysResponse(
+    @SerialName("deleted_count") val deletedCount: Int,
+)
+
+@Serializable
+data class RoomArmSyncReferencePayload(
+    @SerialName("duration_ms") val durationMs: Int? = null,
+)
+
+@Serializable
+data class RoomArmSyncReferenceOkPayload(
+    @SerialName("armed_until_avr_us") val armedUntilAvrUs: Long,
+    @SerialName("barrier_seq") val barrierSeq: Long,
+    val mode: String,
+    @SerialName("codec_family") val codecFamily: String,
+)
+
+@Serializable
+data class SyncReferenceRequest(
+    @SerialName("window_start_avr_us") val windowStartAvrUs: Long,
+    @SerialName("window_end_avr_us") val windowEndAvrUs: Long,
+    @SerialName("barrier_seq") val barrierSeq: Long,
+)
+
+data class SyncReferenceSlice(
+    val pcm8kLeI16Bytes: ByteArray,
+    val refStartAvrUs: Long,
+    val sampleRateHz: Int,
+    val barrierSeq: Long,
+    val driftEditEpoch: Long,
+    val appliedHwDelayUs: Long,
+    val airFlightUs: Long,
+    val outputMode: String,
+    val codecFamily: String,
+) {
+    fun decodeSamples(): ShortArray {
+        val count = pcm8kLeI16Bytes.size / 2
+        val out = ShortArray(count)
+        for (i in 0 until count) {
+            val lo = pcm8kLeI16Bytes[i * 2].toInt() and 0xFF
+            val hi = pcm8kLeI16Bytes[i * 2 + 1].toInt()
+            out[i] = ((hi shl 8) or lo).toShort()
+        }
+        return out
+    }
+}
+
+@Serializable
 data class PlaybackReadyOkPayload(
     @SerialName("barrier_seq") val barrierSeq: Long,
     @SerialName("actual_pts_us") val actualPtsUs: Long,
@@ -195,6 +324,9 @@ data class PlaybackReadyOkPayload(
     @SerialName("codec_active") val codecActive: String,
     @SerialName("renderer_mode") val rendererMode: String,
     @SerialName("active_decode_chain") val activeDecodeChain: String,
+    @SerialName("delay_budget_us") val delayBudgetUs: SyncDelayBudget? = null,
+    @SerialName("hw_delay_source") val hwDelaySource: String? = null,
+    @SerialName("delay_key") val delayKey: String? = null,
 )
 
 @Serializable
@@ -466,6 +598,13 @@ data class TelemetrySessionPayload(
     @SerialName("upmix_mode") val upmixMode: String,
     @SerialName("ma_zone_state") val maZoneState: String,
     val speakers: List<SpeakerTelemetry>,
+    @SerialName("pipeline_health") val pipelineHealth: String? = null,
+    @SerialName("last_fault_stage") val lastFaultStage: String? = null,
+    @SerialName("last_fault_code") val lastFaultCode: String? = null,
+    @SerialName("recovery_counters") val recoveryCounters: PipelineRecoveryCounters? = null,
+    @SerialName("delay_budget_us") val delayBudgetUs: SyncDelayBudget? = null,
+    @SerialName("hw_delay_source") val hwDelaySource: String? = null,
+    @SerialName("delay_key") val delayKey: String? = null,
 )
 
 @Serializable
@@ -678,6 +817,14 @@ data class AvrStatusResponse(
     @SerialName("ma_zone_state") val maZoneState: String,
     val speakers: List<SpeakerTelemetry>,
     @SerialName("connected_endpoints") val connectedEndpoints: List<ConnectedEndpointStatus>,
+    @SerialName("pipeline_health") val pipelineHealth: String? = null,
+    @SerialName("recovery_counters") val recoveryCounters: PipelineRecoveryCounters? = null,
+    @SerialName("recent_faults") val recentFaults: List<RoomFaultEvent> = emptyList(),
+    @SerialName("delay_budget_us") val delayBudgetUs: SyncDelayBudget? = null,
+    @SerialName("hw_delay_source") val hwDelaySource: String? = null,
+    @SerialName("delay_key") val delayKey: String? = null,
+    @SerialName("learned_hw_delays") val learnedHwDelays: Map<String, LearnedHardwareDelay> = emptyMap(),
+    @SerialName("storage_degraded") val storageDegraded: Boolean? = null,
 )
 
 @Serializable

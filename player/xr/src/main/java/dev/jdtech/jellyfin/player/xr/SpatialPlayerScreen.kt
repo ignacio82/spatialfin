@@ -437,14 +437,37 @@ fun SpatialPlayerScreen(
         }
     }
 
+    val autoSyncAudioManager = remember(context) {
+        context.getSystemService(android.media.AudioManager::class.java)
+    }
+    val liveAutoSyncController = remember(autoSyncAudioManager, tts) {
+        dev.jdtech.jellyfin.player.core.splitav.LiveAutoSyncController(
+            audioManager = autoSyncAudioManager,
+            suspendVoiceCapture = {
+                dev.jdtech.jellyfin.core.audio.VoiceCaptureSuspensionRegistry.acquire("theater_auto_sync")
+            },
+            onStopTts = { tts.stop() },
+        )
+    }
+    var pendingAutoSyncAfterPermission by remember { mutableStateOf(false) }
+    var showAutoSyncRationale by remember { mutableStateOf(false) }
+
     val audioPermissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             dev.jdtech.jellyfin.core.util.XrPlayerSessionClient.setPermissionPromptPending(false)
             hasAudioPermission = granted
-            if (!granted) {
-                voice.shouldStartVoiceCapture = false
-                voice.voiceFeedback = "Microphone permission required"
-                voiceService.resetState()
+            if (granted && pendingAutoSyncAfterPermission) {
+                pendingAutoSyncAfterPermission = false
+                coroutineScope.launch {
+                    liveAutoSyncController.runAutoSync(SplitAvTheaterBridge.snapshot.value)
+                }
+            } else {
+                pendingAutoSyncAfterPermission = false
+                if (!granted) {
+                    voice.shouldStartVoiceCapture = false
+                    voice.voiceFeedback = "Microphone permission required"
+                    voiceService.resetState()
+                }
             }
         }
     val handTrackingPermissionLauncher =
@@ -577,10 +600,16 @@ fun SpatialPlayerScreen(
     // Immersive 180/360 fills the field of view, so passthrough is always blacked
     // out (the sphere/hemisphere is the environment). Flat/curved panels use the
     // manual opacity override, or 100% when paused and savedPassthroughOpacity when playing.
+    // Suppress the 100% passthrough reset during bounded Theater Audio recovery so the room
+    // stays dark while video pauses waiting for the AVR to reconnect.
+    val isTheaterRecovering =
+        theaterSnapshot?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING
+    val isTheaterRecoveryPrompt =
+        theaterSnapshot?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERY_PROMPT
     val effectivePassthroughOpacity = if (immersiveProjection) {
         0.0f
     } else {
-        passthroughOverrideOpacity ?: if (!isPlaying) 1.0f else savedPassthroughOpacity
+        passthroughOverrideOpacity ?: if (!isPlaying && !isTheaterRecovering) 1.0f else savedPassthroughOpacity
     }
     val passthroughEnabled = XrPassthroughController.isPassthroughActive(effectivePassthroughOpacity)
 
@@ -1323,8 +1352,8 @@ fun SpatialPlayerScreen(
         }
     }
 
-    LaunchedEffect(isActuallyPaused) {
-        if (isActuallyPaused) {
+    LaunchedEffect(isActuallyPaused, isTheaterRecovering) {
+        if (isActuallyPaused && !isTheaterRecovering) {
             revealControls("playback-paused")
             showPausedMascot = false
             delay(PAUSED_MASCOT_DELAY_MS)
@@ -1332,7 +1361,9 @@ fun SpatialPlayerScreen(
             Timber.i("Paused mascot requested after pause delay")
         } else {
             showPausedMascot = false
-            Timber.d("Paused mascot hidden because playback resumed")
+            if (!isActuallyPaused) {
+                Timber.d("Paused mascot hidden because playback resumed")
+            }
         }
     }
 
@@ -3377,9 +3408,32 @@ fun SpatialPlayerScreen(
                         }
                     }
 
+                    val triggerXrAutoSync: () -> Unit = {
+                        val snap = theaterSnapshot
+                        val eligibility = liveAutoSyncController.checkEligibility(snap)
+                        if (!eligibility.canRun) {
+                            SplitAvTheaterBridge.emitClientEvent(
+                                TheaterClientEvent.AutoSyncStatusUpdate(
+                                    dev.jdtech.jellyfin.player.core.splitav.TheaterAutoSyncStatus(
+                                        state = dev.jdtech.jellyfin.player.core.splitav.TheaterAutoSyncState.FAILED,
+                                        message = eligibility.userMessage ?: "Auto-Sync unavailable",
+                                        canUndo = false,
+                                    ),
+                                ),
+                            )
+                        } else if (hasAudioPermission) {
+                            coroutineScope.launch { liveAutoSyncController.runAutoSync(snap) }
+                        } else {
+                            showAutoSyncRationale = true
+                        }
+                    }
+
                     Box(modifier = Modifier.fillMaxSize()) {
+                        val isAutoSyncOverlayVisible = theaterSnapshot?.autoSync?.state != null &&
+                            theaterSnapshot?.autoSync?.state != dev.jdtech.jellyfin.player.core.splitav.TheaterAutoSyncState.IDLE
+                        val showControlPanel = controlsVisible || isActuallyPaused || isTheaterRecovering || isTheaterRecoveryPrompt || isAutoSyncOverlayVisible
                         AnimatedVisibility(
-                            visible = controlsVisible || isActuallyPaused,
+                            visible = showControlPanel,
                             enter = fadeIn(),
                             exit = fadeOut(),
                         ) {
@@ -3400,10 +3454,11 @@ fun SpatialPlayerScreen(
                                 resetAutoHide = { resetAutoHide() },
                                 theaterSnapshot = theaterSnapshot,
                                 onFoldBackToLocal = if (splitAvVideoRole) onEndSplitAvFromMaster else null,
+                                onTriggerAutoSync = triggerXrAutoSync,
                             )
                         }
 
-                        if (!controlsVisible && !isActuallyPaused) {
+                        if (!showControlPanel) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -3534,6 +3589,7 @@ fun SpatialPlayerScreen(
                         }
                     }
                     if (activeDialog == "sync") {
+                        val xrAutoSyncEligibility = liveAutoSyncController.checkEligibility(theaterSnapshot)
                         SpatialDialog(onDismissRequest = { activeDialog = null }) {
                             SyncOffsetDialogContent(
                                 subtitleOffsetMs = subtitleOffsetMs,
@@ -3554,6 +3610,13 @@ fun SpatialPlayerScreen(
                                     viewModel.setAudioOffsetMs(0L)
                                     resetAutoHide()
                                 },
+                                theaterSnapshot = theaterSnapshot,
+                                onTriggerAutoSync = if (theaterSnapshot?.active == true) triggerXrAutoSync else null,
+                                autoSyncDisabledReason = if (theaterSnapshot?.active == true && !xrAutoSyncEligibility.canRun) {
+                                    xrAutoSyncEligibility.userMessage
+                                } else {
+                                    null
+                                },
                                 onDismiss = { activeDialog = null },
                                 showPassthroughControls = !immersiveProjection,
                                 passthroughOpacity = effectivePassthroughOpacity,
@@ -3562,6 +3625,50 @@ fun SpatialPlayerScreen(
                                     resetAutoHide()
                                 },
                             )
+                        }
+                    }
+                    if (showAutoSyncRationale) {
+                        SpatialDialog(onDismissRequest = { showAutoSyncRationale = false }) {
+                            Surface(
+                                shape = RoundedCornerShape(28.dp),
+                                color = Color(0xFF14161B),
+                                modifier = Modifier.width(520.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(28.dp),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                                ) {
+                                    Text(
+                                        text = "Microphone Access for Auto-Sync",
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        color = Color.White,
+                                    )
+                                    Text(
+                                        text = "Auto-Sync listens for 4.5 seconds to measure room speaker timing. Microphone audio stays in memory on this headset and is never saved or sent over the network.",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = Color.White.copy(alpha = 0.85f),
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                    ) {
+                                        TextButton(onClick = { showAutoSyncRationale = false }) {
+                                            Text("Cancel")
+                                        }
+                                        Spacer(Modifier.width(12.dp))
+                                        Button(
+                                            onClick = {
+                                                showAutoSyncRationale = false
+                                                pendingAutoSyncAfterPermission = true
+                                                dev.jdtech.jellyfin.core.util.XrPlayerSessionClient.setPermissionPromptPending(true)
+                                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            },
+                                        ) {
+                                            Text("Continue")
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     if (activeDialog == "chapters") {

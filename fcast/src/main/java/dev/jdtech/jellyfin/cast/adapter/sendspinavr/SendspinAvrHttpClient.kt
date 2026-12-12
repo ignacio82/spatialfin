@@ -219,6 +219,32 @@ class SendspinAvrHttpClient(okHttpClient: OkHttpClient) {
         )
     }
 
+    suspend fun deleteSyncDelays(
+        endpoint: Endpoint,
+        bearerToken: String,
+        roomId: String? = endpoint.roomId,
+        key: String? = null,
+    ): HttpResult<DeleteSyncDelaysResponse> = withBearer(bearerToken) { token ->
+        val params = buildList {
+            roomId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                add("room_id=${java.net.URLEncoder.encode(it, "UTF-8")}")
+            }
+            key?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                add("key=${java.net.URLEncoder.encode(it, "UTF-8")}")
+            }
+        }
+        val querySuffix = if (params.isEmpty()) "" else "?${params.joinToString("&")}"
+        executeJson(
+            request = requestBuilder(endpoint)
+                .url("${endpoint.baseHttpUrl()}/api/v1/room/sync-delays$querySuffix")
+                .header("Authorization", "Bearer $token")
+                .withRoomHeader(endpoint)
+                .delete()
+                .build(),
+            deserializer = DeleteSyncDelaysResponse.serializer(),
+        )
+    }
+
     suspend fun getInfo(endpoint: Endpoint, bearerToken: String): HttpResult<HelloOkPayload> =
         withBearer(bearerToken) { token ->
             executeJson(
@@ -716,6 +742,91 @@ class SendspinAvrHttpClient(okHttpClient: OkHttpClient) {
         }
     }
 
+    suspend fun fetchSyncReference(
+        endpoint: Endpoint,
+        bearerToken: String,
+        sessionId: String,
+        windowStartAvrUs: Long,
+        windowEndAvrUs: Long,
+        barrierSeq: Long,
+    ): HttpResult<SyncReferenceSlice> = withBearer(bearerToken) { token ->
+        val bodyJson = json.encodeToString(
+            SyncReferenceRequest.serializer(),
+            SyncReferenceRequest(
+                windowStartAvrUs = windowStartAvrUs,
+                windowEndAvrUs = windowEndAvrUs,
+                barrierSeq = barrierSeq,
+            ),
+        )
+        val req = requestBuilder(endpoint)
+            .url("${endpoint.baseHttpUrl()}/api/v1/sessions/${encodePathSegment(sessionId)}/sync-reference")
+            .header("Authorization", "Bearer $token")
+            .withRoomHeader(endpoint)
+            .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        try {
+            val response = awaitCall(client.newCall(req))
+            response.use { resp ->
+                if (!resp.isSuccessful) {
+                    val raw = resp.body.string()
+                    return@withBearer parseHttpError(resp, raw)
+                }
+                val bytes = resp.body.bytes()
+                if (bytes.size > MAX_SYNC_REFERENCE_BYTES) {
+                    return@withBearer HttpResult.Error(
+                        httpStatus = resp.code,
+                        errorCode = "payload_too_large",
+                        message = "Sync reference payload exceeded ${MAX_SYNC_REFERENCE_BYTES} bytes",
+                        retryable = false,
+                    )
+                }
+                val refStartUs = resp.header("X-Ref-Start-Avr-Us")?.trim()?.toLongOrNull()
+                    ?: return@withBearer HttpResult.Error(
+                        httpStatus = resp.code,
+                        errorCode = "internal_error",
+                        message = "Missing X-Ref-Start-Avr-Us header",
+                        retryable = false,
+                    )
+                val sampleRateHz = resp.header("X-Ref-Sample-Rate-Hz")?.trim()?.toIntOrNull() ?: 8_000
+                val respBarrierSeq = resp.header("X-Barrier-Seq")?.trim()?.toLongOrNull() ?: barrierSeq
+                val driftEditEpoch = resp.header("X-Drift-Edit-Epoch")?.trim()?.toLongOrNull() ?: 0L
+                val appliedHwDelayUs = resp.header("X-Applied-Hw-Delay-Us")?.trim()?.toLongOrNull() ?: 0L
+                val airFlightUs = resp.header("X-Air-Flight-Us")?.trim()?.toLongOrNull() ?: 0L
+                val outputMode = resp.header("X-Output-Mode")?.trim().orEmpty().ifBlank { "lpcm" }
+                val codecFamily = resp.header("X-Codec-Family")?.trim().orEmpty().ifBlank { "lpcm" }
+                HttpResult.Success(
+                    value = SyncReferenceSlice(
+                        pcm8kLeI16Bytes = bytes,
+                        refStartAvrUs = refStartUs,
+                        sampleRateHz = sampleRateHz,
+                        barrierSeq = respBarrierSeq,
+                        driftEditEpoch = driftEditEpoch,
+                        appliedHwDelayUs = appliedHwDelayUs,
+                        airFlightUs = airFlightUs,
+                        outputMode = outputMode,
+                        codecFamily = codecFamily,
+                    ),
+                )
+            }
+        } catch (e: IOException) {
+            if (e is javax.net.ssl.SSLPeerUnverifiedException) {
+                HttpResult.Error(
+                    httpStatus = 0,
+                    errorCode = "tls_pin_mismatch",
+                    message = e.message ?: "Theater AVR TLS certificate pin mismatch",
+                    retryable = false,
+                )
+            } else {
+                HttpResult.Error(
+                    httpStatus = 0,
+                    errorCode = "internal_error",
+                    message = e.message ?: "HTTP transport failure",
+                    retryable = true,
+                )
+            }
+        }
+    }
+
     private fun parseHttpError(response: Response, rawBody: String): HttpResult.Error {
         val retryAfterSeconds = response.header("Retry-After")?.trim()?.toLongOrNull()
         val parsed = runCatching {
@@ -763,6 +874,7 @@ class SendspinAvrHttpClient(okHttpClient: OkHttpClient) {
         java.net.URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
 
     private companion object {
+        const val MAX_SYNC_REFERENCE_BYTES = 128 * 1024
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         val WAV_MEDIA_TYPE = "audio/wav".toMediaType()
         val TEXT_MEDIA_TYPE = "text/plain; charset=utf-8".toMediaType()

@@ -313,6 +313,10 @@ class SplitAvEngineSendspinAvrTest {
                             when (type) {
                                 "hello" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","payload":${helloOkPayload()}}""")
                                 "session.start" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"accepted":true,"barrier_seq":1}}""")
+                                "playback.load" -> {
+                                    val seq = obj["payload"]!!.jsonObject["barrier_seq"]!!.jsonPrimitive.long
+                                    webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"barrier_seq":$seq}}""")
+                                }
                                 "playback.ready" -> {
                                     val seq = obj["payload"]!!.jsonObject["barrier_seq"]!!.jsonPrimitive.long
                                     readyBarrierSeqs += seq
@@ -346,8 +350,14 @@ class SplitAvEngineSendspinAvrTest {
                 waitUntil { master.holdRequests.any { it.first == expectedSeq } }
                 master.emitFirstFrameReady(expectedSeq)
             }
-            waitUntil { engine.state.value == SplitAvController.State.Idle }
+            // Phase 1 holds paused in RECOVERY_PROMPT instead of silently folding back.
+            waitUntil {
+                engine.theaterSnapshot.value?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERY_PROMPT
+            }
             assertEquals(listOf(1L, 2L, 3L, 4L), readyBarrierSeqs.toList())
+            assertEquals(0, master.foldBackCount)
+            engine.handleTheaterClientEvent(TheaterClientEvent.FoldBackRequested)
+            waitUntil { engine.state.value == SplitAvController.State.Idle }
             assertEquals(1, master.foldBackCount)
             assertEquals(false, master.mutedCalls.last())
         } finally {
@@ -434,6 +444,10 @@ class SplitAvEngineSendspinAvrTest {
                             when (type) {
                                 "hello" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","payload":${helloOkPayload()}}""")
                                 "session.start" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"accepted":true,"barrier_seq":1}}""")
+                                "playback.load" -> {
+                                    val seq = obj["payload"]!!.jsonObject["barrier_seq"]!!.jsonPrimitive.long
+                                    webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"barrier_seq":$seq}}""")
+                                }
                                 "playback.ready" -> {
                                     val seq = obj["payload"]!!.jsonObject["barrier_seq"]!!.jsonPrimitive.long
                                     webSocket.send(
@@ -488,6 +502,11 @@ class SplitAvEngineSendspinAvrTest {
                 waitUntil { engine.state.value == SplitAvController.State.Playing }
             }
             ws.send("""{"v":1,"type":"playback.resync_required","session_id":"sess-test-1","payload":{"barrier_seq":4,"drift_us":90000}}""")
+            waitUntil {
+                engine.theaterSnapshot.value?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERY_PROMPT &&
+                    "resync_cap" in stopReasons
+            }
+            engine.handleTheaterClientEvent(TheaterClientEvent.FoldBackRequested)
             waitUntil { engine.state.value == SplitAvController.State.Idle }
             assertEquals(1, master.foldBackCount)
             assertTrue("resync_cap" in stopReasons)
@@ -580,9 +599,12 @@ class SplitAvEngineSendspinAvrTest {
             pingIntervalMs = 0L,
         )
         try {
-            // auth_invalid fires callback + requiresRepair banner
+            // auth_invalid fires callback + requiresRepair banner in RECOVERY_PROMPT
             engine.start(testConfig())
-            waitUntil { engine.state.value == SplitAvController.State.Idle && authInvalidCalls.isNotEmpty() }
+            waitUntil {
+                engine.theaterSnapshot.value?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERY_PROMPT &&
+                    authInvalidCalls.isNotEmpty()
+            }
             assertEquals(listOf("avr-550e8400e29b41d4a716446655440000"), authInvalidCalls.toList())
             assertTrue(engine.theaterSnapshot.value?.banner?.requiresRepair == true)
 
@@ -660,8 +682,13 @@ class SplitAvEngineSendspinAvrTest {
             engine.start(testConfig())
             waitUntil { master.holdRequests.isNotEmpty() }
             // Never emit firstFrameReady — barrier timeout must NOT be swallowed by CancellationException.
-            waitUntil { engine.state.value == SplitAvController.State.Idle }
+            waitUntil {
+                engine.theaterSnapshot.value?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERY_PROMPT &&
+                    "barrier_timeout" in stopReasons
+            }
             assertEquals("seek_timeout", engine.theaterSnapshot.value?.banner?.code)
+            engine.handleTheaterClientEvent(TheaterClientEvent.FoldBackRequested)
+            waitUntil { engine.state.value == SplitAvController.State.Idle }
             assertEquals(1, master.foldBackCount)
             assertEquals(true, master.isPlaying.value)
             assertTrue("barrier_timeout" in stopReasons)
@@ -792,6 +819,10 @@ class SplitAvEngineSendspinAvrTest {
                             when (type) {
                                 "hello" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","payload":${helloOkPayload()}}""")
                                 "session.start" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"accepted":true,"barrier_seq":1}}""")
+                                "playback.load" -> {
+                                    val seq = obj["payload"]!!.jsonObject["barrier_seq"]!!.jsonPrimitive.long
+                                    webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"barrier_seq":$seq}}""")
+                                }
                                 "playback.ready" -> {
                                     val seq = obj["payload"]!!.jsonObject["barrier_seq"]!!.jsonPrimitive.long
                                     webSocket.send(
@@ -868,6 +899,10 @@ class SplitAvEngineSendspinAvrTest {
                             when (type) {
                                 "hello" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","payload":${helloOkPayload()}}""")
                                 "session.start" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"accepted":true,"barrier_seq":1}}""")
+                                "playback.load" -> {
+                                    val seq = obj["payload"]!!.jsonObject["barrier_seq"]!!.jsonPrimitive.long
+                                    webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"barrier_seq":$seq}}""")
+                                }
                                 "playback.ready" -> {
                                     readyCount.incrementAndGet()
                                     val seq = obj["payload"]!!.jsonObject["barrier_seq"]!!.jsonPrimitive.long
@@ -1024,6 +1059,417 @@ class SplitAvEngineSendspinAvrTest {
             // CecVolumeStep dispatches room.set_volume { cec_step }
             engine.handleTheaterClientEvent(TheaterClientEvent.CecVolumeStep("volume_up"))
             waitUntil { receivedCecSteps.contains("volume_up") }
+        } finally {
+            serverWs?.close(1000, "done")
+            engine.shutdown()
+        }
+    }
+
+    @Test
+    fun `audio interrupted pauses video and resumes on recovered without losing user pause`() = runBlocking {
+        var serverWs: WebSocket? = null
+        val nowUs = 10_000_000L
+        server.enqueue(
+            MockResponse.Builder()
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            openedServerSockets += webSocket
+                            serverWs = webSocket
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(code, reason)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val obj = json.parseToJsonElement(text).jsonObject
+                            val type = obj["type"]!!.jsonPrimitive.content
+                            val id = obj["id"]?.jsonPrimitive?.content ?: return
+                            val sessionId = obj["session_id"]?.jsonPrimitive?.content
+                            when (type) {
+                                "hello" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","payload":${helloOkPayload()}}""")
+                                "session.start" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"accepted":true,"barrier_seq":1}}""")
+                                "playback.load" -> {
+                                    val seq = obj["payload"]!!.jsonObject["barrier_seq"]!!.jsonPrimitive.long
+                                    webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"barrier_seq":$seq}}""")
+                                }
+                                "playback.ready" -> {
+                                    val seq = obj["payload"]!!.jsonObject["barrier_seq"]!!.jsonPrimitive.long
+                                    val pts = obj["payload"]!!.jsonObject["actual_pts_us"]!!.jsonPrimitive.long
+                                    webSocket.send(
+                                        """{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"barrier_seq":$seq,"actual_pts_us":$pts,"t_play_avr_us":${nowUs + 5_000_000L},"lead_breakdown_us":{"decode_prime_us":10000,"dsp_group_delay_us":18500,"max_air_flight_us":9000,"sendspin_buffer_us":600000,"max_uncompensated_hw_us":0,"launch_margin_us":40000},"codec_active":"truehd","renderer_mode":"truehd_vbap","active_decode_chain":"truehd+vbap"}}""",
+                                    )
+                                }
+                                "session.stop" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"stopped":true}}""")
+                            }
+                        }
+                    },
+                )
+                .build(),
+        )
+
+        val master = FakeVideoMaster()
+        val masterFlow = MutableStateFlow<SplitAvVideoMaster?>(master)
+        val engine = SendspinAvrSplitAvEngine(
+            transportFactory = { SendspinAvrTransport(httpClient, clockUs = { nowUs }) },
+            clockUs = { nowUs },
+            masterFlow = masterFlow,
+            heartbeatIntervalMs = 5_000L,
+            videoTimingIntervalMs = 5_000L,
+            initialClockSamples = 0,
+            pingIntervalMs = 0L,
+        )
+        try {
+            engine.start(testConfig())
+            waitUntil { master.holdRequests.isNotEmpty() }
+            master.emitFirstFrameReady(barrierSeq = 1L, ptsUs = 5_000_000L)
+            waitUntil { engine.state.value == SplitAvController.State.Playing }
+            assertEquals(dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.PLAYING, engine.theaterSnapshot.value?.phase)
+
+            val ws = checkNotNull(serverWs)
+            ws.send(
+                """{"v":1,"type":"playback.audio_interrupted","session_id":"sess-test-1","payload":{"barrier_seq":1,"stage":"ingest","code":"http_timeout","retryable":true,"recovering":true,"recovery_budget_ms":4500}}""",
+            )
+            waitUntil { engine.theaterSnapshot.value?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING }
+            assertTrue(master.pauseCount >= 1)
+
+            ws.send(
+                """{"v":1,"type":"playback.audio_recovered","session_id":"sess-test-1","payload":{"barrier_seq":1,"stage":"ingest","elapsed_ms":420}}""",
+            )
+            waitUntil { master.holdRequests.size >= 2 }
+            val nextSeq = master.holdRequests.last().first
+            master.emitFirstFrameReady(barrierSeq = nextSeq, ptsUs = 5_000_000L)
+            waitUntil { engine.theaterSnapshot.value?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.PLAYING }
+            assertTrue(master.isPlaying.value)
+        } finally {
+            serverWs?.close(1000, "done")
+            engine.shutdown()
+        }
+    }
+
+    @Test
+    fun `taken_over release enters non-retryable prompt and manual foldback supports later reconnect`() = runBlocking {
+        var serverWs1: WebSocket? = null
+        var serverWs2: WebSocket? = null
+        val nowUs = 10_000_000L
+
+        fun makeListener(onOpenWs: (WebSocket) -> Unit) = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                openedServerSockets += webSocket
+                onOpenWs(webSocket)
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(code, reason)
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val obj = json.parseToJsonElement(text).jsonObject
+                val type = obj["type"]!!.jsonPrimitive.content
+                val id = obj["id"]?.jsonPrimitive?.content ?: return
+                val sessionId = obj["session_id"]?.jsonPrimitive?.content
+                when (type) {
+                    "hello" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","payload":${helloOkPayload()}}""")
+                    "session.start" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"accepted":true,"barrier_seq":1}}""")
+                    "playback.ready" -> {
+                        val seq = obj["payload"]!!.jsonObject["barrier_seq"]!!.jsonPrimitive.long
+                        val pts = obj["payload"]!!.jsonObject["actual_pts_us"]!!.jsonPrimitive.long
+                        webSocket.send(
+                            """{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"barrier_seq":$seq,"actual_pts_us":$pts,"t_play_avr_us":${nowUs + 5_000_000L},"lead_breakdown_us":{"decode_prime_us":10000,"dsp_group_delay_us":18500,"max_air_flight_us":9000,"sendspin_buffer_us":600000,"max_uncompensated_hw_us":0,"launch_margin_us":40000},"codec_active":"truehd","renderer_mode":"truehd_vbap","active_decode_chain":"truehd+vbap"}}""",
+                        )
+                    }
+                    "session.stop" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"stopped":true}}""")
+                }
+            }
+        }
+
+        server.enqueue(MockResponse.Builder().webSocketUpgrade(makeListener { serverWs1 = it }).build())
+        server.enqueue(MockResponse.Builder().webSocketUpgrade(makeListener { serverWs2 = it }).build())
+
+        val master = FakeVideoMaster()
+        val masterFlow = MutableStateFlow<SplitAvVideoMaster?>(master)
+        val engine = SendspinAvrSplitAvEngine(
+            transportFactory = { SendspinAvrTransport(httpClient, clockUs = { nowUs }) },
+            clockUs = { nowUs },
+            masterFlow = masterFlow,
+            heartbeatIntervalMs = 5_000L,
+            videoTimingIntervalMs = 5_000L,
+            initialClockSamples = 0,
+            pingIntervalMs = 0L,
+        )
+        try {
+            engine.start(testConfig())
+            waitUntil { master.holdRequests.isNotEmpty() }
+            master.emitFirstFrameReady(barrierSeq = 1L, ptsUs = 5_000_000L)
+            waitUntil { engine.state.value == SplitAvController.State.Playing }
+
+            // Non-retryable taken_over jumps straight to RECOVERY_PROMPT without retrying
+            checkNotNull(serverWs1).send(
+                """{"v":1,"type":"session.released","session_id":"sess-test-1","payload":{"reason":"taken_over","retryable":false}}""",
+            )
+            waitUntil {
+                engine.theaterSnapshot.value?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERY_PROMPT
+            }
+            assertFalse(engine.theaterSnapshot.value?.canRetryRoom ?: true)
+
+            // User clicks Switch to Local Audio
+            engine.handleTheaterClientEvent(TheaterClientEvent.FoldBackRequested)
+            waitUntil {
+                engine.theaterSnapshot.value?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.FOLDED_BACK_LOCAL
+            }
+            assertTrue(master.foldBackCount >= 1)
+            assertTrue(engine.hasRecoverableSession())
+
+            // Manual ReconnectRequested re-mutes local audio symmetrically and reconnects
+            engine.handleTheaterClientEvent(TheaterClientEvent.ReconnectRequested)
+            waitUntil { serverWs2 != null && master.holdRequests.size >= 2 }
+            assertEquals(true, master.mutedCalls.last())
+            master.emitFirstFrameReady(barrierSeq = 1L, ptsUs = 5_000_000L)
+            waitUntil { engine.theaterSnapshot.value?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.PLAYING }
+        } finally {
+            serverWs1?.close(1000, "done")
+            serverWs2?.close(1000, "done")
+            engine.shutdown()
+        }
+    }
+
+    @Test
+    fun `sync delay nudges coalesce via debounce, persist immediately, and SetClientDisplayOffset persists`() = runBlocking {
+        var serverWs: WebSocket? = null
+        val nowUs = 10_000_000L
+        val receivedSetSyncDelays = mutableListOf<Pair<Long, Boolean>>()
+        val readyBarrierSeqs = mutableListOf<Long>()
+
+        server.enqueue(
+            MockResponse.Builder()
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            openedServerSockets += webSocket
+                            serverWs = webSocket
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(code, reason)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val obj = json.parseToJsonElement(text).jsonObject
+                            val type = obj["type"]!!.jsonPrimitive.content
+                            val id = obj["id"]?.jsonPrimitive?.content ?: return
+                            val sessionId = obj["session_id"]?.jsonPrimitive?.content
+                            val payload = obj["payload"]?.jsonObject
+                            when (type) {
+                                "hello" -> {
+                                    val helloJson = helloOkPayload().replace(
+                                        """"dts_height_upmix":true""",
+                                        """"dts_height_upmix":true,"per_codec_delays":true,"live_auto_sync":true,"pipeline_health_events":true""",
+                                    )
+                                    webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","payload":$helloJson}""")
+                                }
+                                "session.start" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"accepted":true,"barrier_seq":1}}""")
+                                "playback.ready" -> {
+                                    val seq = payload!!["barrier_seq"]!!.jsonPrimitive.long
+                                    val pts = payload["actual_pts_us"]!!.jsonPrimitive.long
+                                    readyBarrierSeqs += seq
+                                    webSocket.send(
+                                        """{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"barrier_seq":$seq,"actual_pts_us":$pts,"t_play_avr_us":${nowUs + 5_000_000L},"lead_breakdown_us":{"decode_prime_us":10000,"dsp_group_delay_us":18500,"max_air_flight_us":9000,"sendspin_buffer_us":80000,"max_uncompensated_hw_us":0,"launch_margin_us":40000},"delay_budget_us":{"decode_prime_us":10000,"sendspin_buffer_us":80000,"actual_preroll_us":80000,"dsp_group_delay_us":18500,"effective_hw_delay_us":145000,"max_air_flight_us":9000,"launch_margin_us":40000,"total_lead_us":302500},"hw_delay_source":"learned","delay_key":"local-hdmi-0:bitstream:truehd","codec_active":"truehd","renderer_mode":"hdmi_bitstream","active_decode_chain":"truehd-atmos -> iec61937-spdif -> alsa-hdmi"}}""",
+                                    )
+                                }
+                                "room.set_sync_delay" -> {
+                                    val d = payload!!["delay_us"]!!.jsonPrimitive.long
+                                    val p = payload["persist"]!!.jsonPrimitive.content.toBoolean()
+                                    receivedSetSyncDelays += d to p
+                                    webSocket.send(
+                                        """{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"applied_delay_us":$d,"delay_key":"local-hdmi-0:bitstream:truehd","persisted":$p}}""",
+                                    )
+                                }
+                                "session.stop" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"stopped":true}}""")
+                            }
+                        }
+                    },
+                )
+                .build(),
+        )
+
+        val persistedOffsets = mutableListOf<Int>()
+        val master = FakeVideoMaster()
+        val masterFlow = MutableStateFlow<SplitAvVideoMaster?>(master)
+        val engine = SendspinAvrSplitAvEngine(
+            transportFactory = { SendspinAvrTransport(httpClient, clockUs = { nowUs }) },
+            httpClient = dev.jdtech.jellyfin.cast.adapter.sendspinavr.SendspinAvrHttpClient(httpClient),
+            clockUs = { nowUs },
+            masterFlow = masterFlow,
+            onClientDisplayOffsetChanged = { persistedOffsets += it },
+            heartbeatIntervalMs = 5_000L,
+            videoTimingIntervalMs = 5_000L,
+            syncDelayDebounceMs = 80L,
+            initialClockSamples = 0,
+            pingIntervalMs = 0L,
+        )
+        try {
+            engine.start(testConfig())
+            waitUntil { master.holdRequests.isNotEmpty() }
+            master.emitFirstFrameReady(barrierSeq = 1L, ptsUs = 5_000_000L)
+            waitUntil { engine.state.value == SplitAvController.State.Playing }
+
+            assertTrue(engine.theaterSnapshot.value?.perCodecDelaysSupported == true)
+            assertTrue(engine.theaterSnapshot.value?.liveAutoSyncSupported == true)
+            assertEquals(145_000L, engine.theaterSnapshot.value?.telemetry?.effectiveHwDelayUs)
+            assertEquals("learned", engine.theaterSnapshot.value?.telemetry?.hwDelaySource)
+
+            // Three rapid non-persisted nudges coalesce into a single room.set_sync_delay
+            engine.handleTheaterClientEvent(TheaterClientEvent.AdjustTheaterSyncDelay(170_000L, persist = false))
+            engine.handleTheaterClientEvent(TheaterClientEvent.AdjustTheaterSyncDelay(195_000L, persist = false))
+            engine.handleTheaterClientEvent(TheaterClientEvent.AdjustTheaterSyncDelay(220_000L, persist = false))
+            waitUntil { receivedSetSyncDelays.size == 1 }
+            assertEquals(220_000L to false, receivedSetSyncDelays.single())
+            waitUntil { master.holdRequests.size >= 2 }
+            master.emitFirstFrameReady(barrierSeq = master.holdRequests.last().first, ptsUs = 5_000_000L)
+            waitUntil { readyBarrierSeqs.size >= 2 }
+
+            // Persisted save fires immediately without waiting for debounce
+            engine.handleTheaterClientEvent(TheaterClientEvent.AdjustTheaterSyncDelay(220_000L, persist = true))
+            waitUntil { receivedSetSyncDelays.size == 2 }
+            assertEquals(220_000L to true, receivedSetSyncDelays.last())
+            waitUntil { master.holdRequests.size >= 3 }
+            master.emitFirstFrameReady(barrierSeq = master.holdRequests.last().first, ptsUs = 5_000_000L)
+            waitUntil { readyBarrierSeqs.size >= 3 }
+
+            // SetClientDisplayOffset invokes :main persistence callback and updates snapshot + triggers calibration barrier
+            engine.handleTheaterClientEvent(TheaterClientEvent.SetClientDisplayOffset(40))
+            assertEquals(listOf(40), persistedOffsets)
+            assertEquals(40, engine.theaterSnapshot.value?.clientDisplayOffsetMs)
+            waitUntil { master.holdRequests.size >= 4 }
+            master.emitFirstFrameReady(barrierSeq = master.holdRequests.last().first, ptsUs = 5_000_000L)
+            waitUntil { readyBarrierSeqs.size >= 4 }
+            // Calibration barriers must never trigger fold-back even after 4+ barriers
+            assertEquals(dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.PLAYING, engine.theaterSnapshot.value?.phase)
+        } finally {
+            serverWs?.close(1000, "done")
+            engine.shutdown()
+        }
+    }
+
+    @Test
+    fun `auto sync persists learned delay and undo deletes first-time entry via DELETE`() = runBlocking {
+        var serverWs: WebSocket? = null
+        val nowUs = 10_000_000L
+        val setSyncCalls = CopyOnWriteArrayList<Triple<Long, Boolean, String>>()
+
+        server.enqueue(
+            MockResponse.Builder()
+                .webSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            openedServerSockets += webSocket
+                            serverWs = webSocket
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(code, reason)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val obj = json.parseToJsonElement(text).jsonObject
+                            val type = obj["type"]!!.jsonPrimitive.content
+                            val id = obj["id"]?.jsonPrimitive?.content ?: return
+                            val sessionId = obj["session_id"]?.jsonPrimitive?.content
+                            val payload = obj["payload"]?.jsonObject
+                            when (type) {
+                                "hello" -> {
+                                    val helloJson = helloOkPayload().replace(
+                                        """"dts_height_upmix":true""",
+                                        """"dts_height_upmix":true,"per_codec_delays":true,"live_auto_sync":true,"pipeline_health_events":true""",
+                                    )
+                                    webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","payload":$helloJson}""")
+                                }
+                                "session.start" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"accepted":true,"barrier_seq":1}}""")
+                                "playback.ready" -> {
+                                    val seq = payload!!["barrier_seq"]!!.jsonPrimitive.long
+                                    val pts = payload["actual_pts_us"]!!.jsonPrimitive.long
+                                    webSocket.send(
+                                        """{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"barrier_seq":$seq,"actual_pts_us":$pts,"t_play_avr_us":${nowUs + 5_000_000L},"lead_breakdown_us":{"decode_prime_us":10000,"dsp_group_delay_us":0,"max_air_flight_us":8000,"sendspin_buffer_us":80000,"max_uncompensated_hw_us":0,"launch_margin_us":40000},"delay_budget_us":{"decode_prime_us":10000,"sendspin_buffer_us":80000,"actual_preroll_us":80000,"dsp_group_delay_us":0,"effective_hw_delay_us":20000,"max_air_flight_us":8000,"launch_margin_us":40000,"total_lead_us":158000},"hw_delay_source":"default","delay_key":"local-hdmi-0:bitstream:truehd","codec_active":"truehd","renderer_mode":"hdmi_bitstream","active_decode_chain":"truehd-atmos -> iec61937-spdif -> alsa-hdmi"}}""",
+                                    )
+                                }
+                                "room.set_sync_delay" -> {
+                                    val d = payload!!["delay_us"]!!.jsonPrimitive.long
+                                    val p = payload["persist"]!!.jsonPrimitive.content.toBoolean()
+                                    val src = payload["source"]!!.jsonPrimitive.content
+                                    setSyncCalls += Triple(d, p, src)
+                                    webSocket.send(
+                                        """{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"applied_delay_us":$d,"delay_key":"local-hdmi-0:bitstream:truehd","persisted":$p}}""",
+                                    )
+                                }
+                                "session.stop" -> webSocket.send("""{"v":1,"type":"rpc.ok","id":"$id","session_id":"$sessionId","payload":{"stopped":true}}""")
+                            }
+                        }
+                    },
+                )
+                .build(),
+        )
+        // Enqueue HTTP DELETE response for Undo (since prior source was "default", priorEntry == null)
+        server.enqueue(MockResponse(code = 200, body = """{"deleted_count":1}"""))
+
+        val master = FakeVideoMaster()
+        val masterFlow = MutableStateFlow<SplitAvVideoMaster?>(master)
+        val engine = SendspinAvrSplitAvEngine(
+            transportFactory = { SendspinAvrTransport(httpClient, clockUs = { nowUs }) },
+            httpClient = dev.jdtech.jellyfin.cast.adapter.sendspinavr.SendspinAvrHttpClient(httpClient),
+            clockUs = { nowUs },
+            masterFlow = masterFlow,
+            heartbeatIntervalMs = 5_000L,
+            videoTimingIntervalMs = 5_000L,
+            initialClockSamples = 0,
+            pingIntervalMs = 0L,
+        )
+        try {
+            engine.start(testConfig())
+            waitUntil { master.holdRequests.isNotEmpty() }
+            master.emitFirstFrameReady(barrierSeq = 1L, ptsUs = 5_000_000L)
+            waitUntil { engine.state.value == SplitAvController.State.Playing }
+
+            engine.handleTheaterClientEvent(
+                TheaterClientEvent.AutoSyncResult(
+                    syncAttemptId = "sync-1",
+                    accepted = true,
+                    withinDeadband = false,
+                    rejectReason = null,
+                    measuredLagUs = 145_000L,
+                    recommendedHwDelayUs = 165_000L,
+                    appliedHwDelayUs = 20_000L,
+                    clockUncertaintyUs = 1_200L,
+                    refRmsDbfs = -18.0,
+                    micRmsDbfs = -26.0,
+                    psr = 14.5,
+                    subwindowSpreadUs = 1_500L,
+                    confidence = 0.85,
+                    micSource = "UNPROCESSED",
+                    routedDeviceType = 15,
+                    outputMode = "hdmi_bitstream",
+                    codecFamily = "truehd",
+                ),
+            )
+            waitUntil { setSyncCalls.size == 1 }
+            assertEquals(Triple(165_000L, true, "auto_sync"), setSyncCalls[0])
+            assertTrue(engine.theaterSnapshot.value?.autoSync?.canUndo == true)
+
+            // Complete calibration barrier before Undo
+            waitUntil { master.holdRequests.size >= 2 }
+            master.emitFirstFrameReady(barrierSeq = master.holdRequests.last().first, ptsUs = 5_000_000L)
+            waitUntil { engine.theaterSnapshot.value?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.PLAYING }
+
+            // Undo must DELETE the newly created learned entry and reapply 20_000 us non-persisted
+            engine.handleTheaterClientEvent(TheaterClientEvent.UndoAutoSyncRequested)
+            waitUntil { setSyncCalls.size == 2 }
+            assertEquals(Triple(20_000L, false, "manual"), setSyncCalls[1])
+            // First request on MockWebServer was WS upgrade; second was HTTP DELETE /api/v1/room/sync-delays?key=...
+            server.takeRequest() // WS upgrade
+            val deleteReq = server.takeRequest()
+            assertEquals("DELETE", deleteReq.method)
+            assertTrue(deleteReq.target.contains("/api/v1/room/sync-delays"))
+            assertTrue(deleteReq.target.contains("local-hdmi-0%3Abitstream%3Atruehd"))
         } finally {
             serverWs?.close(1000, "done")
             engine.shutdown()

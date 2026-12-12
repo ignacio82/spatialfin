@@ -4,6 +4,7 @@ import android.media.MediaFormat
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -36,6 +37,7 @@ class PlayerSplitAvAdapter(
     private val onFoldBackToLocal: () -> Unit = {},
     private val mediaStartOffsetUsProvider: () -> Long = { 0L },
     private val onTPlayLaunchErrorUs: (Long) -> Unit = {},
+    private val onSplitAvAudioDisabledChanged: (Boolean) -> Unit = {},
 ) : SplitAvVideoMaster {
 
     private val _isPlaying = MutableStateFlow(false)
@@ -288,8 +290,19 @@ class PlayerSplitAvAdapter(
         if (muted) {
             if (player.volume > 0f) savedVolume = player.volume
             player.volume = 0f
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+                .build()
+            onSplitAvAudioDisabledChanged(true)
+            _splitAvActive.value = true
         } else {
             player.volume = savedVolume
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .build()
+            onSplitAvAudioDisabledChanged(false)
             _splitAvActive.value = false
         }
     }

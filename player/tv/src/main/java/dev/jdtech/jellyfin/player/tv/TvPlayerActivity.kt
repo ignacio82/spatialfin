@@ -539,7 +539,9 @@ class TvPlayerActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
         val snapshot = SplitAvTheaterBridge.snapshot.value
-        if (snapshot != null && snapshot.active && event.action == AndroidKeyEvent.ACTION_DOWN) {
+        val isRecovering = snapshot?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING ||
+            snapshot?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERY_PROMPT
+        if (snapshot != null && snapshot.active && !isRecovering && event.action == AndroidKeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 AndroidKeyEvent.KEYCODE_VOLUME_UP,
                 AndroidKeyEvent.KEYCODE_VOLUME_DOWN,
@@ -783,6 +785,11 @@ class TvPlayerActivity : AppCompatActivity() {
                         }
                     }
                 },
+                onSplitAvAudioDisabledChanged = { disabled ->
+                    runOnUiThread {
+                        viewModel.splitAvAudioDisabled = disabled
+                    }
+                },
             )
             splitAvAdapter = adapter
             player.trackSelectionParameters = player.trackSelectionParameters
@@ -876,6 +883,9 @@ private fun TvPlayerScreen(
     }
 
     fun togglePlaybackFromRemote() {
+        if (theaterSnapshot?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING) {
+            return
+        }
         if (player.playWhenReady || player.isPlaying) {
             player.pause()
         } else {
@@ -954,7 +964,26 @@ private fun TvPlayerScreen(
     // while paused), then resume so audio and video start together. The gate is
     // one-shot — normal pause/resume after startup is untouched.
     val gateWantsPlay = remember { mutableStateOf(false) }
-    DisposableEffect(player, firstFrameRendered) {
+    val splitAvControlsPlayback = viewModel.splitAvAudioDisabled || theaterSnapshot?.active == true
+    DisposableEffect(player, firstFrameRendered, splitAvControlsPlayback) {
+        if (splitAvControlsPlayback) {
+            val splitStateListener =
+                object : Player.Listener {
+                    override fun onIsPlayingChanged(playing: Boolean) {
+                        isPlaying = playing
+                    }
+
+                    override fun onRenderedFirstFrame() {
+                        firstFrameRendered = true
+                    }
+                }
+            if (player.isPlaying) {
+                firstFrameRendered = true
+            }
+            isPlaying = player.isPlaying
+            player.addListener(splitStateListener)
+            return@DisposableEffect onDispose { player.removeListener(splitStateListener) }
+        }
         val listener =
             object : Player.Listener {
                 override fun onIsPlayingChanged(playing: Boolean) {
@@ -1010,10 +1039,9 @@ private fun TvPlayerScreen(
         onDispose { player.removeListener(listener) }
     }
 
-    // Last-resort anti-hang backstop: if no first frame arrives in a long
-    // window (e.g. an unexpected surface problem) release the gate so playback
-    // can never be silently stuck behind it.
-    LaunchedEffect(player) {
+    // Last-resort anti-hang backstop: disabled while Split A/V T_play barrier controls startup.
+    LaunchedEffect(player, splitAvControlsPlayback) {
+        if (splitAvControlsPlayback) return@LaunchedEffect
         delay(15_000L)
         if (!firstFrameRendered) {
             firstFrameRendered = true
@@ -1089,6 +1117,50 @@ private fun TvPlayerScreen(
     val latestStartVoice by rememberUpdatedState({
         voice.toggle(buildTvPlayerSnapshot(uiState, player, currentPosition, duration, controlsVisible, uiState.currentMediaStreams))
     })
+    val tvAutoSyncScope = rememberCoroutineScope()
+    val tvAutoSyncAudioManager = remember(context) {
+        context.getSystemService(android.media.AudioManager::class.java)
+    }
+    val tvAutoSyncController = remember(tvAutoSyncAudioManager) {
+        dev.jdtech.jellyfin.player.core.splitav.LiveAutoSyncController(
+            audioManager = tvAutoSyncAudioManager,
+            suspendVoiceCapture = {
+                dev.jdtech.jellyfin.core.audio.VoiceCaptureSuspensionRegistry.acquire("theater_auto_sync")
+            },
+        )
+    }
+    var showTvAutoSyncRationale by remember { mutableStateOf(false) }
+    val tvAutoSyncPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            tvAutoSyncScope.launch {
+                tvAutoSyncController.runAutoSync(SplitAvTheaterBridge.snapshot.value)
+            }
+        }
+    }
+    val triggerTvAutoSync: () -> Unit = {
+        val snap = theaterSnapshot
+        val eligibility = tvAutoSyncController.checkEligibility(snap)
+        if (!eligibility.canRun) {
+            SplitAvTheaterBridge.emitClientEvent(
+                TheaterClientEvent.AutoSyncStatusUpdate(
+                    dev.jdtech.jellyfin.player.core.splitav.TheaterAutoSyncStatus(
+                        state = dev.jdtech.jellyfin.player.core.splitav.TheaterAutoSyncState.FAILED,
+                        message = eligibility.userMessage ?: "Auto-Sync unavailable",
+                        canUndo = false,
+                    ),
+                ),
+            )
+        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            tvAutoSyncScope.launch { tvAutoSyncController.runAutoSync(snap) }
+        } else {
+            showTvAutoSyncRationale = true
+        }
+    }
+
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted -> if (granted) latestStartVoice() }
@@ -1450,6 +1522,153 @@ private fun TvPlayerScreen(
             }
         }
 
+        val tvRecoverySnapshot = theaterSnapshot
+        val tvInRecoveryUi = tvRecoverySnapshot != null && (
+            tvRecoverySnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING ||
+            tvRecoverySnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERY_PROMPT
+        )
+        val tvAutoSyncStatus = theaterSnapshot?.autoSync
+        if (!tvInRecoveryUi && !isPipMode && tvAutoSyncStatus != null &&
+            tvAutoSyncStatus.state != dev.jdtech.jellyfin.player.core.splitav.TheaterAutoSyncState.IDLE
+        ) {
+            val pillBg = when (tvAutoSyncStatus.state) {
+                dev.jdtech.jellyfin.player.core.splitav.TheaterAutoSyncState.SUCCEEDED -> Color(0xEB143D2B)
+                dev.jdtech.jellyfin.player.core.splitav.TheaterAutoSyncState.FAILED -> Color(0xEB7F1D1D)
+                else -> Color(0xEB1E293B)
+            }
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = pillBg,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 28.dp, start = 48.dp, end = 48.dp)
+                    .widthIn(max = 680.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text(
+                        text = tvAutoSyncStatus.message ?: "Auto-Sync",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (tvAutoSyncStatus.canUndo) {
+                        TvOverlayTextButton(
+                            label = "Undo",
+                            onClick = {
+                                SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.UndoAutoSyncRequested)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        if (showTvAutoSyncRationale) {
+            Dialog(onDismissRequest = { showTvAutoSyncRationale = false }) {
+                TvDialogSurface(
+                    title = "Microphone Access for Auto-Sync",
+                    onDismiss = { showTvAutoSyncRationale = false },
+                    width = 560.dp,
+                ) {
+                    Text(
+                        text = "Auto-Sync listens for 4.5 seconds to align room speaker timing with video. Microphone audio stays in memory on this device and is never saved or sent over the network.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Color.White.copy(alpha = 0.85f),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        TvOverlayTextButton(
+                            label = "Continue",
+                            onClick = {
+                                showTvAutoSyncRationale = false
+                                tvAutoSyncPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                        )
+                        TvOverlayTextButton(
+                            label = "Cancel",
+                            onClick = { showTvAutoSyncRationale = false },
+                        )
+                    }
+                }
+            }
+        }
+        val tvRecoveryPrimaryFocus = remember { FocusRequester() }
+        LaunchedEffect(tvRecoverySnapshot?.phase) {
+            if (tvRecoverySnapshot?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERY_PROMPT) {
+                delay(60L)
+                runCatching { tvRecoveryPrimaryFocus.requestFocus() }
+            }
+        }
+        if (tvInRecoveryUi && !isPipMode && tvRecoverySnapshot != null) {
+            val roomName = tvRecoverySnapshot.availableRooms.firstOrNull { it.isCurrent }?.roomName
+                ?: tvRecoverySnapshot.serverName?.takeIf { it.isNotBlank() }
+                ?: "Theater"
+            val message = tvRecoverySnapshot.banner?.message?.takeIf { it.isNotBlank() }
+                ?: TheaterHudHelpers.formatFaultMessage(
+                    stage = tvRecoverySnapshot.telemetry.lastFaultStage,
+                    code = tvRecoverySnapshot.telemetry.lastFaultCode,
+                    roomName = roomName,
+                    deviceLabel = "TV",
+                )
+            val isRecoveringPhase =
+                tvRecoverySnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING
+            val remaining = tvRecoverySnapshot.recoveryRemainingSeconds
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = if (isRecoveringPhase) Color(0xEB1E293B) else Color(0xEB7F1D1D),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 28.dp, start = 48.dp, end = 48.dp)
+                    .widthIn(max = 760.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = if (isRecoveringPhase && remaining != null) {
+                            "$message (${remaining}s)"
+                        } else {
+                            message
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (tvRecoverySnapshot.canRetryRoom || isRecoveringPhase) {
+                            TvOverlayTextButton(
+                                label = TheaterHudHelpers.retryButtonLabel(tvRecoverySnapshot.phase, roomName),
+                                onClick = {
+                                    SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.ReconnectRequested)
+                                },
+                                modifier = Modifier.focusRequester(tvRecoveryPrimaryFocus),
+                            )
+                        }
+                        TvOverlayTextButton(
+                            label = TheaterHudHelpers.switchToLocalAudioLabel("TV"),
+                            onClick = {
+                                SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.FoldBackRequested)
+                            },
+                            modifier = if (!(tvRecoverySnapshot.canRetryRoom || isRecoveringPhase)) {
+                                Modifier.focusRequester(tvRecoveryPrimaryFocus)
+                            } else {
+                                Modifier
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
         AnimatedVisibility(
             visible = firstFrameRendered && controlsVisible && !isPipMode,
             enter = fadeIn(),
@@ -1704,7 +1923,8 @@ private fun TvPlayerScreen(
                 onLeaveGroup = { viewModel.leaveSyncPlayGroup() },
                 onDismiss = { activeDialog = null },
             )
-        TvPlayerDialog.Sync ->
+        TvPlayerDialog.Sync -> {
+            val tvAutoSyncEligibility = tvAutoSyncController.checkEligibility(theaterSnapshot)
             TvSyncDialog(
                 subtitleOffsetMs = subtitleOffsetMs,
                 audioOffsetMs = audioOffsetMs,
@@ -1712,8 +1932,17 @@ private fun TvPlayerScreen(
                 onResetSubtitleOffset = { viewModel.setSubtitleOffsetMs(0L) },
                 onAdjustAudioOffset = { viewModel.adjustAudioOffsetMs(it) },
                 onResetAudioOffset = { viewModel.setAudioOffsetMs(0L) },
+                theaterSnapshot = theaterSnapshot,
+                onEmitTheaterEvent = { SplitAvTheaterBridge.emitClientEvent(it) },
+                autoSyncDisabledReason = if (theaterSnapshot?.active == true && !tvAutoSyncEligibility.canRun) {
+                    tvAutoSyncEligibility.userMessage
+                } else {
+                    null
+                },
+                onTriggerAutoSync = if (theaterSnapshot?.active == true) triggerTvAutoSync else null,
                 onDismiss = { activeDialog = null },
             )
+        }
         TvPlayerDialog.TheaterRoom ->
             TvTheaterRoomSwitchDialog(
                 theaterSnapshot = theaterSnapshot,
@@ -2201,6 +2430,20 @@ private fun TvControllerOverlay(
                             onClick = {
                                 onInteraction()
                                 onFoldBackToLocal()
+                            },
+                        )
+                    } else if (
+                        theaterSnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.FOLDED_BACK_LOCAL &&
+                        theaterSnapshot.canRetryRoom
+                    ) {
+                        val retryRoom = theaterSnapshot.availableRooms.firstOrNull { it.isCurrent }?.roomName
+                            ?: theaterSnapshot.serverName
+                            ?: "Room"
+                        TvOverlayTextButton(
+                            label = TheaterHudHelpers.retryButtonLabel(theaterSnapshot.phase, retryRoom),
+                            onClick = {
+                                onInteraction()
+                                SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.ReconnectRequested)
                             },
                         )
                     }
@@ -2800,6 +3043,10 @@ private fun TvSyncDialog(
     onResetSubtitleOffset: () -> Unit,
     onAdjustAudioOffset: (Long) -> Unit,
     onResetAudioOffset: () -> Unit,
+    theaterSnapshot: TheaterSessionSnapshot? = null,
+    onEmitTheaterEvent: (TheaterClientEvent) -> Unit = {},
+    autoSyncDisabledReason: String? = null,
+    onTriggerAutoSync: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val initialFocusRequester = remember { FocusRequester() }
@@ -2808,11 +3055,13 @@ private fun TvSyncDialog(
         initialFocusRequester.requestFocus()
     }
 
+    val theaterActive = theaterSnapshot?.active == true
+
     Dialog(onDismissRequest = onDismiss) {
         TvDialogSurface(
-            title = "Audio & Subtitle Sync",
+            title = if (theaterActive) "Theater Audio & Subtitle Sync" else "Audio & Subtitle Sync",
             onDismiss = onDismiss,
-            width = 560.dp,
+            width = 620.dp,
         ) {
             val subtitleFormatted = if (subtitleOffsetMs > 0) "+${subtitleOffsetMs} ms" else "$subtitleOffsetMs ms"
             Text(
@@ -2831,29 +3080,182 @@ private fun TvSyncDialog(
                     modifier = Modifier.focusRequester(initialFocusRequester),
                 )
                 TvOverlayTextButton(label = "-100ms", onClick = { onAdjustSubtitleOffset(-100L) })
-                TvOverlayTextButton(label = "0ms (Reset)", onClick = onResetSubtitleOffset)
+                TvOverlayTextButton(label = "0ms", onClick = onResetSubtitleOffset)
                 TvOverlayTextButton(label = "+100ms", onClick = { onAdjustSubtitleOffset(100L) })
                 TvOverlayTextButton(label = "+500ms", onClick = { onAdjustSubtitleOffset(500L) })
             }
 
             Spacer(Modifier.height(12.dp))
 
-            val audioFormatted = if (audioOffsetMs > 0) "+${audioOffsetMs} ms" else "$audioOffsetMs ms"
-            Text(
-                text = "Audio Delay: $audioFormatted",
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TvOverlayTextButton(label = "-500ms", onClick = { onAdjustAudioOffset(-500L) })
-                TvOverlayTextButton(label = "-100ms", onClick = { onAdjustAudioOffset(-100L) })
-                TvOverlayTextButton(label = "0ms (Reset)", onClick = onResetAudioOffset)
-                TvOverlayTextButton(label = "+100ms", onClick = { onAdjustAudioOffset(100L) })
-                TvOverlayTextButton(label = "+500ms", onClick = { onAdjustAudioOffset(500L) })
+            if (theaterActive && theaterSnapshot != null) {
+                val telemetry = theaterSnapshot.telemetry
+                val serverDelayUs = (telemetry.effectiveHwDelayUs ?: 0L).coerceIn(0L, 500_000L)
+                var localDelayUs by remember(theaterSnapshot.sessionId, serverDelayUs) {
+                    mutableStateOf(serverDelayUs)
+                }
+                val roomName = theaterSnapshot.serverName?.takeIf { it.isNotBlank() } ?: "Room"
+                val modeLabel = if (telemetry.rendererMode == "hdmi_bitstream") {
+                    val c = (telemetry.bitstreamCodec ?: telemetry.codecActive)?.uppercase().orEmpty()
+                    if (c.isNotBlank()) "$c Bitstream" else "HDMI Bitstream"
+                } else {
+                    "LPCM"
+                }
+                val sourceLabel = when (telemetry.hwDelaySource?.lowercase()) {
+                    "auto_sync" -> "Auto-Sync"
+                    "manual" -> "Manual"
+                    "chirp" -> "Chirp"
+                    else -> "Default"
+                }
+
+                Text(
+                    text = "Theater Sync ($modeLabel): ${localDelayUs / 1_000L} ms ($sourceLabel)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "Positive advances room audio; negative delays it (0–500 ms).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.7f),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TvOverlayTextButton(
+                        label = "-100ms",
+                        onClick = {
+                            val next = (localDelayUs - 100_000L).coerceIn(0L, 500_000L)
+                            localDelayUs = next
+                            onEmitTheaterEvent(TheaterClientEvent.AdjustTheaterSyncDelay(next, persist = false))
+                        },
+                    )
+                    TvOverlayTextButton(
+                        label = "-25ms",
+                        onClick = {
+                            val next = (localDelayUs - 25_000L).coerceIn(0L, 500_000L)
+                            localDelayUs = next
+                            onEmitTheaterEvent(TheaterClientEvent.AdjustTheaterSyncDelay(next, persist = false))
+                        },
+                    )
+                    TvOverlayTextButton(
+                        label = "+25ms",
+                        onClick = {
+                            val next = (localDelayUs + 25_000L).coerceIn(0L, 500_000L)
+                            localDelayUs = next
+                            onEmitTheaterEvent(TheaterClientEvent.AdjustTheaterSyncDelay(next, persist = false))
+                        },
+                    )
+                    TvOverlayTextButton(
+                        label = "+100ms",
+                        onClick = {
+                            val next = (localDelayUs + 100_000L).coerceIn(0L, 500_000L)
+                            localDelayUs = next
+                            onEmitTheaterEvent(TheaterClientEvent.AdjustTheaterSyncDelay(next, persist = false))
+                        },
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TvOverlayTextButton(
+                        label = "Save for $roomName",
+                        onClick = {
+                            onEmitTheaterEvent(
+                                TheaterClientEvent.AdjustTheaterSyncDelay(
+                                    delayUs = localDelayUs,
+                                    persist = true,
+                                    source = "manual",
+                                ),
+                            )
+                        },
+                    )
+                    TvOverlayTextButton(
+                        label = "Reset Learned",
+                        onClick = {
+                            onEmitTheaterEvent(TheaterClientEvent.ResetTheaterSyncDelays(key = null))
+                        },
+                    )
+                    if (onTriggerAutoSync != null && autoSyncDisabledReason == null) {
+                        TvOverlayTextButton(
+                            label = "Auto-Sync",
+                            onClick = {
+                                onDismiss()
+                                onTriggerAutoSync()
+                            },
+                        )
+                    }
+                }
+                if (autoSyncDisabledReason != null) {
+                    Text(
+                        text = autoSyncDisabledReason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFFFB74D),
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                val displayOffsetMs = theaterSnapshot.clientDisplayOffsetMs.coerceIn(-300, 300)
+                val displayFormatted = if (displayOffsetMs > 0) "+${displayOffsetMs} ms" else "$displayOffsetMs ms"
+                Text(
+                    text = "Device Display Offset: $displayFormatted",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TvOverlayTextButton(
+                        label = "-50ms",
+                        onClick = {
+                            onEmitTheaterEvent(TheaterClientEvent.SetClientDisplayOffset((displayOffsetMs - 50).coerceIn(-300, 300)))
+                        },
+                    )
+                    TvOverlayTextButton(
+                        label = "-10ms",
+                        onClick = {
+                            onEmitTheaterEvent(TheaterClientEvent.SetClientDisplayOffset((displayOffsetMs - 10).coerceIn(-300, 300)))
+                        },
+                    )
+                    TvOverlayTextButton(
+                        label = "0ms",
+                        onClick = { onEmitTheaterEvent(TheaterClientEvent.SetClientDisplayOffset(0)) },
+                    )
+                    TvOverlayTextButton(
+                        label = "+10ms",
+                        onClick = {
+                            onEmitTheaterEvent(TheaterClientEvent.SetClientDisplayOffset((displayOffsetMs + 10).coerceIn(-300, 300)))
+                        },
+                    )
+                    TvOverlayTextButton(
+                        label = "+50ms",
+                        onClick = {
+                            onEmitTheaterEvent(TheaterClientEvent.SetClientDisplayOffset((displayOffsetMs + 50).coerceIn(-300, 300)))
+                        },
+                    )
+                }
+            } else {
+                val audioFormatted = if (audioOffsetMs > 0) "+${audioOffsetMs} ms" else "$audioOffsetMs ms"
+                Text(
+                    text = "Audio Delay: $audioFormatted",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TvOverlayTextButton(label = "-500ms", onClick = { onAdjustAudioOffset(-500L) })
+                    TvOverlayTextButton(label = "-100ms", onClick = { onAdjustAudioOffset(-100L) })
+                    TvOverlayTextButton(label = "0ms (Reset)", onClick = onResetAudioOffset)
+                    TvOverlayTextButton(label = "+100ms", onClick = { onAdjustAudioOffset(100L) })
+                    TvOverlayTextButton(label = "+500ms", onClick = { onAdjustAudioOffset(500L) })
+                }
             }
         }
     }
