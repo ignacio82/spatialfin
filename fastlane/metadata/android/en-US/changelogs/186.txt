@@ -1,0 +1,5 @@
+SpatialFin 2.7.85:
+- Android XR: Co-located transparent subtitle surface matching flat, curved, wall-pinned, and LCR-locked video 1:1 with zero raycast drag blocking.
+- Android XR: Fixed embedded MKV ASS/SSA anime font loading and indexing on cold start, and unified FCast inbound subtitle rendering.
+- Theater Audio: Added 15s bounded pause-and-recover, per-output/codec sync delays, and tone-free in-player Live Auto-Sync.
+- Added opt-in Embedded Host Mode for Home Space XR playback.

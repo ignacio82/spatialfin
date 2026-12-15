@@ -1,0 +1,3 @@
+SpatialFin for Android TV 2.7.85:
+- Theater Audio: Added 15s bounded pause-and-recover, per-output/codec sync delays, and in-player D-pad A/V sync improvements.
+- General stability and playback reliability improvements.
