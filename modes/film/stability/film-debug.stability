@@ -33,7 +33,7 @@ public fun dev.jdtech.jellyfin.presentation.film.DownloadsScreen(onItemClick: ko
     - viewModel: UNSTABLE (has mutable properties or unstable members)
 
 @Composable
-private fun dev.jdtech.jellyfin.presentation.film.DownloadsScreenLayout(state: dev.jdtech.jellyfin.film.presentation.collection.CollectionState, activeDownloads: kotlin.collections.List<dev.jdtech.jellyfin.utils.ActiveDownloadEntry>, storageUsedBytes: kotlin.Long, isVerifying: kotlin.Boolean, verificationReport: dev.jdtech.jellyfin.utils.DownloadVerificationReport?, orphanedReport: dev.jdtech.jellyfin.downloads.OrphanedDownloadsReport, isCleaningOrphans: kotlin.Boolean, autoDeleteWatched: kotlin.Boolean, autoDownloadNextCount: kotlin.Int, onAutoDeleteWatchedChange: kotlin.Function1<kotlin.Boolean, kotlin.Unit>, onAutoDownloadNextCountChange: kotlin.Function1<kotlin.Int, kotlin.Unit>, onVerifyClick: kotlin.Function0<kotlin.Unit>, onCleanOrphansClick: kotlin.Function0<kotlin.Unit>, onOpenHygieneClick: kotlin.Function0<kotlin.Unit>, onDismissReport: kotlin.Function0<kotlin.Unit>, onDeleteItem: kotlin.Function1<dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>?, onAction: kotlin.Function1<dev.jdtech.jellyfin.film.presentation.collection.CollectionAction, kotlin.Unit>): kotlin.Unit
+private fun dev.jdtech.jellyfin.presentation.film.DownloadsScreenLayout(state: dev.jdtech.jellyfin.film.presentation.collection.CollectionState, activeDownloads: kotlin.collections.List<dev.jdtech.jellyfin.utils.ActiveDownloadEntry>, storageUsedBytes: kotlin.Long, isVerifying: kotlin.Boolean, verificationReport: dev.jdtech.jellyfin.utils.DownloadVerificationReport?, orphanedReport: dev.jdtech.jellyfin.downloads.OrphanedDownloadsReport, isCleaningOrphans: kotlin.Boolean, autoDeleteWatched: kotlin.Boolean, autoDownloadNextCount: kotlin.Int, usbState: dev.jdtech.jellyfin.usb.UsbVolumeState, onAutoDeleteWatchedChange: kotlin.Function1<kotlin.Boolean, kotlin.Unit>, onAutoDownloadNextCountChange: kotlin.Function1<kotlin.Int, kotlin.Unit>, onVerifyClick: kotlin.Function0<kotlin.Unit>, onCleanOrphansClick: kotlin.Function0<kotlin.Unit>, onOpenHygieneClick: kotlin.Function0<kotlin.Unit>, onDismissReport: kotlin.Function0<kotlin.Unit>, onRequestUsbPermission: kotlin.Function0<kotlin.Unit>, onOpenUsbInitialize: kotlin.Function0<kotlin.Unit>, onSafeEjectUsb: kotlin.Function0<kotlin.Unit>, onForgetUsb: kotlin.Function1<java.util.UUID, kotlin.Unit>, onDeleteItem: kotlin.Function1<dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>?, onAction: kotlin.Function1<dev.jdtech.jellyfin.film.presentation.collection.CollectionAction, kotlin.Unit>): kotlin.Unit
   skippable: true
   restartable: true
   params:
@@ -46,12 +46,17 @@ private fun dev.jdtech.jellyfin.presentation.film.DownloadsScreenLayout(state: d
     - isCleaningOrphans: STABLE (primitive type)
     - autoDeleteWatched: STABLE (primitive type)
     - autoDownloadNextCount: STABLE (primitive type)
+    - usbState: UNSTABLE (cross-module type without @Stable/@Immutable)
     - onAutoDeleteWatchedChange: STABLE (function type)
     - onAutoDownloadNextCountChange: STABLE (function type)
     - onVerifyClick: STABLE (function type)
     - onCleanOrphansClick: STABLE (function type)
     - onOpenHygieneClick: STABLE (function type)
     - onDismissReport: STABLE (function type)
+    - onRequestUsbPermission: STABLE (function type)
+    - onOpenUsbInitialize: STABLE (function type)
+    - onSafeEjectUsb: STABLE (function type)
+    - onForgetUsb: STABLE (function type)
     - onDeleteItem: STABLE (function type)
     - onAction: STABLE (function type)
 
@@ -891,6 +896,32 @@ public fun dev.jdtech.jellyfin.presentation.film.components.TrackSelectionChips(
     - selectedSourceIndex: STABLE (primitive type)
 
 @Composable
+public fun dev.jdtech.jellyfin.presentation.film.components.UsbDriveInitializeDialog(deviceTitle: kotlin.String, capacityBytes: kotlin.Long, isForgottenDrive: kotlin.Boolean, isInitializing: kotlin.Boolean, errorMessage: kotlin.String?, onConfirm: kotlin.Function2<@[ParameterName(name = \, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - deviceTitle: STABLE (String is immutable)
+    - capacityBytes: STABLE (primitive type)
+    - isForgottenDrive: STABLE (primitive type)
+    - isInitializing: STABLE (primitive type)
+    - errorMessage: STABLE (class with no mutable properties)
+    - onConfirm: STABLE (function type)
+    - onDismiss: STABLE (function type)
+
+@Composable
+public fun dev.jdtech.jellyfin.presentation.film.components.UsbStorageStatusBanner(usbState: dev.jdtech.jellyfin.usb.UsbVolumeState, showWhenDisconnected: kotlin.Boolean, onRequestPermission: kotlin.Function0<kotlin.Unit>, onOpenInitialize: kotlin.Function0<kotlin.Unit>, onSafeEject: kotlin.Function0<kotlin.Unit>, onForget: kotlin.Function1<java.util.UUID, kotlin.Unit>, modifier: androidx.compose.ui.Modifier): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - usbState: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - showWhenDisconnected: STABLE (primitive type)
+    - onRequestPermission: STABLE (function type)
+    - onOpenInitialize: STABLE (function type)
+    - onSafeEject: STABLE (function type)
+    - onForget: STABLE (function type)
+    - modifier: STABLE (marked @Stable or @Immutable)
+
+@Composable
 public fun dev.jdtech.jellyfin.presentation.film.components.VideoMetadataBar(videoMetadata: dev.jdtech.jellyfin.models.VideoMetadata): kotlin.Unit
   skippable: true
   restartable: true
@@ -904,6 +935,13 @@ public fun dev.jdtech.jellyfin.presentation.film.components.VideoMetadataBarItem
   params:
     - text: STABLE (String is immutable)
     - icon: STABLE (class with no mutable properties)
+
+@Composable
+public fun dev.jdtech.jellyfin.presentation.film.components.WatchedEpisodePill(modifier: androidx.compose.ui.Modifier): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - modifier: STABLE (marked @Stable or @Immutable)
 
 @Composable
 private fun dev.jdtech.jellyfin.presentation.film.components.XrActionButton(label: kotlin.String, icon: kotlin.Int, onClick: kotlin.Function0<kotlin.Unit>, emphasized: kotlin.Boolean, iconTint: androidx.compose.ui.graphics.Color): kotlin.Unit

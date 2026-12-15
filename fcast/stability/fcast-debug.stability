@@ -25,7 +25,7 @@ public fun dev.jdtech.jellyfin.fcast.ui.FCastReceiverPickerSheet(onReceiverPicke
 
 @Composable
 public fun dev.jdtech.jellyfin.fcast.ui.FCastSenderHost(visible: kotlin.Boolean, buildPlayMessage: kotlin.Function0<dev.jdtech.jellyfin.fcast.protocol.PlayMessage?>, controller: dev.jdtech.jellyfin.fcast.sender.FCastCastingController, onDismiss: kotlin.Function0<kotlin.Unit>, onCastFailed: kotlin.Function1<kotlin.String, kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
     - visible: STABLE (primitive type)

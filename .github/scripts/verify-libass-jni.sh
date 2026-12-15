@@ -32,6 +32,10 @@ for ABI in "${ABIS[@]}"; do
         echo "ERROR: Missing native binary $SO_PATH" >&2
         exit 1
     fi
+    if head -c 40 "$SO_PATH" | grep -q '^version https://git-lfs\.github\.com/spec'; then
+        echo "ERROR: $SO_PATH is a Git LFS pointer file, not an ELF binary. Run 'git lfs pull' (or set 'lfs: true' in actions/checkout)." >&2
+        exit 1
+    fi
 
     # 2. Verify 16 KB ELF LOAD segment alignment (Android 15+ / Play Store targetSdk 36).
     mapfile -t ALIGNS < <(readelf -lW "$SO_PATH" | awk '$1 == "LOAD" { print $NF }')
