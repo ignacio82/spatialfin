@@ -136,9 +136,11 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
     private val deferredStartupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val deferredStartupStarted = AtomicBoolean(false)
     private val startedActivityCount = AtomicInteger(0)
+    private val startedEmbeddedActivityIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
     private val _isAppInForeground = MutableStateFlow(false)
     val isAppInForegroundFlow: StateFlow<Boolean> = _isAppInForeground.asStateFlow()
     private val isAppInForeground: () -> Boolean = { startedActivityCount.get() > 0 }
+    private val isEmbeddedHostActive: () -> Boolean = { startedEmbeddedActivityIds.isNotEmpty() }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val deferredStartupFallback = Runnable { startDeferredInitialization() }
     private var logFileTree: LogFileTree? = null
@@ -167,6 +169,9 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
             override fun onActivityStarted(activity: Activity) {
                 val count = startedActivityCount.incrementAndGet()
                 _isAppInForeground.value = count > 0
+                if (EmbeddedHostMode.isActive(activity)) {
+                    startedEmbeddedActivityIds.add(System.identityHashCode(activity))
+                }
                 xrPlayerSessionCoordinator.get().onMainActivityStarted(activity)
             }
             override fun onActivityResumed(activity: Activity) = Unit
@@ -174,10 +179,13 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
             override fun onActivityStopped(activity: Activity) {
                 val count = startedActivityCount.updateAndGet { (it - 1).coerceAtLeast(0) }
                 _isAppInForeground.value = count > 0
+                startedEmbeddedActivityIds.remove(System.identityHashCode(activity))
                 xrPlayerSessionCoordinator.get().onMainActivityStopped(activity)
             }
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
-            override fun onActivityDestroyed(activity: Activity) = Unit
+            override fun onActivityDestroyed(activity: Activity) {
+                startedEmbeddedActivityIds.remove(System.identityHashCode(activity))
+            }
         }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -227,6 +235,7 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
             baseHttpClient = okHttpClient,
             appLockObserver = appLockManager.get(),
             isForegroundProvider = isAppInForeground,
+            isEmbeddedHostActiveProvider = isEmbeddedHostActive,
         )
 
         SendspinReceiverWiring.installOnAppStart(

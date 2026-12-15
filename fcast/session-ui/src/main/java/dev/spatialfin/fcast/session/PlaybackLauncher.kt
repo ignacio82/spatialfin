@@ -44,33 +44,38 @@ fun launchPlayback(
     mediaSourceIndex: Int? = null,
     audioStreamIndex: Int? = null,
     formFactor: String = "xr_full_space",
+    allowSplitAv: Boolean = true,
     onLocalLaunchFailed: () -> Unit = {},
     splitAvIntentBuilder: () -> Intent? = { null },
     splitAvIntentBuilderForPlan: ((SplitAvLaunchPlan) -> Intent?)? = null,
     intentBuilder: () -> Intent?,
 ): Boolean {
     if (sessionManager.hasCastIntent()) {
-        scope.launch {
-            val isTheaterAvr = sessionManager.isTheaterAvrPicked()
-            if (sessionManager.splitAvMode.value || isTheaterAvr) {
-                sessionManager.castSpatialItemSplitAv(
-                    item = item,
-                    startPositionMs = startPositionMs,
-                    requestedMediaSourceIndex = mediaSourceIndex,
-                    requestedAudioStreamIndex = audioStreamIndex,
-                    formFactor = formFactor,
-                    localPlayerIntentBuilder = splitAvIntentBuilder,
-                    localPlayerIntentBuilderForPlan = splitAvIntentBuilderForPlan,
-                    localFallbackIntentBuilder = intentBuilder,
-                )
-                return@launch
+        val isTheaterAvr = sessionManager.isTheaterAvrPicked()
+        if (!allowSplitAv && isTheaterAvr) {
+            Timber.tag("PlaybackLauncher").i("Bypassing Theater Audio AVR for non-Split-A/V launch")
+        } else {
+            scope.launch {
+                if (allowSplitAv && (sessionManager.splitAvMode.value || isTheaterAvr)) {
+                    sessionManager.castSpatialItemSplitAv(
+                        item = item,
+                        startPositionMs = startPositionMs,
+                        requestedMediaSourceIndex = mediaSourceIndex,
+                        requestedAudioStreamIndex = audioStreamIndex,
+                        formFactor = formFactor,
+                        localPlayerIntentBuilder = splitAvIntentBuilder,
+                        localPlayerIntentBuilderForPlan = splitAvIntentBuilderForPlan,
+                        localFallbackIntentBuilder = intentBuilder,
+                    )
+                    return@launch
+                }
+                val ok = sessionManager.castSpatialItem(item, startPositionMs)
+                if (!ok) {
+                    Timber.tag("PlaybackLauncher").w("Cast routing failed; preserving explicit cast intent")
+                }
             }
-            val ok = sessionManager.castSpatialItem(item, startPositionMs)
-            if (!ok) {
-                Timber.tag("PlaybackLauncher").w("Cast routing failed; preserving explicit cast intent")
-            }
+            return true
         }
-        return true
     }
     val intent = intentBuilder() ?: return false
     return runCatching { context.startActivity(intent) }

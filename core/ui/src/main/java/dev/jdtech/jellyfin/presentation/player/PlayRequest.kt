@@ -64,7 +64,10 @@ sealed interface PlayRequest {
         val projection: String? = null,
     ) : PlayRequest
 
-    /** A universal-source-plugin media item (always immersive). */
+    /**
+     * A universal-source-plugin media item. Standalone XR launches use `XrPlayerActivity`, while
+     * embedded host mode routes to `MultitaskPlayerActivity`.
+     */
     data class UniversalMedia(
         val pluginId: String,
         val id: String,

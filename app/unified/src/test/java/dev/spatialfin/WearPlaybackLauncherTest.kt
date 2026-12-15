@@ -3,9 +3,11 @@ package dev.spatialfin
 import android.content.Context
 import android.content.Intent
 import dev.jdtech.jellyfin.models.SpatialFinMovie
+import dev.jdtech.jellyfin.player.xr.MultitaskPlayerActivity
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import dev.spatialfin.test.SpatialFinTestApplication
 import dev.spatialfin.unified.DeviceClass
+import dev.spatialfin.unified.EmbeddedHostMode
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -54,5 +56,24 @@ class WearPlaybackLauncherTest {
         }
         assertTrue(result.isFailure)
         verify(exactly = 0) { context.startActivity(any()) }
+    }
+
+    @Test fun `embedded XR context routes wear library launch to MultitaskPlayerActivity`() = runTest {
+        val embeddedContext = mockk<Context>(
+            relaxed = true,
+            moreInterfaces = arrayOf(EmbeddedHostMode.EmbeddedHostState::class),
+        )
+        every { embeddedContext.packageName } returns "dev.spatialfin.debug"
+        every { (embeddedContext as EmbeddedHostMode.EmbeddedHostState).isEmbeddedHost } returns true
+        val intent = slot<Intent>()
+        every { embeddedContext.startActivity(capture(intent)) } returns Unit
+
+        assertEquals(
+            "Opening Film",
+            launchWearLibraryItem(embeddedContext, repository, DeviceClass.XR, id.toString(), 12_000) { true },
+        )
+        assertEquals(MultitaskPlayerActivity::class.java.name, intent.captured.component?.className)
+        assertEquals(id.toString(), intent.captured.getStringExtra("itemId"))
+        assertEquals("Movie", intent.captured.getStringExtra("itemKind"))
     }
 }

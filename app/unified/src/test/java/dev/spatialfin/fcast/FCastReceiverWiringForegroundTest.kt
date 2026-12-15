@@ -7,7 +7,10 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
+import dev.jdtech.jellyfin.fcast.receiver.ExternalStreamRequest
+import dev.jdtech.jellyfin.fcast.receiver.ExternalStreamSource
 import dev.jdtech.jellyfin.fcast.receiver.FCastReceiverService
+import dev.jdtech.jellyfin.player.xr.XrFCastInboundPlayerActivity
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import dev.spatialfin.unified.DeviceClass
 import dev.spatialfin.unified.applock.AppLockManager
@@ -95,5 +98,37 @@ class FCastReceiverWiringForegroundTest {
                 name.startsWith("dev.spatialfin.") || name.startsWith("dev.jdtech.")
             }
         assertEquals(emptyList<String>(), spatialFinBootReceivers)
+    }
+
+    @Test
+    fun embeddedHostDisablesXrInboundFullSpaceAutopromote() {
+        appPreferences.setValue(appPreferences.fcastReceiverAutopromote, true)
+        var embedded = true
+        val player =
+            FCastReceiverWiring.buildExternalStreamPlayer(
+                appContext = app,
+                prefs = appPreferences,
+                deviceClass = DeviceClass.XR,
+                isEmbeddedHostActiveProvider = { embedded },
+                isAppLocked = { false },
+            )
+        val request =
+            ExternalStreamRequest(
+                source = ExternalStreamSource.Url("https://example.com/video.mp4"),
+                container = "video/mp4",
+            )
+
+        player.play(request)
+        assertEquals(
+            FCastInboundPlayerActivity::class.java.name,
+            shadowOf(app).nextStartedActivity?.component?.className,
+        )
+
+        embedded = false
+        player.play(request)
+        assertEquals(
+            XrFCastInboundPlayerActivity::class.java.name,
+            shadowOf(app).nextStartedActivity?.component?.className,
+        )
     }
 }

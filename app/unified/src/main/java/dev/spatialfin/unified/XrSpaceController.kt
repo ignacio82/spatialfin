@@ -3,6 +3,7 @@ package dev.spatialfin.unified
 import android.os.Handler
 import android.os.Looper
 import androidx.xr.runtime.Session
+import androidx.xr.scenecore.Scene
 import androidx.xr.scenecore.SpatialCapability
 import androidx.xr.scenecore.scene
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
@@ -35,10 +36,36 @@ data class XrSpaceUiState(
  * All transitions are guarded by a capability check so the app never crashes when spatial
  * features are unavailable.
  */
-class XrSpaceController(
+class XrSpaceController private constructor(
     private val session: Session,
     private val appPreferences: AppPreferences,
+    private val isEmbeddedHost: Boolean,
+    private val sceneProvider: () -> Scene,
 ) {
+    constructor(
+        session: Session,
+        appPreferences: AppPreferences,
+        isEmbeddedHost: Boolean = false,
+    ) : this(
+        session = session,
+        appPreferences = appPreferences,
+        isEmbeddedHost = isEmbeddedHost,
+        sceneProvider = { session.scene },
+    )
+
+    internal constructor(
+        session: Session,
+        appPreferences: AppPreferences,
+        isEmbeddedHost: Boolean = false,
+        sceneProvider: () -> Scene,
+        @Suppress("UNUSED_PARAMETER") internalMarker: Unit = Unit,
+    ) : this(
+        session = session,
+        appPreferences = appPreferences,
+        isEmbeddedHost = isEmbeddedHost,
+        sceneProvider = sceneProvider,
+    )
+
     private val _uiState = MutableStateFlow(
         XrSpaceUiState(spatialUiAvailable = checkSpatialCapability())
     )
@@ -54,6 +81,10 @@ class XrSpaceController(
      * Space would just show the user a black void.
      */
     fun applyLaunchPreference(isCasting: () -> Boolean = { false }) {
+        if (isEmbeddedHost) {
+            Timber.d("XrSpaceController: skipping launch preference — embedded host active")
+            return
+        }
         if (isCasting()) {
             Timber.d("XrSpaceController: skipping Full Space promotion — cast is active")
             return
@@ -79,12 +110,16 @@ class XrSpaceController(
     }
 
     fun enterHomeSpace() {
+        if (isEmbeddedHost) {
+            Timber.d("XrSpaceController: skipping enterHomeSpace — embedded host active")
+            return
+        }
         // Flip the mode atomically together with the transitioning flag so the
         // outgoing composable (FullSpaceContent) disposes immediately. Fading the
         // old tree while the Subspace is already tearing down raced the XR
         // SpatialPanel node teardown on device. Only the incoming HomeSpaceContent
         // animates alpha from 0 → 1.
-        runCatching { session.scene.requestHomeSpace() }
+        runCatching { sceneProvider().requestHomeSpace() }
             .onFailure { Timber.w(it, "XrSpaceController: requestHomeSpace failed") }
         _uiState.value = _uiState.value.copy(mode = XrSpaceMode.HOME, transitioning = true)
         appPreferences.setValue(appPreferences.xrLastUsedMode, "home")
@@ -92,11 +127,15 @@ class XrSpaceController(
     }
 
     fun enterFullSpace() {
+        if (isEmbeddedHost) {
+            Timber.d("XrSpaceController: skipping enterFullSpace — embedded host active")
+            return
+        }
         // Don't gate on SPATIAL_3D_CONTENT here — that capability only becomes true *after*
         // the app is already in Full Space, so checking it before requesting the transition
         // would always block the user-initiated switch.  Let the system decide; if the device
         // cannot honor it, requestFullSpace() will throw and we log + stay in HOME.
-        runCatching { session.scene.requestFullSpace() }
+        runCatching { sceneProvider().requestFullSpace() }
             .onSuccess {
                 _uiState.value = _uiState.value.copy(
                     mode = XrSpaceMode.FULL,
@@ -130,7 +169,7 @@ class XrSpaceController(
     }
 
     private fun checkSpatialCapability(): Boolean = runCatching {
-        session.scene.spatialCapabilities.contains(SpatialCapability.SPATIAL_3D_CONTENT)
+        sceneProvider().spatialCapabilities.contains(SpatialCapability.SPATIAL_3D_CONTENT)
     }.getOrDefault(false)
 
     private val transitionHandler = Handler(Looper.getMainLooper())

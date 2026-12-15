@@ -16,4 +16,7 @@
     <string name="shortcut_queue_long">Open the play queue</string>
     <string name="shortcut_party_short">Party</string>
     <string name="shortcut_party_long">Open party mode</string>
+
+    <!-- Embedded XR host notices -->
+    <string name="embedded_syncplay_unavailable">SyncPlay requires opening SpatialFin directly outside an embedded window.</string>
 </resources>

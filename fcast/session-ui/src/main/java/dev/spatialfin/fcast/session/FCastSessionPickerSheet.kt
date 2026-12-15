@@ -198,7 +198,7 @@ fun FCastSessionPickerSheet(
         val granted = ContextCompat.checkSelfPermission(
             context, Manifest.permission.RECORD_AUDIO,
         ) == PackageManager.PERMISSION_GRANTED
-        if (!isRecalibrate && (!splitAvMode || hasLatency)) {
+        if (!isRecalibrate && (!sections.splitAvActive || hasLatency)) {
             splitAvPermissionDenied = false
             onReceiverPicked(receiver)
         } else if (granted) {

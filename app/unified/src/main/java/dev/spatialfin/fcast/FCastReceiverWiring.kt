@@ -63,6 +63,7 @@ object FCastReceiverWiring {
         baseHttpClient: OkHttpClient,
         appLockObserver: AppLockObserver,
         isForegroundProvider: () -> Boolean = { true },
+        isEmbeddedHostActiveProvider: () -> Boolean = { false },
     ) {
         this.appLockObserver = appLockObserver
         this.isForegroundProvider = isForegroundProvider
@@ -85,10 +86,11 @@ object FCastReceiverWiring {
         )
 
         val player =
-            IntentBasedExternalStreamPlayer(
-                context = appContext,
+            buildExternalStreamPlayer(
+                appContext = appContext,
+                prefs = prefs,
                 deviceClass = deviceClass,
-                fullSpaceEnabled = { prefs.getValue(prefs.fcastReceiverAutopromote) },
+                isEmbeddedHostActiveProvider = isEmbeddedHostActiveProvider,
                 isAppLocked = { isAppLocked() },
             )
         val router: FCastIngressRouter = ExternalStreamIngressRouter(player)
@@ -98,6 +100,22 @@ object FCastReceiverWiring {
             tryStartReceiver(appContext, prefs)
         }
     }
+
+    internal fun buildExternalStreamPlayer(
+        appContext: Context,
+        prefs: AppPreferences,
+        deviceClass: DeviceClass,
+        isEmbeddedHostActiveProvider: () -> Boolean = { false },
+        isAppLocked: () -> Boolean = { false },
+    ): ExternalStreamPlayer =
+        IntentBasedExternalStreamPlayer(
+            context = appContext,
+            deviceClass = deviceClass,
+            fullSpaceEnabled = {
+                prefs.getValue(prefs.fcastReceiverAutopromote) && !isEmbeddedHostActiveProvider()
+            },
+            isAppLocked = isAppLocked,
+        )
 
     internal fun buildCompanionRegistrar(
         appContext: Context,

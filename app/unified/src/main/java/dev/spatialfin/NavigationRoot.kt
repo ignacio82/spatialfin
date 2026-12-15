@@ -103,7 +103,6 @@ import dev.jdtech.jellyfin.models.SpatialFinSeason
 import dev.jdtech.jellyfin.models.SpatialFinShow
 import dev.jdtech.jellyfin.models.User
 import dev.jdtech.jellyfin.onboarding.OnboardingFailureCode
-import dev.jdtech.jellyfin.player.xr.XrPlayerActivity
 import dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem
 import dev.jdtech.jellyfin.plugins.ui.PluginBrowseScreen
 import dev.jdtech.jellyfin.plugins.ui.PluginSettingsScreen
@@ -1681,17 +1680,19 @@ fun NavigationRoot(
                                 XrSpaceMode.HOME -> "Immersive" to onEnterFullSpace
                                 XrSpaceMode.FULL -> "Multitask" to onEnterHomeSpace
                             }
-                        NavigationRailItem(
-                            selected = false,
-                            onClick = { toggleAction?.invoke() },
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.ViewInAr,
-                                    contentDescription = toggleLabel,
-                                )
-                            },
-                            label = { Text(text = toggleLabel) },
-                        )
+                        if (toggleAction != null) {
+                            NavigationRailItem(
+                                selected = false,
+                                onClick = toggleAction,
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ViewInAr,
+                                        contentDescription = toggleLabel,
+                                    )
+                                },
+                                label = { Text(text = toggleLabel) },
+                            )
+                        }
                     }
                 }
             }
@@ -1758,18 +1759,24 @@ fun NavigationRoot(
             }
             if (fcastSession != null) {
                 val navContext = androidx.compose.ui.platform.LocalContext.current
+                val embeddedHost = dev.spatialfin.unified.EmbeddedHostMode.isActive(navContext)
                 val hasXrSession = androidx.xr.compose.platform.LocalSession.current != null
                 var pendingTheaterQrCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
                 var theaterCalibrationTarget by remember { mutableStateOf<dev.jdtech.jellyfin.cast.CastReceiver?>(null) }
                 var xrRoomPinningTarget by remember { mutableStateOf<dev.jdtech.jellyfin.cast.CastReceiver?>(null) }
                 FCastGlobalPickerHost(
                     sessionManager = fcastSession,
+                    showSplitAvOption = !embeddedHost,
                     onRequestTheaterQrScan = if (dev.jdtech.jellyfin.presentation.setup.welcome.isCompanionCameraAvailable(navContext)) {
                         { callback -> pendingTheaterQrCallback = callback }
                     } else {
                         null
                     },
-                    onOpenTheaterCalibration = { receiver -> theaterCalibrationTarget = receiver },
+                    onOpenTheaterCalibration = if (embeddedHost) {
+                        null
+                    } else {
+                        { receiver -> theaterCalibrationTarget = receiver }
+                    },
                 )
                 theaterCalibrationTarget?.let { target ->
                     BackHandler(onBack = {
@@ -1783,7 +1790,7 @@ fun NavigationRoot(
                             theaterCalibrationTarget = null
                         },
                         onRoomsChanged = { fcastSession.refreshTheaterRoomsForHost(target) },
-                        onOpenXrPinning = if (hasXrSession) {
+                        onOpenXrPinning = if (hasXrSession && !embeddedHost) {
                             { xrRoomPinningTarget = target }
                         } else {
                             null
@@ -1897,16 +1904,14 @@ private fun navigateToItem(navController: NavHostController, item: SpatialFinIte
     val context = navController.context
     when (item) {
         is UniversalSpatialFinItem -> {
-            context.startActivity(
-                XrPlayerActivity.createIntentForUniversalMedia(
-                    context = context,
-                    pluginId = item.universalMediaItem.pluginId,
-                    itemId = item.universalMediaItem.id,
-                    videoUrl = item.universalMediaItem.videoUrl,
-                    title = item.name,
-                    stereoMode = item.universalMediaItem.stereoMode,
-                    projection = item.universalMediaItem.projection,
-                )
+            launchUniversalMedia(
+                context = context,
+                pluginId = item.universalMediaItem.pluginId,
+                itemId = item.universalMediaItem.id,
+                videoUrl = item.universalMediaItem.videoUrl,
+                title = item.name,
+                stereoMode = item.universalMediaItem.stereoMode,
+                projection = item.universalMediaItem.projection,
             )
         }
         is SpatialFinBoxSet ->

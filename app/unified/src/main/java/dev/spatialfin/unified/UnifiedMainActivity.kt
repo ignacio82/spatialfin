@@ -104,6 +104,7 @@ import dev.jdtech.jellyfin.player.beam.BeamPlayerActivity
 import dev.jdtech.jellyfin.player.core.VideoUriHelper
 import dev.jdtech.jellyfin.player.session.voice.ActivePlayerSessionHolder
 import dev.jdtech.jellyfin.player.tv.TvPlayerActivity
+import dev.jdtech.jellyfin.player.xr.MultitaskPlayerActivity
 import dev.jdtech.jellyfin.player.xr.XrPlayerActivity
 import dev.jdtech.jellyfin.player.xr.voice.RecommendationContext
 import dev.jdtech.jellyfin.player.xr.voice.SecondaryHandPinchDetector
@@ -159,7 +160,7 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 
 @AndroidEntryPoint
-class UnifiedMainActivity : AppCompatActivity() {
+class UnifiedMainActivity : AppCompatActivity(), EmbeddedHostMode.EmbeddedHostState {
     companion object {
         const val EXTRA_INITIAL_SEARCH_QUERY = "initial_search_query"
         const val ACTION_OPEN_REMOTE_CONTROL = "dev.spatialfin.action.OPEN_REMOTE_CONTROL"
@@ -167,6 +168,8 @@ class UnifiedMainActivity : AppCompatActivity() {
         private const val HAND_TRACKING_PERMISSION = "android.permission.HAND_TRACKING"
         private const val PERMISSIONS_PREFS = "startup_permissions"
         private const val STARTUP_PERMISSIONS_REQUESTED_KEY = "startup_permissions_requested"
+        private const val HAND_TRACKING_PERMISSION_REQUESTED_KEY =
+            "hand_tracking_permission_requested"
         private const val REMOTE_NOTIFICATION_PERMISSION_REQUESTED_KEY =
             "remote_notification_permission_requested"
         private const val XR_APP_PANEL_WIDTH_DP = 1400
@@ -181,6 +184,10 @@ class UnifiedMainActivity : AppCompatActivity() {
     private val deviceClass by lazy { detectDeviceClass() }
     private val capabilities by lazy { DeviceClassCapabilities(deviceClass) }
     private val viewModel: MainViewModel by viewModels()
+    private var embeddedHostMode: Boolean = false
+
+    override val isEmbeddedHost: Boolean
+        get() = embeddedHostMode
 
     @Inject
     lateinit var appPreferences: AppPreferences
@@ -273,12 +280,20 @@ class UnifiedMainActivity : AppCompatActivity() {
     private val pendingRemoteDeepLinkSessionId = MutableStateFlow<Pair<Long, String?>?>(null)
 
     override fun startActivity(intent: Intent?, options: Bundle?) {
+        if (
+            embeddedHostMode &&
+                intent != null &&
+                intent.component?.className == MultitaskPlayerActivity::class.java.name
+        ) {
+            intent.putExtra(EmbeddedHostMode.EXTRA_EMBEDDED_HOST, true)
+        }
         XrPlayerSessionClient.notifyPendingLaunch(intent)
         super.startActivity(intent, options)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean(EmbeddedHostMode.EXTRA_EMBEDDED_HOST, embeddedHostMode)
         outState.putBoolean(KEY_VIEW_VIDEO_INTENT_CONSUMED, viewVideoIntentConsumed)
         outState.putBoolean(KEY_MA_DEEP_LINK_CONSUMED, maDeepLinkConsumed)
         outState.putBoolean(KEY_SEARCH_INTENT_CONSUMED, searchIntentConsumed)
@@ -464,13 +479,21 @@ class UnifiedMainActivity : AppCompatActivity() {
         val playerIntent =
             when (deviceClass) {
                 DeviceClass.XR ->
-                    XrPlayerActivity.createIntentForUri(
-                        context = this,
-                        uri = uri,
-                        title = displayName,
-                        stereoMode = stereoMode,
-                        projection = projection,
-                    )
+                    if (isEmbeddedHost) {
+                        MultitaskPlayerActivity.createIntentForUri(
+                            context = this,
+                            uri = uri,
+                            title = displayName,
+                        )
+                    } else {
+                        XrPlayerActivity.createIntentForUri(
+                            context = this,
+                            uri = uri,
+                            title = displayName,
+                            stereoMode = stereoMode,
+                            projection = projection,
+                        )
+                    }
                 DeviceClass.TV ->
                     TvPlayerActivity.createIntentForUri(
                         context = this,
@@ -536,6 +559,10 @@ class UnifiedMainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        embeddedHostMode =
+            (savedInstanceState?.getBoolean(EmbeddedHostMode.EXTRA_EMBEDDED_HOST, false) == true) ||
+                EmbeddedHostMode.hasExtra(intent)
 
         viewVideoIntentConsumed =
             savedInstanceState?.getBoolean(KEY_VIEW_VIDEO_INTENT_CONSUMED, false) ?: false
@@ -701,7 +728,15 @@ class UnifiedMainActivity : AppCompatActivity() {
 
                 val xrSession = if (deviceClass == DeviceClass.XR) xrSessionState.value else null
                 val spaceController =
-                    xrSession?.let { remember(it) { XrSpaceController(it, appPreferences) } }
+                    xrSession?.let {
+                        remember(it) {
+                            XrSpaceController(
+                                session = it,
+                                appPreferences = appPreferences,
+                                isEmbeddedHost = isEmbeddedHost,
+                            )
+                        }
+                    }
                 val spaceUiState = spaceController?.uiState?.collectAsState()?.value
                 var launchPreferenceApplied by remember(spaceController) { mutableStateOf(false) }
                 LaunchedEffect(spaceController, lockState) {
@@ -1367,16 +1402,14 @@ class UnifiedMainActivity : AppCompatActivity() {
                     }
                     return when (item) {
                         is UniversalSpatialFinItem -> {
-                            context.startActivity(
-                                XrPlayerActivity.createIntentForUniversalMedia(
-                                    context = context,
-                                    pluginId = item.universalMediaItem.pluginId,
-                                    itemId = item.universalMediaItem.id,
-                                    videoUrl = item.universalMediaItem.videoUrl,
-                                    title = item.name,
-                                    stereoMode = item.universalMediaItem.stereoMode,
-                                    projection = item.universalMediaItem.projection,
-                                )
+                            dev.spatialfin.launchUniversalMedia(
+                                context = context,
+                                pluginId = item.universalMediaItem.pluginId,
+                                itemId = item.universalMediaItem.id,
+                                videoUrl = item.universalMediaItem.videoUrl,
+                                title = item.name,
+                                stereoMode = item.universalMediaItem.stereoMode,
+                                projection = item.universalMediaItem.projection,
                             )
                             true
                         }
@@ -1444,19 +1477,12 @@ class UnifiedMainActivity : AppCompatActivity() {
                     if (!allowed) return false
 
                     val routed =
-                        dev.spatialfin.fcast.session.launchPlayback(
+                        dev.spatialfin.launchVoiceItem(
                             context = context,
-                            sessionManager = fcastSession,
+                            fcastSession = fcastSession,
                             scope = voiceCoroutineScope,
                             item = item,
-                            splitAvIntentBuilder = {
-                                XrPlayerActivity.createIntentForItem(
-                                    context,
-                                    item,
-                                    splitAvVideoRole = true,
-                                )
-                            },
-                        ) { XrPlayerActivity.createIntentForItem(context, item) }
+                        )
                     if (routed) return true
                     return navigateToItem(item)
                 }
@@ -1541,20 +1567,19 @@ class UnifiedMainActivity : AppCompatActivity() {
             )
         }
 
-        LaunchedEffect(session, hasHandTrackingPermission) {
-            if (hasHandTrackingPermission) {
-                runCatching {
-                    session.configure(
-                        androidx.xr.runtime.Config.Builder(session.config)
-                            .setHandTracking(HandTrackingMode.BOTH)
-                            .build()
-                    )
-                }.onFailure { Timber.w(it, "VOICE: Hand tracking not available") }
-            }
+        LaunchedEffect(session, hasHandTrackingPermission, isEmbeddedHost) {
+            if (isEmbeddedHost || !hasHandTrackingPermission) return@LaunchedEffect
+            runCatching {
+                session.configure(
+                    androidx.xr.runtime.Config.Builder(session.config)
+                        .setHandTracking(HandTrackingMode.BOTH)
+                        .build()
+                )
+            }.onFailure { Timber.w(it, "VOICE: Hand tracking not available") }
         }
 
-        LaunchedEffect(pinchDetector, hasHandTrackingPermission, lifecycleOwner) {
-            if (!hasHandTrackingPermission) return@LaunchedEffect
+        LaunchedEffect(pinchDetector, hasHandTrackingPermission, isEmbeddedHost, lifecycleOwner) {
+            if (isEmbeddedHost || !hasHandTrackingPermission) return@LaunchedEffect
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 pinchDetector.gestureStates.collect { event ->
                     when (event) {
@@ -1658,7 +1683,7 @@ class UnifiedMainActivity : AppCompatActivity() {
                     onReconnect = viewModel::reconnect,
                     onActivateStandalone = onActivateStandalone,
                     onLogout = onLogout,
-                    onEnterFullSpace = { spaceController.enterFullSpace() },
+                    onEnterFullSpace = if (isEmbeddedHost) null else spaceController::enterFullSpace,
                     onVoiceClick = { startVoiceCommand("orbiter") },
                 )
             }
@@ -1696,7 +1721,7 @@ class UnifiedMainActivity : AppCompatActivity() {
         onReconnect: () -> Unit,
         onActivateStandalone: () -> Unit,
         onLogout: () -> Unit,
-        onEnterFullSpace: () -> Unit,
+        onEnterFullSpace: (() -> Unit)?,
         onVoiceClick: (() -> Unit)? = null,
     ) {
         val surfaceAlpha by animateFloatAsState(
@@ -2196,14 +2221,22 @@ class UnifiedMainActivity : AppCompatActivity() {
 
     private fun requestStartupPermissionsIfNeeded() {
         val prefs = getSharedPreferences(PERMISSIONS_PREFS, MODE_PRIVATE)
-        if (prefs.getBoolean(STARTUP_PERMISSIONS_REQUESTED_KEY, false)) return
+        val baseRequested = prefs.getBoolean(STARTUP_PERMISSIONS_REQUESTED_KEY, false)
+        val handTrackingRequested = prefs.getBoolean(HAND_TRACKING_PERMISSION_REQUESTED_KEY, false)
+        val shouldRequestBase = !baseRequested
+        val shouldRequestHandTracking = !isEmbeddedHost && !handTrackingRequested
+        if (!shouldRequestBase && !shouldRequestHandTracking) return
 
         // Drop CAMERA from startup permissions; request XR audio/hand-tracking/local-video only.
         val missingPermissions =
             buildList {
-                add(Manifest.permission.RECORD_AUDIO)
-                add(HAND_TRACKING_PERMISSION)
-                addAll(localVideoPermissions())
+                if (shouldRequestBase) {
+                    add(Manifest.permission.RECORD_AUDIO)
+                    addAll(localVideoPermissions())
+                }
+                if (shouldRequestHandTracking) {
+                    add(HAND_TRACKING_PERMISSION)
+                }
             }
                 .distinct()
                 .filter { permission ->
@@ -2211,7 +2244,10 @@ class UnifiedMainActivity : AppCompatActivity() {
                         PackageManager.PERMISSION_GRANTED
                 }
 
-        prefs.edit().putBoolean(STARTUP_PERMISSIONS_REQUESTED_KEY, true).apply()
+        prefs.edit {
+            if (shouldRequestBase) putBoolean(STARTUP_PERMISSIONS_REQUESTED_KEY, true)
+            if (shouldRequestHandTracking) putBoolean(HAND_TRACKING_PERMISSION_REQUESTED_KEY, true)
+        }
         if (missingPermissions.isNotEmpty()) {
             if (!startupPermissionModalActive) {
                 startupPermissionModalActive = true
