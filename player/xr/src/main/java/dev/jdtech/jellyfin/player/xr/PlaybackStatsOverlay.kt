@@ -38,6 +38,7 @@ import kotlinx.coroutines.delay
  * Polls [PlayerViewModel.statsCollector] at 1 Hz only while [enabled] is `true`.
  * Returns `null` and performs zero work when [enabled] is `false`.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun rememberPlaybackStatsSnapshot(
     enabled: Boolean,

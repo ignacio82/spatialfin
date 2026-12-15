@@ -2,6 +2,7 @@ package dev.jdtech.jellyfin.player.xr
 import dev.jdtech.jellyfin.player.core.ProjectionModeDetector
 import dev.jdtech.jellyfin.player.core.splitav.SplitAvTheaterBridge
 import dev.jdtech.jellyfin.player.core.splitav.TheaterClientEvent
+import dev.jdtech.jellyfin.player.core.subtitles.LibassRenderer
 import dev.jdtech.jellyfin.player.core.transcode.OnDeviceTranscodeState
 
 import android.Manifest
@@ -251,6 +252,9 @@ private fun Tracks.hasVideoTrack(): Boolean = videoGroupCount() > 0
  *      • SpatialDialog: track & speed selection (pushes panel back 125dp for depth)
  *  - Skip SpatialPanel: contextual, right of controls
  */
+// SceneCore SurfaceEntity.create / MediaBlendingMode / Entity.isDisposed are LIBRARY_GROUP-annotated in alpha XR SDK.
+@android.annotation.SuppressLint("RestrictedApi")
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 @TraceRecomposition(tag = "xr-player", threshold = 3)
 fun SpatialPlayerScreen(
@@ -3004,6 +3008,41 @@ fun SpatialPlayerScreen(
         )
     }
 
+    var stereoSubtitleDepthStep by remember { mutableIntStateOf(StereoSubtitleDepthPolicy.DEFAULT_STEP) }
+    var stereoDepthPreviewToken by remember { mutableIntStateOf(0) }
+    var vrSubtitleFollowMode by remember { mutableStateOf(VrSubtitleFollowMode.FOLLOW_VIEW) }
+    var vrSubtitleRecenterToken by remember { mutableIntStateOf(0) }
+    val showStereoSubtitleDepth = currentStereoMode != "mono" && !immersiveProjection
+    val activeStereoDepthPlacement = remember(
+        showStereoSubtitleDepth,
+        stereoSubtitleDepthStep,
+        videoDepth,
+        videoPanelScale,
+        videoWidth,
+        effectiveCurvedScreenEnabled,
+        wallPinActive,
+        lcrScreenLockActive,
+        effectiveCurvePreset,
+    ) {
+        if (!showStereoSubtitleDepth) {
+            null
+        } else {
+            val isCurved = effectiveCurvedScreenEnabled && !(wallPinActive && !lcrScreenLockActive)
+            StereoSubtitleDepthPolicy.computePlacement(
+                step = stereoSubtitleDepthStep,
+                videoDepthMeters = videoDepth,
+                videoScale = if (wallPinActive && !lcrScreenLockActive) {
+                    WallAnchor.panelScale(DEFAULT_VIDEO_WIDTH_METERS)
+                } else {
+                    videoPanelScale
+                },
+                videoWidthMeters = videoWidth,
+                isCurved = isCurved,
+                curveRadiusMeters = effectiveCurvePreset.radiusMeters,
+            )
+        }
+    }
+
     XrSubtitleSurfaceHostEffects(
         session = session,
         controller = subtitleSurfaceController,
@@ -3043,6 +3082,11 @@ fun SpatialPlayerScreen(
         visualSubtitlesEnabled = uiState.visualSubtitlesEnabled,
         xrSubtitleSize = xrSubtitleSize.toInt(),
         captionStyle = captionStyle,
+        stereoDepthPlacement = activeStereoDepthPlacement,
+        previewCueRequestToken = stereoDepthPreviewToken,
+        isVr180 = currentProjection == ProjectionModeDetector.PROJECTION_180,
+        vrFollowMode = vrSubtitleFollowMode,
+        vrRecenterToken = vrSubtitleRecenterToken,
     )
 
     // Controls at same depth as UI anchor.
@@ -3193,7 +3237,9 @@ fun SpatialPlayerScreen(
                     },
                     subtitleEngineSummaryOverride = when {
                         !uiState.visualSubtitlesEnabled -> "Off"
-                        libass.useLibass -> "libass JNI (60fps)"
+                        libass.useLibass -> libassRenderer?.runtimeSummary(
+                            sinkLabel = if (useSurfaceBackend) "XR Surface 60fps" else "XR Fallback 60fps",
+                        ) ?: "libass JNI (60fps)"
                         else -> "Media3 Cue Overlay"
                     },
                 )
@@ -3566,6 +3612,16 @@ fun SpatialPlayerScreen(
                                 },
                                 visualSubtitlesEnabled = uiState.visualSubtitlesEnabled,
                                 mediaStreams = uiState.currentMediaStreams,
+                                showStereoDepthControl = showStereoSubtitleDepth,
+                                stereoDepthStep = stereoSubtitleDepthStep,
+                                onStereoDepthStepChange = { newStep ->
+                                    stereoSubtitleDepthStep = newStep
+                                    stereoDepthPreviewToken++
+                                },
+                                showVrSubtitleControls = immersiveProjection,
+                                vrFollowMode = vrSubtitleFollowMode,
+                                onVrFollowModeChange = { vrSubtitleFollowMode = it },
+                                onVrRecenterSubtitles = { vrSubtitleRecenterToken++ },
                             )
                         }
                     }

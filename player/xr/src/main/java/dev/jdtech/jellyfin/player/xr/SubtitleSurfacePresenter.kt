@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.view.Surface
+import dev.jdtech.jellyfin.player.core.subtitles.SubtitleSurfaceSink
 import timber.log.Timber
 
 /**
@@ -78,7 +79,7 @@ internal class SubtitleSurfacePresenter(
         }
     },
     private val maxConsecutiveFailures: Int = DEFAULT_MAX_CONSECUTIVE_FAILURES,
-) {
+) : SubtitleSurfaceSink {
     companion object {
         const val DEFAULT_MAX_CONSECUTIVE_FAILURES = 3
 
@@ -144,7 +145,7 @@ internal class SubtitleSurfacePresenter(
     /**
      * Called directly on the single worker thread by [LibassRenderer] after copying a frame.
      */
-    fun presentBitmapOnWorker(bitmap: Bitmap) {
+    override fun presentBitmapOnWorker(bitmap: Bitmap) {
         if (released) return
         var errorToReport: Throwable? = null
         var callbackToReport: ((Throwable) -> Unit)? = null
@@ -188,7 +189,7 @@ internal class SubtitleSurfacePresenter(
      * Called directly on the single worker thread to clear the surface to transparent.
      * When [force] is false, skips redundant clears if the surface is already cleared.
      */
-    fun clearOnWorker(force: Boolean = false) {
+    override fun clearOnWorker(force: Boolean) {
         if (released) return
         var errorToReport: Throwable? = null
         var callbackToReport: ((Throwable) -> Unit)? = null

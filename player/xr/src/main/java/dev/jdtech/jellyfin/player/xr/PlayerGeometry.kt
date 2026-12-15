@@ -848,11 +848,12 @@ internal fun resolveSubtitleBufferSize(
     videoHeightPx: Int,
     pixelWidthHeightRatio: Float = 1f,
     stereoMode: String = "mono",
+    immersiveProjection: Boolean = false,
     minHeightPx: Int = MIN_SUBTITLE_BUFFER_HEIGHT_PX,
     maxWidthPx: Int = MAX_SUBTITLE_BUFFER_WIDTH_PX,
     maxHeightPx: Int = MAX_SUBTITLE_BUFFER_HEIGHT_PX,
 ): SubtitleBufferSize {
-    if (videoWidthPx <= 0 || videoHeightPx <= 0) {
+    if (immersiveProjection || videoWidthPx <= 0 || videoHeightPx <= 0) {
         return SubtitleBufferSize(
             renderWidth = 1920,
             renderHeight = 1080,
@@ -1073,6 +1074,11 @@ internal object VideoStageRig {
             videoEntity?.setScale(1.0f)
             videoEntity?.setPose(spherePose)
         }
-        subtitleController?.syncImmersiveHudPose(overlayPose)
+        // VR180/360 subtitle poses are owned exclusively by ImmersiveLazyFollowController in
+        // XrSubtitleSurfaceHostEffects so head-tracking lazy-follow is never clobbered.
+        @Suppress("UNUSED_EXPRESSION")
+        subtitleController
+        @Suppress("UNUSED_EXPRESSION")
+        overlayPose
     }
 }

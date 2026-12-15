@@ -1,9 +1,11 @@
 # Android XR Subtitle Surface Co-Location and Rendering Pipeline
 
-* **Status:** Implemented (Pending On-Device Galaxy XR Verification)
+* **Status:** Verified (Superseded / Extended by [Unified Subtitle Engine & XR Spatial Subtitles](./unified-subtitle-engine-and-xr-spatial-subtitles.md))
 * **Author:** SpatialFin Team
-* **Target Modules:** `:player:xr`
-* **Key Dependencies:** `androidx.xr.scenecore:1.0.0`, `androidx.xr.compose:1.0.0-rc01`, `androidx.media3:1.11.1`, `libass_jni.so` (prebuilt, unchanged)
+* **Target Modules:** `:player:core`, `:player:xr`
+* **Key Dependencies:** `androidx.xr.scenecore:1.0.0`, `androidx.xr.compose:1.0.0-rc01`, `androidx.media3:1.11.1`, `player/core/src/main/jniLibs/*/libass_jni.so` (ABI v2, 16 KB aligned)
+
+> **Galaxy XR Gate 0 Verification Summary (2026-12-15):** Confirmed on Samsung Galaxy XR (`SM_I610`) that transparent curved `SurfaceEntity` (`1920×1080`, `curved=true`) runs with zero `SpatialPanel` fallback and zero `BufferQueue` stalls across hide/show transitions, and confirmed via `libass` 0.17.4 source (`ass_fontselect.c:1025-1030`) that `ass_set_fonts_dir` loads every `/system/fonts/*` file into `lib->fontdata` (replaced by NDK `AFontMatcher` in the unified `:player:core` rebuild). See [unified-subtitle-engine-and-xr-spatial-subtitles.md](./unified-subtitle-engine-and-xr-spatial-subtitles.md).
 
 ---
 

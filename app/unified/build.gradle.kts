@@ -173,8 +173,8 @@ dependencies {
     implementation(project(":player:session"))
 
     // All three player implementations
-    // player:xr is exposed transitively via player:beam's api() dep (avoids a dex-merge
-    // duplicate for LibassRenderer and keeps jniLibs flowing through one path).
+    // player:xr is exposed transitively via player:beam's api() dep; libass JNI and
+    // subtitle renderers come from player:core.
     implementation(project(":player:tv"))
     implementation(project(":player:beam"))
 

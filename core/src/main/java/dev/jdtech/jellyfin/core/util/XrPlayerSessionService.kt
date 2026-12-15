@@ -48,6 +48,7 @@ sealed interface RegisterSessionResult {
     data class Registered(
         val authoritativeSessionEpoch: Long,
         val activeBaseUrl: String?,
+        val loggingEnabled: Boolean = false,
     ) : RegisterSessionResult
 
     data object Rejected : RegisterSessionResult
@@ -225,6 +226,7 @@ class XrPlayerSessionCoordinator @Inject constructor(
         return RegisterSessionResult.Registered(
             authoritativeSessionEpoch = snapshot.sessionEpoch,
             activeBaseUrl = snapshot.activeServerAddress,
+            loggingEnabled = appPreferences.getValue(appPreferences.loggingEnabled),
         )
     }
 
@@ -508,6 +510,14 @@ class XrPlayerSessionCoordinator @Inject constructor(
         }
     }
 
+    fun handleClientDiagnosticsLine(priority: Int, tag: String?, message: String) {
+        if (!appPreferences.isMainProcess) return
+        if (!appPreferences.getValue(appPreferences.loggingEnabled)) return
+        val safeTag = tag?.take(48)?.ifBlank { "XrPlayer" } ?: "XrPlayer"
+        val safeMessage = message.take(1024)
+        Timber.tag("xrplayer:$safeTag").log(priority, "%s", safeMessage)
+    }
+
     private fun isDeviceInteractive(): Boolean {
         val pm = context.getSystemService(PowerManager::class.java) ?: return true
         return runCatching { pm.isInteractive }.getOrDefault(true)
@@ -537,6 +547,7 @@ class XrPlayerSessionCoordinator @Inject constructor(
         internal const val TX_RECORD_VOICE_TELEMETRY = IBinder.FIRST_CALL_TRANSACTION + 9
         internal const val TX_REPORT_STOP_AND_HYGIENE = IBinder.FIRST_CALL_TRANSACTION + 10
         internal const val TX_GET_USB_READER_BINDER = IBinder.FIRST_CALL_TRANSACTION + 11
+        internal const val TX_FORWARD_DIAGNOSTICS_LINE = IBinder.FIRST_CALL_TRANSACTION + 12
 
         internal const val TX_CLIENT_SESSION_UPDATED = IBinder.FIRST_CALL_TRANSACTION + 100
         internal const val TX_CLIENT_FORCE_CLOSE = IBinder.FIRST_CALL_TRANSACTION + 101
@@ -604,6 +615,7 @@ class XrPlayerSessionService : Service() {
                             reply?.writeInt(1)
                             reply?.writeLong(result.authoritativeSessionEpoch)
                             reply?.writeString(result.activeBaseUrl)
+                            reply?.writeInt(if (result.loggingEnabled) 1 else 0)
                         }
                         RegisterSessionResult.Rejected -> {
                             reply?.writeInt(0)
@@ -785,6 +797,15 @@ class XrPlayerSessionService : Service() {
                     reply?.writeStrongBinder(usbBinder)
                     true
                 }
+                XrPlayerSessionCoordinator.TX_FORWARD_DIAGNOSTICS_LINE -> {
+                    data.enforceInterface(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
+                    val priority = data.readInt()
+                    val tag = data.readString()
+                    val message = data.readString().orEmpty()
+                    coordinator.handleClientDiagnosticsLine(priority, tag, message)
+                    reply?.writeNoException()
+                    true
+                }
                 else -> super.onTransact(code, data, reply, flags)
             }
         }
@@ -831,6 +852,97 @@ object XrPlayerSessionClient {
     private var connectLatch: CountDownLatch = CountDownLatch(0)
 
     private val pendingIpcQueue = ConcurrentLinkedQueue<(IBinder) -> Unit>()
+
+    private val diagnosticsLock = Any()
+    private val preBindDiagnosticsRing = ArrayDeque<Triple<Int, String?, String>>(MAX_PRE_BIND_DIAGNOSTICS_LINES)
+    @Volatile private var diagnosticsRegistrationResolved = false
+    @Volatile private var diagnosticsForwardingEnabled = false
+    @Volatile private var diagnosticsTreeInstalled = false
+
+    private const val MAX_PRE_BIND_DIAGNOSTICS_LINES = 64
+
+    /**
+     * Plants a single allowlisted [Timber.Tree] inside `:xrplayer` that forwards `WARN`/`ERROR`
+     * lines and `subtitle:` lifecycle summaries over Binder IPC to `:main`'s single log sink.
+     * Pre-bind lines buffer in a bounded 64-entry ring until [RegisterSessionResult.Registered]
+     * resolves `loggingEnabled`.
+     */
+    fun installDiagnosticsTreeOnce() {
+        if (diagnosticsTreeInstalled || mainProcessCoordinator != null) return
+        synchronized(diagnosticsLock) {
+            if (diagnosticsTreeInstalled || mainProcessCoordinator != null) return
+            diagnosticsTreeInstalled = true
+            Timber.plant(
+                object : Timber.Tree() {
+                    override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+                        if (!shouldForwardDiagnosticsLine(priority, message)) return
+                        val full = if (t != null) "$message (${t.javaClass.simpleName}: ${t.message})" else message
+                        forwardDiagnosticsLine(priority, tag, full)
+                    }
+                },
+            )
+        }
+    }
+
+    internal fun shouldForwardDiagnosticsLine(priority: Int, message: String): Boolean =
+        priority >= android.util.Log.WARN || message.startsWith("subtitle:")
+
+    fun forwardDiagnosticsLine(priority: Int, tag: String?, message: String) {
+        if (mainProcessCoordinator != null) return
+        if (!shouldForwardDiagnosticsLine(priority, message)) return
+        val capped = message.take(1024)
+        val shouldSendNow: Boolean
+        synchronized(diagnosticsLock) {
+            if (!diagnosticsRegistrationResolved) {
+                if (preBindDiagnosticsRing.size >= MAX_PRE_BIND_DIAGNOSTICS_LINES) {
+                    preBindDiagnosticsRing.removeFirst()
+                }
+                preBindDiagnosticsRing.addLast(Triple(priority, tag, capped))
+                return
+            }
+            shouldSendNow = diagnosticsForwardingEnabled
+        }
+        if (!shouldSendNow) return
+        val binder = activeBinder ?: return
+        if (!binder.isBinderAlive) return
+        bindExecutor.execute { sendDiagnosticsLine(binder, priority, tag, capped) }
+    }
+
+    private fun onDiagnosticsRegistrationResolved(binder: IBinder?, loggingEnabled: Boolean) {
+        val buffered: List<Triple<Int, String?, String>>
+        synchronized(diagnosticsLock) {
+            diagnosticsRegistrationResolved = true
+            diagnosticsForwardingEnabled = loggingEnabled
+            buffered = if (loggingEnabled) preBindDiagnosticsRing.toList() else emptyList()
+            preBindDiagnosticsRing.clear()
+        }
+        if (loggingEnabled && binder != null && binder.isBinderAlive && buffered.isNotEmpty()) {
+            for ((priority, tag, msg) in buffered) {
+                sendDiagnosticsLine(binder, priority, tag, msg)
+            }
+        }
+    }
+
+    private fun sendDiagnosticsLine(binder: IBinder, priority: Int, tag: String?, message: String) {
+        if (!binder.isBinderAlive) return
+        val data = Parcel.obtain()
+        try {
+            data.writeInterfaceToken(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
+            data.writeInt(priority)
+            data.writeString(tag)
+            data.writeString(message)
+            binder.transact(
+                XrPlayerSessionCoordinator.TX_FORWARD_DIAGNOSTICS_LINE,
+                data,
+                null,
+                IBinder.FLAG_ONEWAY,
+            )
+        } catch (_: Throwable) {
+            // Never log from the log-forwarding path to avoid recursion.
+        } finally {
+            data.recycle()
+        }
+    }
 
     // Read-through shadow state in :xrplayer so cross-episode transitions and reopened dialogs
     // observe writes immediately without waiting on main-process SharedPreferences propagation.
@@ -1330,11 +1442,17 @@ object XrPlayerSessionClient {
             reply.readException()
             val ok = reply.readInt() != 0
             if (ok) {
+                val epoch = reply.readLong()
+                val baseUrl = reply.readString()
+                val loggingEnabled = if (reply.dataAvail() > 0) reply.readInt() != 0 else false
+                onDiagnosticsRegistrationResolved(binder, loggingEnabled)
                 RegisterSessionResult.Registered(
-                    authoritativeSessionEpoch = reply.readLong(),
-                    activeBaseUrl = reply.readString(),
+                    authoritativeSessionEpoch = epoch,
+                    activeBaseUrl = baseUrl,
+                    loggingEnabled = loggingEnabled,
                 )
             } else {
+                onDiagnosticsRegistrationResolved(null, loggingEnabled = false)
                 RegisterSessionResult.Rejected
             }
         } catch (t: Throwable) {

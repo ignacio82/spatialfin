@@ -16,6 +16,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
+import dev.jdtech.jellyfin.player.core.subtitles.LibassRenderer
+import dev.jdtech.jellyfin.player.core.subtitles.LibassSubtitleHelper
 import dev.jdtech.jellyfin.player.core.sync.AudioSubtitleSyncController
 import dev.jdtech.jellyfin.player.xr.mcp.LibassState
 import dev.jdtech.jellyfin.player.xr.mcp.McpBridge
@@ -138,6 +140,7 @@ internal class LibassRendererState {
     }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 internal fun rememberLibassRenderer(
     player: Player,
@@ -225,16 +228,13 @@ internal fun rememberLibassRenderer(
         onDispose { player.removeListener(listener) }
     }
 
-    // Decide whether libass is active (stereo / renderer / pref / track gate).
+    // Decide whether libass is active (renderer / pref / track gate).
+    // Works uniformly across 2D mono, 3D SBS/OU/MV-HEVC, and 180°/360° VR because the transparent
+    // subtitle SurfaceEntity is mono and sits at an independent depth/arc in front of the video.
     LaunchedEffect(player, state.subtitleTrackVersion, currentStereoMode, libassUsagePref) {
-        val stereoPlayback =
-            currentStereoMode == "sbs" ||
-                currentStereoMode == "top_bottom" ||
-                currentStereoMode == "multiview"
         val enable =
-            !stereoPlayback &&
-                libassRenderer != null &&
-                LibassSubtitleHelper.shouldUseLibass(player, emptyList(), libassUsagePref)
+            libassRenderer != null &&
+                LibassSubtitleHelper.shouldUseLibass(player, libassUsagePref)
         state.setUseLibass(enable)
         Timber.i(
             "subtitle: useLibass=%b (renderer=%b pref=%s stereoMode=%s trackVersion=%d)",

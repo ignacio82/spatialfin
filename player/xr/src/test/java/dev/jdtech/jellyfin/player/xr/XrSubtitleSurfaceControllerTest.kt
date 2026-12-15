@@ -173,4 +173,94 @@ class XrSubtitleSurfaceControllerTest {
         verify { subEntity.parent = parent }
         assertEquals(false, controller.fallbackActive)
     }
+
+    @Test
+    fun `stereoDepthPlacement persists across VideoStageRig syncPose and syncScale calls`() {
+        val session = mockk<Session>(relaxed = true)
+        val parent = mockk<Entity>(relaxed = true)
+        val videoEntity = mockk<Entity>(relaxed = true)
+        val subEntity = mockk<SurfaceEntity>(relaxed = true)
+        val surface = mockk<Surface>(relaxed = true)
+        every { subEntity.getSurface() } returns surface
+
+        val controller = XrSubtitleSurfaceController(
+            entityFactory = { _, _, _, _ -> subEntity },
+            colorMetadataApplier = {},
+        )
+        assertTrue(
+            controller.create(
+                session = session,
+                initialVideoPose = Pose(Vector3(0f, 0f, -6f), Quaternion.Identity),
+                initialScale = 1.0f,
+                initialQuad = FloatSize2d(8.0f, 4.5f),
+                isCurved = false,
+                curveRadiusMeters = 0f,
+                immersiveProjection = false,
+                parent = parent,
+            ),
+        )
+
+        val placement = StereoDepthPlacement(forwardMeters = 0.6f, scaleMultiplier = 0.9f, step = 4)
+        controller.setStereoDepthPlacement(placement)
+
+        val newVideoPose = Pose(Vector3(0f, 0.5f, -6f), Quaternion.Identity)
+        VideoStageRig.applyPoseAndScale(
+            videoEntity = videoEntity,
+            videoRoot = null,
+            subtitleController = controller,
+            videoPose = newVideoPose,
+            videoScale = 1.5f,
+            isCurved = false,
+        )
+
+        verify {
+            subEntity.setPose(
+                match { pose ->
+                    kotlin.math.abs(pose.translation.x) < 1e-4f &&
+                        kotlin.math.abs(pose.translation.y - 0.5f) < 1e-4f &&
+                        kotlin.math.abs(pose.translation.z - (-5.4f)) < 1e-4f
+                },
+                Space.PARENT,
+            )
+        }
+        verify { subEntity.setScale(match<Float> { scale -> kotlin.math.abs(scale - 1.35f) < 1e-4f }) }
+    }
+
+    @Test
+    fun `immersive VR curved arc degrades gracefully to flat Quad without activating SpatialPanel fallback`() {
+        val session = mockk<Session>(relaxed = true)
+        val parent = mockk<Entity>(relaxed = true)
+        val subEntity = mockk<SurfaceEntity>(relaxed = true)
+        val surface = mockk<Surface>(relaxed = true)
+        every { subEntity.getSurface() } returns surface
+
+        val controller = XrSubtitleSurfaceController(
+            entityFactory = { _, _, _, _ -> subEntity },
+            shapeApplier = { _, _, _, _, _, _, _, _ -> ShapeApplyResult.DEGRADED_TO_FLAT },
+            colorMetadataApplier = {},
+        )
+        assertTrue(
+            controller.create(
+                session = session,
+                initialVideoPose = Pose(Vector3(0f, 0f, -6f), Quaternion.Identity),
+                initialScale = 1.0f,
+                initialQuad = FloatSize2d(8.0f, 4.5f),
+                isCurved = false,
+                curveRadiusMeters = 0f,
+                immersiveProjection = false,
+                parent = parent,
+            ),
+        )
+
+        controller.updateShape(
+            quad = FloatSize2d(8.0f, 4.5f),
+            curvedScreenEnabled = false,
+            wallPinActive = false,
+            curveRadiusMeters = 0f,
+            immersiveProjection = true,
+        )
+
+        assertFalse(controller.fallbackActive)
+        assertSame(surface, controller.activeSurface)
+    }
 }

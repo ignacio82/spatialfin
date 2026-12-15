@@ -6,7 +6,7 @@
 
 @Composable
 private fun dev.jdtech.jellyfin.player.tv.TvChapterDialog(chapters: kotlin.collections.List<dev.jdtech.jellyfin.player.core.domain.models.PlayerChapter>, onSelectChapter: kotlin.Function1<kotlin.Int, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
     - chapters: RUNTIME (requires runtime check)
@@ -14,18 +14,20 @@ private fun dev.jdtech.jellyfin.player.tv.TvChapterDialog(chapters: kotlin.colle
     - onDismiss: STABLE (function type)
 
 @Composable
-private fun dev.jdtech.jellyfin.player.tv.TvControllerOverlay(player: androidx.media3.common.Player, viewModel: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel, uiState: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel.UiState, isPlaying: kotlin.Boolean, currentPosition: kotlin.Long, duration: kotlin.Long, availableSources: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinSource>, sourcesLoading: kotlin.Boolean, onBackClick: kotlin.Function0<kotlin.Unit>, playPauseFocusRequester: androidx.compose.ui.focus.FocusRequester, onOpenDialog: kotlin.Function1<dev.jdtech.jellyfin.player.tv.TvPlayerDialog, kotlin.Unit>, onSelectQuality: kotlin.Function1<kotlin.Long, kotlin.Unit>, onSelectSource: kotlin.Function1<kotlin.Int, kotlin.Unit>, onInteraction: kotlin.Function0<kotlin.Unit>, voiceAvailable: kotlin.Boolean, onVoice: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+private fun dev.jdtech.jellyfin.player.tv.TvControllerOverlay(player: androidx.media3.common.Player, viewModel: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel, uiState: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel.UiState, isPlaying: kotlin.Boolean, currentPosition: kotlin.Long, duration: kotlin.Long, availableSources: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinSource>, sourcesLoading: kotlin.Boolean, theaterSnapshot: dev.jdtech.jellyfin.player.core.splitav.TheaterSessionSnapshot?, onFoldBackToLocal: kotlin.Function0<kotlin.Unit>, onBackClick: kotlin.Function0<kotlin.Unit>, playPauseFocusRequester: androidx.compose.ui.focus.FocusRequester, onOpenDialog: kotlin.Function1<dev.jdtech.jellyfin.player.tv.TvPlayerDialog, kotlin.Unit>, onSelectQuality: kotlin.Function1<kotlin.Long, kotlin.Unit>, onSelectSource: kotlin.Function1<kotlin.Int, kotlin.Unit>, onInteraction: kotlin.Function0<kotlin.Unit>, voiceAvailable: kotlin.Boolean, onVoice: kotlin.Function0<kotlin.Unit>): kotlin.Unit
+  skippable: true
   restartable: true
   params:
-    - player: RUNTIME (requires runtime check)
-    - viewModel: UNSTABLE (has mutable properties or unstable members)
-    - uiState: UNSTABLE (has mutable properties or unstable members)
+    - player: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - viewModel: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - uiState: UNSTABLE (cross-module type without @Stable/@Immutable)
     - isPlaying: STABLE (primitive type)
     - currentPosition: STABLE (primitive type)
     - duration: STABLE (primitive type)
     - availableSources: RUNTIME (requires runtime check)
     - sourcesLoading: STABLE (primitive type)
+    - theaterSnapshot: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - onFoldBackToLocal: STABLE (function type)
     - onBackClick: STABLE (function type)
     - playPauseFocusRequester: STABLE (marked @Stable or @Immutable)
     - onOpenDialog: STABLE (function type)
@@ -68,29 +70,35 @@ private fun dev.jdtech.jellyfin.player.tv.TvOverlayTextButton(label: kotlin.Stri
     - modifier: STABLE (marked @Stable or @Immutable)
 
 @Composable
-private fun dev.jdtech.jellyfin.player.tv.TvPlayerScreen(viewModel: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel, libassRenderer: dev.jdtech.jellyfin.player.beam.LibassRenderer?, isPipMode: kotlin.Boolean, onBackClick: kotlin.Function0<kotlin.Unit>, onSelectQuality: kotlin.Function1<kotlin.Long, kotlin.Unit>, onSelectSource: kotlin.Function1<kotlin.Int, kotlin.Unit>): kotlin.Unit
-  skippable: false
+private fun dev.jdtech.jellyfin.player.tv.TvPlayerScreen(viewModel: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel, libassRenderer: dev.jdtech.jellyfin.player.core.subtitles.LibassRenderer?, isPipMode: kotlin.Boolean, theaterVolumeHudFlow: kotlinx.coroutines.flow.MutableStateFlow<kotlin.String?>, onBeginDisplayModeSwitch: kotlin.Function0<kotlin.Unit>, onFoldBackToLocal: kotlin.Function0<kotlin.Unit>, onBackClick: kotlin.Function0<kotlin.Unit>, onSelectQuality: kotlin.Function1<kotlin.Long, kotlin.Unit>, onSelectSource: kotlin.Function1<kotlin.Int, kotlin.Unit>): kotlin.Unit
+  skippable: true
   restartable: true
   params:
-    - viewModel: UNSTABLE (has mutable properties or unstable members)
-    - libassRenderer: UNSTABLE (has mutable properties or unstable members)
+    - viewModel: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - libassRenderer: UNSTABLE (cross-module type without @Stable/@Immutable)
     - isPipMode: STABLE (primitive type)
+    - theaterVolumeHudFlow: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - onBeginDisplayModeSwitch: STABLE (function type)
+    - onFoldBackToLocal: STABLE (function type)
     - onBackClick: STABLE (function type)
     - onSelectQuality: STABLE (function type)
     - onSelectSource: STABLE (function type)
 
 @Composable
-private fun dev.jdtech.jellyfin.player.tv.TvQualityDialog(currentMaxBitrate: kotlin.Long, onSelectQuality: kotlin.Function1<kotlin.Long, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
+private fun dev.jdtech.jellyfin.player.tv.TvQualityDialog(currentMaxBitrate: kotlin.Long, transcodeReason: kotlin.String?, statsForNerdsEnabled: kotlin.Boolean, onToggleStatsForNerds: kotlin.Function0<kotlin.Unit>, onSelectQuality: kotlin.Function1<kotlin.Long, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
   skippable: true
   restartable: true
   params:
     - currentMaxBitrate: STABLE (primitive type)
+    - transcodeReason: STABLE (class with no mutable properties)
+    - statsForNerdsEnabled: STABLE (primitive type)
+    - onToggleStatsForNerds: STABLE (function type)
     - onSelectQuality: STABLE (function type)
     - onDismiss: STABLE (function type)
 
 @Composable
 private fun dev.jdtech.jellyfin.player.tv.TvSourceDialog(sources: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinSource>, selectedSourceId: kotlin.String?, isLoading: kotlin.Boolean, onSelectSource: kotlin.Function1<kotlin.Int, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
     - sources: RUNTIME (requires runtime check)
@@ -101,18 +109,35 @@ private fun dev.jdtech.jellyfin.player.tv.TvSourceDialog(sources: kotlin.collect
 
 @Composable
 private fun dev.jdtech.jellyfin.player.tv.TvSubtitleSearchDialogContent(viewModel: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
-    - viewModel: UNSTABLE (has mutable properties or unstable members)
+    - viewModel: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - onDismiss: STABLE (function type)
+
+@Composable
+private fun dev.jdtech.jellyfin.player.tv.TvSyncDialog(subtitleOffsetMs: kotlin.Long, audioOffsetMs: kotlin.Long, onAdjustSubtitleOffset: kotlin.Function1<kotlin.Long, kotlin.Unit>, onResetSubtitleOffset: kotlin.Function0<kotlin.Unit>, onAdjustAudioOffset: kotlin.Function1<kotlin.Long, kotlin.Unit>, onResetAudioOffset: kotlin.Function0<kotlin.Unit>, theaterSnapshot: dev.jdtech.jellyfin.player.core.splitav.TheaterSessionSnapshot?, onEmitTheaterEvent: kotlin.Function1<dev.jdtech.jellyfin.player.core.splitav.TheaterClientEvent, kotlin.Unit>, autoSyncDisabledReason: kotlin.String?, onTriggerAutoSync: kotlin.Function0<kotlin.Unit>?, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - subtitleOffsetMs: STABLE (primitive type)
+    - audioOffsetMs: STABLE (primitive type)
+    - onAdjustSubtitleOffset: STABLE (function type)
+    - onResetSubtitleOffset: STABLE (function type)
+    - onAdjustAudioOffset: STABLE (function type)
+    - onResetAudioOffset: STABLE (function type)
+    - theaterSnapshot: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - onEmitTheaterEvent: STABLE (function type)
+    - autoSyncDisabledReason: STABLE (class with no mutable properties)
+    - onTriggerAutoSync: STABLE (function type)
     - onDismiss: STABLE (function type)
 
 @Composable
 private fun dev.jdtech.jellyfin.player.tv.TvSyncPlayDialog(state: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel.SyncPlayUiState, onRefresh: kotlin.Function0<kotlin.Unit>, onCreateGroup: kotlin.Function0<kotlin.Unit>, onJoinGroup: kotlin.Function1<java.util.UUID, kotlin.Unit>, onLeaveGroup: kotlin.Function0<kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
-    - state: UNSTABLE (has mutable properties or unstable members)
+    - state: UNSTABLE (cross-module type without @Stable/@Immutable)
     - onRefresh: STABLE (function type)
     - onCreateGroup: STABLE (function type)
     - onJoinGroup: STABLE (function type)
@@ -120,16 +145,28 @@ private fun dev.jdtech.jellyfin.player.tv.TvSyncPlayDialog(state: dev.jdtech.jel
     - onDismiss: STABLE (function type)
 
 @Composable
-private fun dev.jdtech.jellyfin.player.tv.TvTrackSelectionDialog(title: kotlin.String, player: androidx.media3.common.Player, trackType: kotlin.Int, onTrackSelected: kotlin.Function1<kotlin.Int, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>, onSearchSubtitles: kotlin.Function0<kotlin.Unit>?): kotlin.Unit
-  skippable: false
+private fun dev.jdtech.jellyfin.player.tv.TvTheaterRoomSwitchDialog(theaterSnapshot: dev.jdtech.jellyfin.player.core.splitav.TheaterSessionSnapshot?, onSelectRoom: kotlin.Function1<kotlin.String, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - theaterSnapshot: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - onSelectRoom: STABLE (function type)
+    - onDismiss: STABLE (function type)
+
+@Composable
+private fun dev.jdtech.jellyfin.player.tv.TvTrackSelectionDialog(title: kotlin.String, player: androidx.media3.common.Player, trackType: kotlin.Int, onTrackSelected: kotlin.Function1<kotlin.Int, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>, onSearchSubtitles: kotlin.Function0<kotlin.Unit>?, mediaStreams: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinMediaStream>, activeAudioStreamIndex: kotlin.Int?, onAudioStreamSelected: kotlin.Function1<kotlin.Int, kotlin.Unit>?): kotlin.Unit
+  skippable: true
   restartable: true
   params:
     - title: STABLE (String is immutable)
-    - player: RUNTIME (requires runtime check)
+    - player: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - trackType: STABLE (primitive type)
     - onTrackSelected: STABLE (function type)
     - onDismiss: STABLE (function type)
     - onSearchSubtitles: STABLE (function type)
+    - mediaStreams: RUNTIME (requires runtime check)
+    - activeAudioStreamIndex: STABLE (class with no mutable properties)
+    - onAudioStreamSelected: STABLE (function type)
 
 @Composable
 private fun dev.jdtech.jellyfin.player.tv.TvTransportIconButton(iconRes: kotlin.Int, contentDescription: kotlin.String, onClick: kotlin.Function0<kotlin.Unit>, modifier: androidx.compose.ui.Modifier, large: kotlin.Boolean): kotlin.Unit
@@ -144,10 +181,10 @@ private fun dev.jdtech.jellyfin.player.tv.TvTransportIconButton(iconRes: kotlin.
 
 @Composable
 private fun dev.jdtech.jellyfin.player.tv.TvUpNextCard(nextEpisode: dev.jdtech.jellyfin.player.core.domain.models.PlayerItem, secondsRemaining: kotlin.Int, fraction: kotlin.Float, onPlayNow: kotlin.Function0<kotlin.Unit>, onCancel: kotlin.Function0<kotlin.Unit>, playNowFocusRequester: androidx.compose.ui.focus.FocusRequester): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
-    - nextEpisode: UNSTABLE (has mutable properties or unstable members)
+    - nextEpisode: UNSTABLE (cross-module type without @Stable/@Immutable)
     - secondsRemaining: STABLE (primitive type)
     - fraction: STABLE (primitive type)
     - onPlayNow: STABLE (function type)
@@ -169,14 +206,14 @@ private fun dev.jdtech.jellyfin.player.tv.TvVoiceFeedbackOverlay(ui: dev.jdtech.
   skippable: true
   restartable: true
   params:
-    - ui: STABLE (class with no mutable properties)
+    - ui: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - partial: STABLE (String is immutable)
     - onDismiss: STABLE (function type)
     - modifier: STABLE (marked @Stable or @Immutable)
 
 @Composable
 private fun dev.jdtech.jellyfin.player.tv.TvVoiceSearchOverlay(query: kotlin.String, results: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinItem>, onPlay: kotlin.Function1<dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>, modifier: androidx.compose.ui.Modifier): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
     - query: STABLE (String is immutable)
@@ -187,10 +224,10 @@ private fun dev.jdtech.jellyfin.player.tv.TvVoiceSearchOverlay(query: kotlin.Str
 
 @Composable
 private fun dev.jdtech.jellyfin.player.tv.TvVoiceSearchRow(item: dev.jdtech.jellyfin.models.SpatialFinItem, modifier: androidx.compose.ui.Modifier, onClick: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
-    - item: RUNTIME (requires runtime check)
+    - item: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - modifier: STABLE (marked @Stable or @Immutable)
     - onClick: STABLE (function type)
 

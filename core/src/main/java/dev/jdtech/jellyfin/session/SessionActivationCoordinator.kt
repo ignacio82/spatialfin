@@ -751,6 +751,7 @@ class SessionActivationCoordinator @Inject constructor(
                                     cancelIntegrityWork()
                                     runCatching { extrasApplier.get().clearPluginRuntimeCaches() }
                                     xrPlayerSessionCoordinator.get().forceCloseAllXrClients(nextEpoch)
+                                    dev.jdtech.jellyfin.player.core.subtitles.AssFontDiskCache.clearAll(context.cacheDir)
                                 } else {
                                     xrPlayerSessionCoordinator.get().notifyMainSessionUpdated(nextEpoch, effectiveAddress)
                                 }
@@ -990,6 +991,7 @@ class SessionActivationCoordinator @Inject constructor(
                                 }
                                 if (activeRevoked) {
                                     xrPlayerSessionCoordinator.get().forceCloseAllXrClients(nextEpoch)
+                                    dev.jdtech.jellyfin.player.core.subtitles.AssFontDiskCache.clearAll(context.cacheDir)
                                     extrasApplier.get().refreshMusicAssistant(MusicAssistantUserScope.Disabled)
                                     runCatching { extrasApplier.get().clearPluginRuntimeCaches() }
                                     runCatching { WatchNextSync.sync(context, emptyList(), emptyList()) }
@@ -1105,6 +1107,7 @@ class SessionActivationCoordinator @Inject constructor(
 
                         postCommitScope.launch {
                             xrPlayerSessionCoordinator.get().forceCloseAllXrClients(nextEpoch)
+                            dev.jdtech.jellyfin.player.core.subtitles.AssFontDiskCache.clearAll(context.cacheDir)
                             runCatching { WatchNextSync.sync(context, emptyList(), emptyList()) }
                             if (!isAppLocked()) {
                                 if (identityChanged) activeSessionBus.notifyChanged()
@@ -1783,6 +1786,7 @@ class SessionActivationCoordinator @Inject constructor(
                                 }
                                 if (wasActiveServer) {
                                     xrPlayerSessionCoordinator.get().forceCloseAllXrClients(nextEpoch)
+                                    dev.jdtech.jellyfin.player.core.subtitles.AssFontDiskCache.clearAll(context.cacheDir)
                                     runCatching { WatchNextSync.sync(context, emptyList(), emptyList()) }
                                     if (!isAppLocked()) {
                                         extrasApplier.get().refreshMusicAssistant(nextState.toMusicAssistantScope())
@@ -1859,8 +1863,8 @@ class SessionActivationCoordinator @Inject constructor(
         Timber.i("SessionActivationCoordinator: App Lock LOCKED (coldStart=%s)", isColdStart)
         runCatching { extrasApplier.get().onAppLocked() }
         runCatching { WatchNextSync.sync(context, emptyList(), emptyList()) }
-        sweepTempPlaybackCaches()
         xrPlayerSessionCoordinator.get().forceCloseAllXrClients(sessionEpoch.get())
+        sweepTempPlaybackCaches()
         if (appPreferences.getValue(appPreferences.contentEncryptionEnabled)) {
             runLockedEncryptedDownloadSweep()
         }
@@ -2300,6 +2304,7 @@ class SessionActivationCoordinator @Inject constructor(
                 }
             }
             File(cacheDir, "subtitle_ai").takeIf { it.exists() }?.deleteRecursively()
+            dev.jdtech.jellyfin.player.core.subtitles.AssFontDiskCache.clearAll(cacheDir)
         }.onFailure { Timber.w(it, "Failed to sweep temp playback caches") }
     }
 

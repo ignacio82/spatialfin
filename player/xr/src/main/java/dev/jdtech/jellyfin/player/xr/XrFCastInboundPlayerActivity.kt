@@ -42,6 +42,12 @@ import androidx.media3.common.MediaItem
 import dev.jdtech.jellyfin.player.core.audio.AudioPassthroughSinks
 import dev.jdtech.jellyfin.player.core.audio.SpatialMediaCodecSelector
 import dev.jdtech.jellyfin.player.core.external.ExternalStreamMediaPreparer
+import dev.jdtech.jellyfin.player.core.subtitles.AssFontCoordinator
+import dev.jdtech.jellyfin.player.core.subtitles.AssFontDiskCache
+import dev.jdtech.jellyfin.player.core.subtitles.AssFontSourceSpec
+import dev.jdtech.jellyfin.player.core.subtitles.LibassRenderer
+import dev.jdtech.jellyfin.player.core.subtitles.SubtitleRendererFactory
+import dev.jdtech.jellyfin.player.core.subtitles.SubtitleStyleConfig
 import dev.jdtech.jellyfin.player.local.presentation.PlayerTrackHeuristics
 import dev.jdtech.jellyfin.settings.language.LanguageCatalog
 import kotlinx.coroutines.withContext
@@ -75,6 +81,12 @@ import timber.log.Timber
  * Focused Full Space FCast receiver. It deliberately owns no library view model or Jellyfin
  * session state: external media is transient and exposes playback controls only.
  */
+// Session.create(activity) overload is LIBRARY-annotated in alpha XR runtime.
+@android.annotation.SuppressLint("RestrictedApi")
+@androidx.annotation.OptIn(
+    androidx.media3.common.util.UnstableApi::class,
+    androidx.media3.common.util.ExperimentalApi::class,
+)
 @AndroidEntryPoint
 class XrFCastInboundPlayerActivity : AppCompatActivity() {
     @Inject lateinit var appPreferences: AppPreferences
@@ -90,9 +102,9 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
     private var ticker: Job? = null
     private var bindTimeoutJob: Job? = null
     private var libassRenderer: LibassRenderer? = null
+    private var fontCoordinator: AssFontCoordinator? = null
     private val spatialAudioController = XrSpatialAudioController()
     private val syncController = dev.jdtech.jellyfin.player.core.sync.AudioSubtitleSyncController()
-    private var libassFontsDeferred: CompletableDeferred<List<Pair<String, ByteArray>>>? = null
     private var finishRequested = false
     private var sessionUnavailable = false
     private var initialSessionVerified by mutableStateOf(false)
@@ -100,8 +112,9 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
     @Volatile private var forceClosed = false
     private var pendingRequest: ExternalStreamRequest? = null
     private val requestState = MutableStateFlow<ExternalStreamRequest?>(null)
+    private var libassEnabled = false
     private val mediaPreparer by lazy {
-        ExternalStreamMediaPreparer(this, parseSubtitlesDuringExtraction = false)
+        ExternalStreamMediaPreparer(this, parseSubtitlesDuringExtraction = !libassEnabled)
     }
 
     private val sessionCallbacks = object : XrPlayerSessionClient.SessionCallbacks {
@@ -109,7 +122,7 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
             when (result) {
                 RegisterSessionResult.Rejected -> {
                     Timber.tag(TAG).w("Session registration rejected by main process; failing closed")
-                    libassFontsDeferred?.complete(emptyList())
+                    fontCoordinator?.clearSensitiveMemory()
                     runOnUiThread {
                         bindTimeoutJob?.cancel()
                         bindTimeoutJob = null
@@ -180,7 +193,7 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
         override fun onForceClose() {
             Timber.tag(TAG).w("Received remote ForceClose from main process")
             forceClosed = true
-            libassFontsDeferred?.complete(emptyList())
+            fontCoordinator?.clearSensitiveMemory()
             runOnUiThread {
                 bindTimeoutJob?.cancel()
                 bindTimeoutJob = null
@@ -195,7 +208,7 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
 
         override fun onBindFailed(reason: String) {
             Timber.tag(TAG).w("Session bind failed (%s); failing closed", reason)
-            libassFontsDeferred?.complete(emptyList())
+            fontCoordinator?.clearSensitiveMemory()
             runOnUiThread {
                 bindTimeoutJob?.cancel()
                 bindTimeoutJob = null
@@ -332,6 +345,7 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
         pendingRequest = request
 
         // Bind to main-process XrPlayerSessionService BEFORE Session.create(this).
+        XrPlayerSessionClient.installDiagnosticsTreeOnce()
         startSessionBinding()
 
         val exo = buildPlayerWithLibass().also {
@@ -374,7 +388,7 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
             delay(5_000L)
             if (!sessionRegistered && !isFinishing && !isDestroyed) {
                 Timber.tag(TAG).w("XrPlayerSessionService registration timed out (5s); failing closed")
-                libassFontsDeferred?.complete(emptyList())
+                fontCoordinator?.clearSensitiveMemory()
                 finish()
             }
         }
@@ -382,7 +396,7 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
         if (!bound && !isFinishing && !isDestroyed) {
             bindTimeoutJob?.cancel()
             bindTimeoutJob = null
-            libassFontsDeferred?.complete(emptyList())
+            fontCoordinator?.clearSensitiveMemory()
             finish()
         }
     }
@@ -660,7 +674,7 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
     private fun buildPlayerWithLibass(): ExoPlayer {
         val usagePref = appPreferences.getValue(appPreferences.libassSubtitleUsage)
         val renderer = runCatching {
-            if (usagePref != "never" && LibassRenderer.isAvailable()) {
+            if (SubtitleRendererFactory.isLibassEnabled(usagePref)) {
                 LibassRenderer(1920, 1080).apply { init() }
             } else {
                 null
@@ -668,6 +682,22 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
         }.onFailure { Timber.tag(TAG).w(it, "Failed to initialize inbound libass renderer") }
             .getOrNull()
         libassRenderer = renderer
+        libassEnabled = renderer != null
+        fontCoordinator = renderer?.let { active ->
+            AssFontCoordinator(
+                scope = lifecycleScope,
+                libassRenderer = active,
+                diskCache = AssFontDiskCache(
+                    cacheDir = cacheDir,
+                    maxBytes = AssFontDiskCache.DEFAULT_MAX_BYTES_STANDARD,
+                ),
+            )
+        }
+        val styleConfig = SubtitleStyleConfig(
+            srtFontSize = appPreferences.getValue(appPreferences.xrSubtitleSize),
+            textColor = appPreferences.getValue(appPreferences.subtitleTextColor),
+            backgroundColor = appPreferences.getValue(appPreferences.subtitleBackgroundColor),
+        )
         val renderersFactory = object : DefaultRenderersFactory(this) {
             // Same passthrough preference as the first-party players — an inbound cast is
             // still played by this device's audio chain. AUTO keeps Media3's default sink.
@@ -698,43 +728,28 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
                 extensionRendererMode: Int,
                 out: ArrayList<Renderer>,
             ) {
-                val active = renderer
-                if (active != null) {
-                    out.add(
-                        LibassTextRenderer(
-                            libassRenderer = active,
-                            onTrackInitialized = {},
-                            fontLoader = {
-                                runCatching { runBlocking { libassFontsDeferred?.await().orEmpty() } }
-                                    .getOrDefault(emptyList())
-                            },
-                            usagePref = usagePref,
-                            srtFontSize = appPreferences.getValue(appPreferences.xrSubtitleSize),
-                        )
-                    )
-                }
                 super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
-                out.filterIsInstance<androidx.media3.exoplayer.text.TextRenderer>().forEach {
-                    it.experimentalSetLegacyDecodingEnabled(true)
-                    val index = out.indexOf(it)
-                    if (index != -1) {
-                        out[index] = dev.jdtech.jellyfin.player.core.FallbackTextRenderer(
-                            delegate = it,
-                            subtitleOffsetMsProvider = syncController::currentSubtitleOffsetMs,
-                        )
-                    }
-                }
+                SubtitleRendererFactory.wrapAndInstallTextRenderers(
+                    out = out,
+                    libassRenderer = renderer,
+                    usagePref = usagePref,
+                    styleConfig = styleConfig,
+                    subtitleOffsetMsProvider = syncController::currentSubtitleOffsetMs,
+                    onTrackLocaleChanged = { family, lang ->
+                        fontCoordinator?.setActiveTrackLocale(family, lang)
+                    },
+                )
             }
         }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
             .setMediaCodecSelector(SpatialMediaCodecSelector)
-            
+
         val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
             dev.jdtech.jellyfin.player.core.external.PluginHttpDataSourceFactory.create(
                 allowNetworkProxyLoopback = false,
             ),
         )
-            .experimentalParseSubtitlesDuringExtraction(false)
+            .experimentalParseSubtitlesDuringExtraction(!libassEnabled)
 
         return ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
@@ -742,45 +757,41 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
     }
 
     private fun preloadLibassFontsAsync(url: String?) {
-        val deferred = CompletableDeferred<List<Pair<String, ByteArray>>>().also {
-            libassFontsDeferred = it
-        }
-        val itemId = url?.let(::extractJellyfinItemId)
-        if (url.isNullOrBlank() || itemId == null) {
-            deferred.complete(emptyList())
+        val coordinator = fontCoordinator ?: return
+        val ref = SubtitleRendererFactory.parseJellyfinVideoUrl(url)
+        if (url.isNullOrBlank() || ref == null) {
+            coordinator.activate(AssFontSourceSpec.None)
             return
         }
         lifecycleScope.launch(Dispatchers.IO) {
-            val fonts = runCatching {
+            val spec = runCatching {
                 activeSessionObserver.ensureInitialized()
-                if (!isActiveAuthenticatedJellyfinUrl(url)) return@runCatching emptyList()
-                repository.getMediaSources(itemId, includePath = false)
-                    .flatMap { source -> source.mediaAttachments.map { source to it } }
-                    .filter { (_, attachment) ->
-                        isFontAttachment(attachment.fileName, attachment.mimeType, attachment.codec)
-                    }
-                    .mapNotNull { (source, attachment) ->
-                        val name = attachment.fileName.ifBlank { "attachment-${source.id}-${attachment.index}" }
-                        repository.getMediaAttachment(itemId, source.id, attachment.index)?.let { name to it }
-                    }
-            }.onFailure { Timber.tag(TAG).w(it, "Embedded font load failed for immersive inbound playback") }
-                .getOrDefault(emptyList())
-            deferred.complete(fonts)
+                if (!isActiveAuthenticatedJellyfinUrl(url)) return@runCatching AssFontSourceSpec.None
+                val serverId = appPreferences.getValue(appPreferences.currentServer)
+                    ?: return@runCatching AssFontSourceSpec.None
+                val sources = repository.getMediaSources(ref.itemId, includePath = false)
+                val target = ref.mediaSourceId?.let { id -> sources.firstOrNull { it.id == id } }
+                    ?: sources.firstOrNull { it.mediaAttachments.isNotEmpty() }
+                    ?: sources.firstOrNull()
+                if (target == null || target.mediaAttachments.isEmpty()) {
+                    AssFontSourceSpec.None
+                } else {
+                    AssFontSourceSpec.RemoteJellyfin(
+                        serverId = serverId,
+                        itemId = ref.itemId,
+                        mediaSourceId = target.id,
+                        attachments = target.mediaAttachments,
+                        fetchAttachment = repository::getMediaAttachment,
+                    )
+                }
+            }.onFailure { Timber.tag(TAG).w(it, "Embedded font lookup failed for immersive inbound playback") }
+                .getOrDefault(AssFontSourceSpec.None)
+            coordinator.activate(spec)
         }
     }
 
     private fun extractJellyfinItemId(url: String): UUID? =
-        JELLYFIN_VIDEO_PATH_REGEX.find(url)?.groupValues?.get(1)
-            ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
-
-    private fun isFontAttachment(fileName: String, mimeType: String, codec: String): Boolean {
-        val name = fileName.lowercase()
-        val mime = mimeType.lowercase()
-        val value = codec.lowercase()
-        return mime.contains("font") || mime.contains("truetype") || mime.contains("opentype") ||
-            name.endsWith(".ttf") || name.endsWith(".otf") || name.endsWith(".ttc") ||
-            value.contains("ttf") || value.contains("otf")
-    }
+        SubtitleRendererFactory.parseJellyfinVideoUrl(url)?.itemId
 
     private fun requestFinish(reason: String) {
         if (finishRequested || isFinishing) return
@@ -801,6 +812,7 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
         bindTimeoutJob = null
         mediaSession?.release()
         mediaSession = null
+        fontCoordinator?.clearSensitiveMemory()
         if (!isFinishing) player?.pause()
         if (!isFinishing && !isChangingConfigurations) {
             val shouldFinish = XrPlayerSessionClient.unregisterAndUnbind(this, isFinishing = false)
@@ -814,7 +826,8 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
     override fun onDestroy() {
         bindTimeoutJob?.cancel()
         bindTimeoutJob = null
-        libassFontsDeferred?.complete(emptyList())
+        fontCoordinator?.clearSensitiveMemory()
+        fontCoordinator = null
         ticker?.cancel()
         cancelScheduledResume()
         bridge?.disconnect()
@@ -844,14 +857,6 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
     companion object {
         private const val TAG = "XrFCastInbound"
         private const val MAX_SCHEDULED_START_WAIT_MS = 4_000L
-        // Case-insensitive: the Jellyfin stream URL the sender casts uses lowercase
-        // `/videos/<id>/master.m3u8`, while subtitle/attachment deliveryUrls use `/Videos/`.
-        // Matching only the capitalised form left itemId null on every cast, so neither the
-        // embedded-font preload nor the subtitle sideload ever ran.
-        private val JELLYFIN_VIDEO_PATH_REGEX = Regex(
-            "/Videos/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/",
-            RegexOption.IGNORE_CASE,
-        )
 
         fun createIntent(context: Context, request: ExternalStreamRequest): Intent =
             Intent(context, XrFCastInboundPlayerActivity::class.java).apply {

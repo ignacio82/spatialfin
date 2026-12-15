@@ -42,9 +42,10 @@
   <li><strong>ARCore Wall Anchoring:</strong> For flat 2D cinema playback, choose <strong>Pin to Wall</strong> to lock the screen onto a detected vertical ARCore wall plane. When cold-starting later playback with a saved wall anchor inside your field of view, SpatialFin restores that exact room placement automatically.</li>
 </ul>
 
-<h3>3D Formats &amp; Spatial Audio</h3>
+<h3>3D Formats, Spatial Subtitles &amp; Spatial Audio</h3>
 <ul>
   <li>SpatialFin auto-detects filenames for <strong>3D Side-by-Side (SBS)</strong>, <strong>Top-Bottom (TAB)</strong>, <strong>VR180</strong>, and <strong>360°</strong> equirectangular projection, or lets you override stereo/projection manually in player settings.</li>
+  <li><strong>Styled ASS/SSA Subtitles Across 2D, 3D &amp; VR:</strong> Subtitles render through SpatialFin's unified <code>libass</code> engine with automatic per-episode embedded font loading (for both remote Jellyfin streams and offline/USB/LAN MKV files). In stereoscopic 3D playback, open the Subtitle dialog to adjust the <strong>3D Subtitle Depth</strong> slider (<code>0–5</code>) with a live 3-second preview cue. In <strong>VR180</strong> and <strong>360°</strong> playback, subtitles float on a comfortable curved arc at <code>2.5 m</code> with dead-zone <strong>Follow View</strong> (plus a <strong>Fixed Forward</strong> toggle and <strong>Recenter Subtitles</strong> button).</li>
   <li>For flat-screen PCM audio streams, <strong>3D Positional Audio</strong> attaches a SceneCore <code>SpatialAudioTrack</code> point source directly to the virtual screen entity (automatically bypassed for passthrough, 180°/360°, and Split-A/V casting).</li>
 </ul>
 

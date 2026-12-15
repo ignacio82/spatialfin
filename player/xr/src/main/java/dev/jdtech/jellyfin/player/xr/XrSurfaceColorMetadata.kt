@@ -15,6 +15,8 @@ import timber.log.Timber
  * [SurfaceEntity.ContentColorMetadata] so wide-gamut (`BT.2020`) and High Dynamic Range
  * (`HDR10 / ST2084`, `HLG`, `LINEAR`) streams are signaled to the XR hardware compositor.
  */
+// SceneCore ContentColorMetadata / ColorSpace / ColorTransfer / ColorRange are LIBRARY_GROUP-annotated in alpha XR SDK.
+@android.annotation.SuppressLint("RestrictedApi")
 @OptIn(UnstableApi::class)
 internal object XrSurfaceColorMetadata {
 

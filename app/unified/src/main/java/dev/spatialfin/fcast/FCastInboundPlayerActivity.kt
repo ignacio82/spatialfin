@@ -70,8 +70,13 @@ import dev.jdtech.jellyfin.fcast.receiver.ExternalStreamIntentCodec
 import dev.jdtech.jellyfin.fcast.receiver.ExternalStreamSource
 import dev.jdtech.jellyfin.fcast.receiver.FCastInboundSession
 import dev.jdtech.jellyfin.player.core.external.ExternalStreamMediaPreparer
-import dev.jdtech.jellyfin.player.xr.LibassRenderer
-import dev.jdtech.jellyfin.player.xr.LibassTextRenderer
+import dev.jdtech.jellyfin.player.core.subtitles.AssFontCoordinator
+import dev.jdtech.jellyfin.player.core.subtitles.AssFontDiskCache
+import dev.jdtech.jellyfin.player.core.subtitles.AssFontSourceSpec
+import dev.jdtech.jellyfin.player.core.subtitles.LibassRenderer
+import dev.jdtech.jellyfin.player.core.subtitles.LibassSubtitleHelper
+import dev.jdtech.jellyfin.player.core.subtitles.SubtitleRendererFactory
+import dev.jdtech.jellyfin.player.core.subtitles.SubtitleStyleConfig
 import dev.spatialfin.R
 import dev.spatialfin.fcast.session.ReceiverAudioClock
 import java.security.MessageDigest
@@ -117,11 +122,13 @@ class FCastInboundPlayerActivity : ComponentActivity() {
     private var playbackTickerJob: Job? = null
     private var subtitleRenderJob: Job? = null
     private var libassRenderer: LibassRenderer? = null
-    private var libassFontsDeferred: CompletableDeferred<List<Pair<String, ByteArray>>>? = null
+    private var fontCoordinator: AssFontCoordinator? = null
     private var splitAvRole: SplitAvRole? = null
     private var playbackTickerIntervalMs: Long = NORMAL_TICKER_INTERVAL_MS
+    private var libassEnabled = false
+    private var libassUsagePref: String = "auto"
     private val mediaPreparer by lazy {
-        ExternalStreamMediaPreparer(this, parseSubtitlesDuringExtraction = false)
+        ExternalStreamMediaPreparer(this, parseSubtitlesDuringExtraction = !libassEnabled)
     }
     
     private val libassBitmapState = MutableStateFlow<Bitmap?>(null)
@@ -171,6 +178,21 @@ class FCastInboundPlayerActivity : ComponentActivity() {
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
             applyPreferredAudioLanguageIfNeeded(tracks)
             pushTracksSnapshot()
+        }
+        override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+            if (videoSize.width > 0 && videoSize.height > 0) {
+                val par = if (videoSize.pixelWidthHeightRatio.isFinite() && videoSize.pixelWidthHeightRatio > 0f) {
+                    videoSize.pixelWidthHeightRatio
+                } else {
+                    1f
+                }
+                val storageW = (videoSize.width * par).toInt().coerceAtLeast(1)
+                val storageH = videoSize.height.coerceAtLeast(1)
+                val scale = minOf(1920f / storageW.toFloat(), 1080f / storageH.toFloat(), 1f)
+                val renderW = (storageW * scale).toInt().coerceAtLeast(1)
+                val renderH = (storageH * scale).toInt().coerceAtLeast(1)
+                libassRenderer?.resize(renderW, renderH, storageW, storageH)
+            }
         }
     }
 
@@ -284,7 +306,7 @@ class FCastInboundPlayerActivity : ComponentActivity() {
             appLockObserver.lockState.collect { lockState ->
                 if (lockState == dev.spatialfin.unified.applock.AppLockManager.LockState.LOCKED) {
                     Timber.i("FCastInboundPlayerActivity: tearing down playback on LOCKED")
-                    libassFontsDeferred?.complete(emptyList())
+                    fontCoordinator?.clearSensitiveMemory()
                     player?.stop()
                     player?.clearMediaItems()
                     finish()
@@ -426,75 +448,47 @@ class FCastInboundPlayerActivity : ComponentActivity() {
     }
 
     /**
-     * Fire-and-forget Jellyfin font fetch for the cast URL. Completes the [libassFontsDeferred]
-     * with the resolved (name, bytes) pairs, or an empty list when the URL isn't a Jellyfin
-     * stream / the receiver can't resolve the item. Called from [applyIntent] every time a new
-     * Play arrives so each cast in a single session gets its own font set.
+     * Zero-blocking Jellyfin font fetch for the cast URL via [AssFontCoordinator].
+     * Called from [applyIntent] every time a new Play arrives so each cast gets its own fonts.
      */
     private fun preloadLibassFontsAsync(url: String?) {
-        val deferred = CompletableDeferred<List<Pair<String, ByteArray>>>().also {
-            libassFontsDeferred = it
-        }
-        if (url == null) {
-            deferred.complete(emptyList())
-            return
-        }
-        val itemId = extractJellyfinItemId(url)
-        if (itemId == null) {
-            deferred.complete(emptyList())
+        val coordinator = fontCoordinator ?: return
+        val ref = SubtitleRendererFactory.parseJellyfinVideoUrl(url)
+        if (url.isNullOrBlank() || ref == null) {
+            coordinator.activate(AssFontSourceSpec.None)
             return
         }
         lifecycleScope.launch(Dispatchers.IO) {
-            val fonts = runCatching {
+            val spec = runCatching {
                 activeSessionObserver.ensureInitialized()
                 val activeBaseUrl = jellyfinApi.api.baseUrl
                 val isAuthenticatedActiveServer =
                     jellyfinApi.userId != null &&
                         !jellyfinApi.api.accessToken.isNullOrBlank() &&
                         SafeUrlPolicy.matchesNormalizedBaseUrlPrefix(url, activeBaseUrl)
-                if (!isAuthenticatedActiveServer) return@runCatching emptyList()
-                val sources = repository.getMediaSources(itemId = itemId, includePath = false)
-                val candidates = sources.flatMap { source ->
-                    source.mediaAttachments.map { source to it }
-                }.filter { (_, att) -> isFontAttachment(att.fileName, att.mimeType, att.codec) }
-                Timber.tag(TAG).i(
-                    "preloadLibassFontsAsync: candidate fonts=%d for itemId=%s",
-                    candidates.size, itemId,
-                )
-                candidates.mapNotNull { (source, attachment) ->
-                    val fileName = attachment.fileName.ifBlank { "attachment-${source.id}-${attachment.index}" }
-                    repository.getMediaAttachment(itemId, source.id, attachment.index)
-                        ?.let { fileName to it }
+                if (!isAuthenticatedActiveServer) return@runCatching AssFontSourceSpec.None
+                val serverId = appPreferences.getValue(appPreferences.currentServer)
+                    ?: return@runCatching AssFontSourceSpec.None
+                val sources = repository.getMediaSources(itemId = ref.itemId, includePath = false)
+                val target = ref.mediaSourceId?.let { id -> sources.firstOrNull { it.id == id } }
+                    ?: sources.firstOrNull { it.mediaAttachments.isNotEmpty() }
+                    ?: sources.firstOrNull()
+                if (target == null || target.mediaAttachments.isEmpty()) {
+                    AssFontSourceSpec.None
+                } else {
+                    AssFontSourceSpec.RemoteJellyfin(
+                        serverId = serverId,
+                        itemId = ref.itemId,
+                        mediaSourceId = target.id,
+                        attachments = target.mediaAttachments,
+                        fetchAttachment = repository::getMediaAttachment,
+                    )
                 }
             }.onFailure {
-                Timber.tag(TAG).w(it, "preloadLibassFontsAsync failed for %s", itemId)
-            }.getOrDefault(emptyList())
-            deferred.complete(fonts)
+                Timber.tag(TAG).w(it, "preloadLibassFontsAsync failed for %s", ref.itemId)
+            }.getOrDefault(AssFontSourceSpec.None)
+            coordinator.activate(spec)
         }
-    }
-
-    /**
-     * Extract the Jellyfin item UUID from a `/Videos/<uuid>/stream` style URL. Returns null
-     * for non-Jellyfin or malformed URLs — we then skip the font fetch entirely.
-     */
-    private fun extractJellyfinItemId(url: String): UUID? {
-        val match = JELLYFIN_VIDEO_PATH_REGEX.find(url) ?: return null
-        return runCatching { UUID.fromString(match.groupValues[1]) }.getOrNull()
-    }
-
-    private fun isFontAttachment(fileName: String, mimeType: String, codec: String): Boolean {
-        val nameL = fileName.lowercase()
-        val mimeL = mimeType.lowercase()
-        val codecL = codec.lowercase()
-        return mimeL.contains("font") ||
-            mimeL.contains("truetype") ||
-            mimeL.contains("opentype") ||
-            nameL.endsWith(".ttf") ||
-            nameL.endsWith(".otf") ||
-            nameL.endsWith(".ttc") ||
-            nameL.endsWith(".otc") ||
-            codecL.contains("ttf") ||
-            codecL.contains("otf")
     }
 
     /**
@@ -647,19 +641,39 @@ class FCastInboundPlayerActivity : ComponentActivity() {
         // "no audio on this title but works for that one" reports. Logged once per Activity
         // launch since capabilities don't change without a device reconfig.
         logAudioCapabilities()
-        // 1920×1080 render canvas; resized to the on-screen panel below once we know the
-        // actual layout size. The XR libass renderer caches one bitmap of this size; a too-low
-        // initial value would force a re-alloc on first frame.
+        val usagePref = appPreferences.getValue(appPreferences.libassSubtitleUsage)
+        libassUsagePref = usagePref
+        val subtitleTextSize = appPreferences.getValue(appPreferences.xrSubtitleSize)
+        val subtitleTextColor = appPreferences.getValue(appPreferences.subtitleTextColor)
+        val subtitleBackgroundColor = appPreferences.getValue(appPreferences.subtitleBackgroundColor)
         val renderer = runCatching {
-            if (LibassRenderer.isAvailable()) {
+            if (SubtitleRendererFactory.isLibassEnabled(usagePref)) {
                 LibassRenderer(1920, 1080).apply { init() }
             } else {
-                Timber.tag(TAG).w("libass unavailable — text tracks will use the default renderer")
+                Timber.tag(TAG).w("libass unavailable or disabled (pref=%s) — text tracks will use the default renderer", usagePref)
                 null
             }
         }.onFailure { Timber.tag(TAG).e(it, "Failed to init libass for FCast inbound") }
             .getOrNull()
         libassRenderer = renderer
+        libassEnabled = renderer != null
+        val fontCacheCapBytes = if (packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)) {
+            AssFontDiskCache.DEFAULT_MAX_BYTES_TV
+        } else {
+            AssFontDiskCache.DEFAULT_MAX_BYTES_STANDARD
+        }
+        fontCoordinator = renderer?.let { active ->
+            AssFontCoordinator(
+                scope = lifecycleScope,
+                libassRenderer = active,
+                diskCache = AssFontDiskCache(cacheDir = cacheDir, maxBytes = fontCacheCapBytes),
+            )
+        }
+        val styleConfig = SubtitleStyleConfig(
+            srtFontSize = subtitleTextSize.coerceIn(24, 96),
+            textColor = subtitleTextColor,
+            backgroundColor = subtitleBackgroundColor,
+        )
 
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -693,37 +707,16 @@ class FCastInboundPlayerActivity : ComponentActivity() {
                 extensionRendererMode: Int,
                 out: ArrayList<Renderer>,
             ) {
-                val active = renderer
-                if (active != null) {
-                    // libass claims text tracks exclusively for the formats it supports.
-                    // We add it first so it gets priority for ASS/SRT/VTT.
-                    val fontLoader: () -> List<Pair<String, ByteArray>> = {
-                        runCatching {
-                            runBlocking {
-                                libassFontsDeferred?.await().orEmpty()
-                            }
-                        }.getOrDefault(emptyList())
-                    }
-                    out.add(
-                        LibassTextRenderer(
-                            libassRenderer = active,
-                            onTrackInitialized = {},
-                            fontLoader = fontLoader,
-                            usagePref = "auto",
-                        )
-                    )
-                    Timber.tag(TAG).i("FCast inbound: LibassTextRenderer registered")
-                }
-                // Always add ExoPlayer's default renderers so we don't lose support for PGS,
-                // TTML, tx3g, and other formats that libass doesn't handle.
                 super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
-                out.filterIsInstance<androidx.media3.exoplayer.text.TextRenderer>().forEach {
-                    it.experimentalSetLegacyDecodingEnabled(true)
-                    val index = out.indexOf(it)
-                    if (index != -1) {
-                        out[index] = dev.jdtech.jellyfin.player.core.FallbackTextRenderer(it)
-                    }
-                }
+                SubtitleRendererFactory.wrapAndInstallTextRenderers(
+                    out = out,
+                    libassRenderer = renderer,
+                    usagePref = usagePref,
+                    styleConfig = styleConfig,
+                    onTrackLocaleChanged = { family, lang ->
+                        fontCoordinator?.setActiveTrackLocale(family, lang)
+                    },
+                )
             }
         }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
@@ -734,7 +727,14 @@ class FCastInboundPlayerActivity : ComponentActivity() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
+        val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+            dev.jdtech.jellyfin.player.core.external.PluginHttpDataSourceFactory.create(
+                allowNetworkProxyLoopback = false,
+            ),
+        ).experimentalParseSubtitlesDuringExtraction(!libassEnabled)
+
         return ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
@@ -761,10 +761,8 @@ class FCastInboundPlayerActivity : ComponentActivity() {
                 // Gate on whether a text track is actually selected so captions can be turned off.
                 // (Theater receiver — no PlayerViewModel/visualSubtitlesEnabled, so ExoPlayer's own
                 // selection is the signal.)
-                val subtitleSelected = p.currentTracks.groups.any {
-                    it.type == C.TRACK_TYPE_TEXT && it.isSelected
-                }
-                if (!subtitleSelected) {
+                val useLibassNow = LibassSubtitleHelper.shouldUseLibass(p, libassUsagePref)
+                if (!useLibassNow) {
                     if (libassBitmapState.value != null) libassBitmapState.value = null
                     delay(120L)
                     continue
@@ -1121,10 +1119,13 @@ class FCastInboundPlayerActivity : ComponentActivity() {
         } else {
             player?.pause()
         }
+        fontCoordinator?.clearSensitiveMemory()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        fontCoordinator?.clearSensitiveMemory()
+        fontCoordinator = null
         playbackTickerJob?.cancel()
         playbackTickerJob = null
         subtitleRenderJob?.cancel()
@@ -1200,15 +1201,6 @@ class FCastInboundPlayerActivity : ComponentActivity() {
         private const val REMOTE_SEEK_BACK_MS: Long = 10_000L
         private const val REMOTE_SEEK_FORWARD_MS: Long = 10_000L
         private const val TAG: String = "FCastInbound"
-
-        /**
-         * Matches `/Videos/<uuid>/stream` and the alternates Jellyfin actually serves
-         * (`/Videos/<uuid>/<sessionId>/stream`, `/Videos/<uuid>/main.m3u8`, etc.). The first
-         * captured UUID is the item id.
-         */
-        private val JELLYFIN_VIDEO_PATH_REGEX = Regex(
-            "/Videos/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/",
-        )
 
         fun createIntent(
             context: Context,

@@ -5,11 +5,11 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 
 /**
- * Seams for the two settings preview surfaces that are inherently coupled to
- * `:player:xr` (TTS voice synthesis and libass subtitle rendering). The XR
- * settings screen lives in a feature module that must not depend on `:player:xr`
- * (the single dex-merge path), so it renders these through composable-lambda
- * `CompositionLocal`s instead of referencing the player-backed components.
+ * Seams for the two settings preview surfaces whose implementations live in `:app:unified`:
+ * TTS voice synthesis (backed by `:player:xr`'s `SpatialVoiceSynthesizer`) and libass subtitle
+ * rendering (backed by `:player:core`'s `LibassRenderer`). The XR settings screen lives in a
+ * feature module that must not depend on `:player:xr`, so it renders these through composable-
+ * lambda `CompositionLocal`s instead of referencing the player-backed components.
  *
  * The app (XR `NavigationRoot`) provides implementations backed by the
  * app-resident `VoicePickerDialog` (wraps `SpatialVoiceSynthesizer`) and

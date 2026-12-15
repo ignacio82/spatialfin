@@ -1,6 +1,7 @@
 package dev.jdtech.jellyfin.player.xr
 
 import android.graphics.Color
+import android.os.SystemClock
 import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.compose.foundation.Canvas
@@ -31,7 +32,9 @@ import androidx.xr.runtime.Session
 import androidx.xr.runtime.math.FloatSize2d
 import androidx.xr.runtime.math.Pose
 import androidx.xr.scenecore.Entity
+import dev.jdtech.jellyfin.player.core.subtitles.LibassRenderer
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import timber.log.Timber
 
 /**
@@ -69,6 +72,11 @@ internal fun XrSubtitleSurfaceHostEffects(
     visualSubtitlesEnabled: Boolean,
     xrSubtitleSize: Int,
     captionStyle: CaptionStyleCompat,
+    stereoDepthPlacement: StereoDepthPlacement? = null,
+    previewCueRequestToken: Int = 0,
+    isVr180: Boolean = false,
+    vrFollowMode: VrSubtitleFollowMode = VrSubtitleFollowMode.FOLLOW_VIEW,
+    vrRecenterToken: Int = 0,
 ) {
     val context = LocalContext.current
     val presenter = remember(libassRenderer) {
@@ -77,21 +85,23 @@ internal fun XrSubtitleSurfaceHostEffects(
     val cueRenderer = remember(context, presenter) {
         XrSurfaceCueRenderer(context = context, presenter = presenter)
     }
+    val lazyFollowController = remember { ImmersiveLazyFollowController() }
 
     DisposableEffect(presenter, cueRenderer, libassRenderer) {
         onDispose {
-            libassRenderer?.setSurfacePresenter(null)
+            libassRenderer?.setSurfaceSink(null)
             cueRenderer.release()
             presenter.release()
         }
     }
 
-    val bufferSize = remember(videoSize, currentStereoMode) {
+    val bufferSize = remember(videoSize, currentStereoMode, immersiveProjection) {
         resolveSubtitleBufferSize(
             videoWidthPx = videoSize.width,
             videoHeightPx = videoSize.height,
             pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
             stereoMode = currentStereoMode,
+            immersiveProjection = immersiveProjection,
         )
     }
 
@@ -118,7 +128,7 @@ internal fun XrSubtitleSurfaceHostEffects(
             )
         }
         onDispose {
-            libassRenderer?.setSurfacePresenter(null)
+            libassRenderer?.setSurfaceSink(null)
             presenter.detachSurface()
             controller.release()
         }
@@ -162,9 +172,7 @@ internal fun XrSubtitleSurfaceHostEffects(
             curveRadiusMeters = curveRadiusMeters,
             immersiveProjection = immersiveProjection,
         )
-        if (immersiveProjection) {
-            immersiveOverlayPoseProvider()?.let { controller.syncImmersiveHudPose(it) }
-        } else {
+        if (!immersiveProjection) {
             val isCurved = curvedScreenEnabled && !wallPinActive && curveRadiusMeters > 0f
             controller.syncPose(
                 videoPose = videoPoseProvider(),
@@ -174,11 +182,88 @@ internal fun XrSubtitleSurfaceHostEffects(
         }
     }
 
+    // Apply session-ephemeral 3D stereo subtitle depth placement whenever it changes.
+    LaunchedEffect(
+        stereoDepthPlacement,
+        immersiveProjection,
+        curvedScreenEnabled,
+        wallPinActive,
+        curveRadiusMeters,
+        controller.activeSurface,
+    ) {
+        val isCurved = curvedScreenEnabled && !wallPinActive && curveRadiusMeters > 0f
+        controller.setStereoDepthPlacement(
+            placement = if (immersiveProjection) null else stereoDepthPlacement,
+            videoPose = videoPoseProvider(),
+            videoScale = videoScaleProvider(),
+            isCurved = isCurved,
+        )
+    }
+
+    // 3-second preview cue when adjusting 3D subtitle depth during a silent scene.
+    LaunchedEffect(previewCueRequestToken) {
+        if (previewCueRequestToken <= 0 || !useSurfaceBackend || controller.activeSurface == null) return@LaunchedEffect
+        if (libass.hasSubtitleContent || cueRenderer.hasActiveCues) return@LaunchedEffect
+        controller.setEnabled(true)
+        cueRenderer.presentSamplePreviewCue(
+            text = "Sample 3D subtitle depth",
+            bufferWidth = bufferSize.renderWidth,
+            bufferHeight = bufferSize.renderHeight,
+            xrSubtitleSize = xrSubtitleSize,
+            captionStyle = captionStyle,
+        )
+        delay(3_000L)
+        if (!libass.hasSubtitleContent) {
+            cueRenderer.clear(force = true)
+            controller.setEnabled(visualSubtitlesEnabled)
+        }
+    }
+
+    // Sole VR180/360 subtitle pose writer: 30 Hz dead-zone lazy-follow controller.
+    LaunchedEffect(
+        immersiveProjection,
+        useSurfaceBackend,
+        controller.activeSurface,
+        isVr180,
+        vrFollowMode,
+    ) {
+        if (!immersiveProjection || !useSurfaceBackend || controller.activeSurface == null) {
+            lazyFollowController.reset()
+            return@LaunchedEffect
+        }
+        while (true) {
+            val headPose = computeHeadCenteredPose(session)
+            val targetPose = lazyFollowController.update(
+                headPose = headPose,
+                nowMs = SystemClock.elapsedRealtime(),
+                isVr180 = isVr180,
+                hasActiveSubtitleContent = libass.hasSubtitleContent || cueRenderer.hasActiveCues,
+                mode = vrFollowMode,
+            )
+            if (targetPose != null) {
+                controller.syncImmersiveHudPose(targetPose)
+            }
+            delay(33L)
+        }
+    }
+
+    // Explicit manual recenter in VR180/360 mode.
+    LaunchedEffect(vrRecenterToken) {
+        if (vrRecenterToken <= 0 || !immersiveProjection || !useSurfaceBackend) return@LaunchedEffect
+        val targetPose = lazyFollowController.recenterNow(
+            headPose = computeHeadCenteredPose(session),
+            isVr180 = isVr180,
+        )
+        if (targetPose != null) {
+            controller.syncImmersiveHudPose(targetPose)
+        }
+    }
+
     // Keep presenter attached to the latest active Surface.
     val activeSurface: Surface? = controller.activeSurface
     LaunchedEffect(activeSurface, useSurfaceBackend) {
         if (!useSurfaceBackend || activeSurface == null) {
-            libassRenderer?.setSurfacePresenter(null)
+            libassRenderer?.setSurfaceSink(null)
             presenter.detachSurface()
             return@LaunchedEffect
         }
@@ -196,14 +281,14 @@ internal fun XrSubtitleSurfaceHostEffects(
         libassRenderer,
     ) {
         if (!useSurfaceBackend || activeSurface == null) {
-            libassRenderer?.setSurfacePresenter(null)
+            libassRenderer?.setSurfaceSink(null)
             return@LaunchedEffect
         }
         if (libass.useLibass && visualSubtitlesEnabled) {
             cueRenderer.clear(force = false)
-            libassRenderer?.setSurfacePresenter(presenter)
+            libassRenderer?.setSurfaceSink(presenter)
         } else {
-            libassRenderer?.setSurfacePresenter(null)
+            libassRenderer?.setSurfaceSink(null)
             if (!visualSubtitlesEnabled) {
                 cueRenderer.clear(force = true)
             }

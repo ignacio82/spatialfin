@@ -754,6 +754,7 @@ class PlaylistManager @Inject internal constructor(
             seriesId = if (this is SpatialFinEpisode) seriesId else null,
             isLive = if (this is dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem) this.universalMediaItem.isLive else false,
             mediaStreams = mediaSource.mediaStreams,
+            mediaAttachments = mediaSource.mediaAttachments,
             // What we asked for, since that is also what the local track selector
             // will target on a direct play — where Jellyfin keeps reporting the
             // container's own default because every track is being delivered.

@@ -21,7 +21,7 @@ android {
 
     buildFeatures { compose = true }
 
-    // jniLibs come transitively from player:xr (libass .so files)
+    // jniLibs for libass come from player:core
 
     compileOptions {
         sourceCompatibility = Versions.JAVA
@@ -35,7 +35,8 @@ composeCompiler {
 }
 
 dependencies {
-    // player:xr provides LibassRenderer, jniLibs, and (for app:unified) the XR voice classes
+    // player:xr provides shared player UI widgets and (for app:unified) XR voice classes;
+    // libass JNI and subtitle renderers live in player:core.
     api(projects.player.xr)
     implementation(projects.fcast)
 

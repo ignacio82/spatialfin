@@ -26,6 +26,11 @@ android {
 
     buildFeatures { compose = true }
 
+    lint {
+        abortOnError = true
+        warningsAsErrors = false
+    }
+
     testOptions { unitTests.isIncludeAndroidResources = true }
 }
 

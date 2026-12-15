@@ -403,6 +403,10 @@ class PlayerGeometryTest {
         assertEquals(720, anamorphicDvd.renderHeight)
         assertEquals(853, anamorphicDvd.storageWidth)
         assertEquals(480, anamorphicDvd.storageHeight)
+
+        // Immersive 180/360 VR equirectangular 4096x2048 -> always 1920x1080 16:9 HUD buffer
+        val vrEquirect = resolveSubtitleBufferSize(4096, 2048, stereoMode = "sbs", immersiveProjection = true)
+        assertEquals(SubtitleBufferSize(1920, 1080, 1920, 1080), vrEquirect)
     }
 
     @Test

@@ -212,6 +212,9 @@ constructor(
         )
     val uiState = _uiState.asStateFlow()
 
+    private val _currentPlayerItemFlow = MutableStateFlow<PlayerItem?>(null)
+    val currentPlayerItemFlow: StateFlow<PlayerItem?> = _currentPlayerItemFlow.asStateFlow()
+
     sealed interface SubtitleSearchState {
         data object Idle : SubtitleSearchState
         data object Searching : SubtitleSearchState
@@ -1249,6 +1252,7 @@ constructor(
 
             items = listOfNotNull(startItem).toMutableList()
             currentMediaItemIndex = items.indexOf(startItem)
+            _currentPlayerItemFlow.value = startItem
             updateCurrentMediaSourceStreams(startItem.mediaStreams, startItem.audioStreamIndex)
 
             val mediaItems = mutableListOf<MediaItem>()
@@ -1323,6 +1327,7 @@ constructor(
 
                 items = mutableListOf(startItem)
                 currentMediaItemIndex = 0
+                _currentPlayerItemFlow.value = startItem
 
                 val exoPlayer = player as? ExoPlayer
                     ?: throw IllegalStateException("Universal playback requires ExoPlayer")
@@ -1582,6 +1587,7 @@ constructor(
 
             items = mutableListOf(startItem)
             currentMediaItemIndex = 0
+            _currentPlayerItemFlow.value = startItem
 
             val startPosition =
                 if (playbackPosition == 0L) {
@@ -1668,6 +1674,7 @@ constructor(
 
             items = mutableListOf(startItem)
             currentMediaItemIndex = 0
+            _currentPlayerItemFlow.value = startItem
 
             val mediaPosition = if (playbackPosition == 0L) {
                 startItem.playbackPosition.takeIf { !startFromBeginning } ?: C.TIME_UNSET
@@ -1708,6 +1715,7 @@ constructor(
         // Drop any prior item bookkeeping — external streams have no Jellyfin item / next-prev queue.
         items = mutableListOf()
         currentMediaItemIndex = 0
+        _currentPlayerItemFlow.value = null
         currentMediaItemSegments = emptyList()
 
         val mediaId = "fcast-external"
@@ -1788,6 +1796,7 @@ constructor(
 
             items = mutableListOf(startItem)
             currentMediaItemIndex = 0
+            _currentPlayerItemFlow.value = startItem
 
             val startPosition =
                 if (playbackPosition == 0L) {
@@ -1852,6 +1861,7 @@ constructor(
         playWhenReady = false
         playbackPosition = 0L
         currentMediaItemIndex = 0
+        _currentPlayerItemFlow.value = null
         player.removeListener(this)
         player.release()
     }
@@ -2043,6 +2053,9 @@ constructor(
         }
         if (newMediaId != null) {
             val newItem = items.firstOrNull { it.itemId.toString() == newMediaId }
+            if (newItem != null) {
+                _currentPlayerItemFlow.value = newItem
+            }
             if (newItem != null && activePlaybackSnapshot?.mediaId != newMediaId) {
                 val rawDur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
                 activePlaybackSnapshot = ActivePlaybackSnapshot(

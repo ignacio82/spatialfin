@@ -2,6 +2,7 @@ package dev.jdtech.jellyfin.player.core.domain.models
 
 import android.os.Parcelable
 import dev.jdtech.jellyfin.models.Rating
+import dev.jdtech.jellyfin.models.SpatialFinMediaAttachment
 import dev.jdtech.jellyfin.models.SpatialFinMediaStream
 import java.util.UUID
 import kotlinx.parcelize.Parcelize
@@ -46,6 +47,7 @@ data class PlayerItem(
     val audioMimeType: String? = null,
     val isLive: Boolean = false,
     val mediaStreams: List<SpatialFinMediaStream> = emptyList(),
+    val mediaAttachments: List<SpatialFinMediaAttachment> = emptyList(),
     /**
      * Index of the audio stream this item was resolved with, as Jellyfin
      * reported it. Survives into the player so the track dialog can show which

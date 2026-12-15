@@ -169,11 +169,20 @@ import timber.log.Timber
 import java.util.ArrayList
 import java.util.Locale
 import java.util.UUID
-import dev.jdtech.jellyfin.player.xr.LibassTextRenderer as XrLibassTextRenderer
+import dev.jdtech.jellyfin.player.core.subtitles.AssFontCoordinator
+import dev.jdtech.jellyfin.player.core.subtitles.AssFontDiskCache
+import dev.jdtech.jellyfin.player.core.subtitles.LibassRenderer
+import dev.jdtech.jellyfin.player.core.subtitles.LibassSubtitleHelper
+import dev.jdtech.jellyfin.player.core.subtitles.MatroskaAttachmentExtractor
+import dev.jdtech.jellyfin.player.core.subtitles.SubtitleRendererFactory
+import dev.jdtech.jellyfin.player.core.subtitles.SubtitleStyleConfig
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import dev.jdtech.jellyfin.player.xr.ProgressSection
 import dev.jdtech.jellyfin.player.xr.voice.VoiceOrbOverlay
 import dev.jdtech.jellyfin.player.xr.voice.VoiceState as XrVoiceState
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @AndroidEntryPoint
 class BeamPlayerActivity : AppCompatActivity() {
     companion object {
@@ -394,6 +403,9 @@ class BeamPlayerActivity : AppCompatActivity() {
     private val viewModel: PlayerViewModel by viewModels()
     private var mediaSession: MediaSession? = null
     private var libassRenderer by mutableStateOf<LibassRenderer?>(null)
+    private var fontCoordinator: AssFontCoordinator? = null
+    private var localMkvFontExtractor: MatroskaAttachmentExtractor? = null
+    private var fontObserversJob: kotlinx.coroutines.Job? = null
     private var pendingAudioPermissionResult: ((Boolean) -> Unit)? = null
     private val recordAudioPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -546,24 +558,10 @@ class BeamPlayerActivity : AppCompatActivity() {
             intent.extras,
         )
 
-        val itemIdUuid = itemIdString?.let { runCatching { UUID.fromString(it) }.getOrNull() }
         // The player must be swapped before initializePlayer below, or the item
-        // loads into the player this call is about to throw away. The fonts
-        // themselves are fetched off-thread and only awaited when the renderer
-        // first meets a styled subtitle — doing the fetch inside the loader
-        // would stall the playback thread on a network round trip.
-        val fontsDeferred = itemIdUuid?.let { id ->
-            lifecycleScope.async(Dispatchers.IO) {
-                runCatching { loadLibassFonts(id, maxBitrate) }
-                    .onFailure { Timber.w(it, "beam subtitle: preload embedded ASS fonts failed") }
-                    .getOrDefault(emptyList())
-            }
-        }
-        replacePlayerForBeamSubtitles(
-            fontsDeferred?.let { deferred ->
-                { runCatching { runBlocking { deferred.await() } }.getOrDefault(emptyList()) }
-            }
-        )
+        // loads into the player this call is about to throw away.
+        replacePlayerForBeamSubtitles()
+        startFontObservers()
 
         when {
             mediaUri != null -> {
@@ -759,6 +757,7 @@ class BeamPlayerActivity : AppCompatActivity() {
         viewModel.player.playWhenReady = false
         mediaSession?.release()
         mediaSession = null
+        fontCoordinator?.clearSensitiveMemory()
     }
 
     override fun onDestroy() {
@@ -769,6 +768,10 @@ class BeamPlayerActivity : AppCompatActivity() {
             viewModel.player.currentPosition,
             viewModel.player.playerError?.errorCodeName,
         )
+        fontObserversJob?.cancel()
+        fontObserversJob = null
+        fontCoordinator?.clearSensitiveMemory()
+        fontCoordinator = null
         splitAvListener?.let {
             viewModel.player.removeListener(it)
         }
@@ -792,15 +795,20 @@ class BeamPlayerActivity : AppCompatActivity() {
     }
 
     @OptIn(UnstableApi::class)
-    private fun replacePlayerForBeamSubtitles(
-        libassFontLoader: (() -> List<Pair<String, ByteArray>>)?,
-    ) {
+    private fun replacePlayerForBeamSubtitles() {
         val libassUsagePref = viewModel.appPreferences.getValue(viewModel.appPreferences.libassSubtitleUsage)
         val subtitleTextSize = viewModel.appPreferences.getValue(viewModel.appPreferences.xrSubtitleSize)
+        val subtitleTextColor = viewModel.appPreferences.getValue(viewModel.appPreferences.subtitleTextColor)
+        val subtitleBackgroundColor = viewModel.appPreferences.getValue(viewModel.appPreferences.subtitleBackgroundColor)
         Timber.i("Replacing Beam player for subtitles libassPref=%s", libassUsagePref)
+        // Destroy any prior renderer on onNewIntent() before allocating a fresh native context.
+        fontCoordinator?.clearSensitiveMemory()
+        fontCoordinator = null
+        libassRenderer?.destroy()
+        libassRenderer = null
         libassRenderer =
             runCatching {
-                if (LibassRenderer.isAvailable()) {
+                if (SubtitleRendererFactory.isLibassEnabled(libassUsagePref)) {
                     LibassRenderer(1920, 1080).apply { init() }
                 } else {
                     null
@@ -808,6 +816,17 @@ class BeamPlayerActivity : AppCompatActivity() {
             }.onFailure {
                 Timber.e(it, "Failed to initialize Beam libass renderer")
             }.getOrNull()
+        val activeLibass = libassRenderer != null
+        fontCoordinator = libassRenderer?.let { renderer ->
+            AssFontCoordinator(
+                scope = lifecycleScope,
+                libassRenderer = renderer,
+                diskCache = AssFontDiskCache(
+                    cacheDir = cacheDir,
+                    maxBytes = AssFontDiskCache.DEFAULT_MAX_BYTES_STANDARD,
+                ),
+            )
+        }
 
         val renderersFactory =
             object : DefaultRenderersFactory(this) {
@@ -840,45 +859,32 @@ class BeamPlayerActivity : AppCompatActivity() {
                     extensionRendererMode: Int,
                     out: ArrayList<Renderer>,
                 ) {
-                    val renderer = libassRenderer
-                    if (renderer != null) {
-                        // libass claims text tracks exclusively for the formats it supports.
-                        // We add it first so it gets priority for ASS/SRT/VTT.
-                        out.add(
-                            XrLibassTextRenderer(
-                                renderer.native,
-                                onTrackInitialized = {},
-                                fontLoader = libassFontLoader,
-                                usagePref = libassUsagePref,
-                                srtFontSize = subtitleTextSize.coerceIn(28, 96),
-                            )
-                        )
-                        Timber.i("beam subtitle: XrLibassTextRenderer registered (pref=%s)", libassUsagePref)
-                    }
-                    
-                    // Always add ExoPlayer's default renderers so we don't lose support for PGS,
-                    // TTML, tx3g, and other formats that libass doesn't handle.
                     super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
-                    
-                    // Since parseSubtitlesDuringExtraction = false, we must enable legacy decoding
-                    // so ExoPlayer's TextRenderer can decode raw PGS/TTML bytes.
-                    out.filterIsInstance<androidx.media3.exoplayer.text.TextRenderer>().forEach {
-                        it.experimentalSetLegacyDecodingEnabled(true)
-                        val index = out.indexOf(it)
-                        if (index != -1) {
-                            out[index] = dev.jdtech.jellyfin.player.core.FallbackTextRenderer(
-                                delegate = it,
-                                subtitleOffsetMsProvider = viewModel.syncController::currentSubtitleOffsetMs,
-                            )
-                        }
-                    }
+                    SubtitleRendererFactory.wrapAndInstallTextRenderers(
+                        out = out,
+                        libassRenderer = libassRenderer,
+                        usagePref = libassUsagePref,
+                        styleConfig = SubtitleStyleConfig(
+                            srtFontSize = subtitleTextSize.coerceIn(28, 96),
+                            textColor = subtitleTextColor,
+                            backgroundColor = subtitleBackgroundColor,
+                        ),
+                        subtitleOffsetMsProvider = viewModel.syncController::currentSubtitleOffsetMs,
+                        onTrackLocaleChanged = { family, lang ->
+                            fontCoordinator?.setActiveTrackLocale(family, lang)
+                        },
+                        activeMediaIdProvider = {
+                            viewModel.currentPlayerItemFlow.value?.itemId?.toString()
+                                ?: viewModel.uiState.value.currentItemId
+                        },
+                        onSubtitleText = viewModel::recordAssistantSubtitleLine,
+                    )
                 }
             }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
                 .setEnableDecoderFallback(true)
                 .setMediaCodecSelector(dev.jdtech.jellyfin.player.core.audio.SpatialMediaCodecSelector)
 
-        // Disable Media3 in-pipeline subtitle transcoding so raw ASS/SSA bytes reach libass.
-        // Transcoding converts tracks to application/x-media3-cues, which libass rejects.
+        // Disable Media3 in-pipeline subtitle transcoding when libass is active so raw ASS/SSA bytes reach libass.
         // Only sideloaded Jellyfin subtitle items drop embedded Matroska text; network/local
         // MKVs need embedded tracks to remain visible because they have no Jellyfin sidecars.
         val encryptedDataSourceFactory =
@@ -894,10 +900,11 @@ class BeamPlayerActivity : AppCompatActivity() {
                 database = serverDatabase,
                 usbObjectReader = usbObjectReader,
             )
+        localMkvFontExtractor = MatroskaAttachmentExtractor(encryptedDataSourceFactory)
         val mediaSourceFactory =
             SideloadedSubtitleMediaSourceFactory(
                 dataSourceFactory = encryptedDataSourceFactory,
-                parseSubtitlesDuringExtraction = false,
+                parseSubtitlesDuringExtraction = !activeLibass,
             )
 
         val trackSelector = DefaultTrackSelector(this)
@@ -1016,40 +1023,40 @@ class BeamPlayerActivity : AppCompatActivity() {
             }
         }
 
-    private suspend fun loadLibassFonts(
-        itemId: UUID,
-        maxBitrate: Long?,
-    ): List<Pair<String, ByteArray>> {
-        val sources = repository.getMediaSources(itemId, includePath = false, maxBitrate = maxBitrate)
-        val fontAttachments = sources.flatMap { source ->
-            source.mediaAttachments.map { attachment -> source to attachment }
-        }.filter { (_, attachment) ->
-            isFontAttachment(attachment.fileName, attachment.mimeType, attachment.codec)
-        }
-        Timber.i("beam subtitle: candidate embedded ASS fonts=%d itemId=%s", fontAttachments.size, itemId)
-        val loadedFonts = fontAttachments.mapNotNull { (source, attachment) ->
-            val fileName = attachment.fileName.ifBlank { "attachment-${source.id}-${attachment.index}" }
-            repository.getMediaAttachment(itemId, source.id, attachment.index)?.let { bytes ->
-                fileName to bytes
+    private fun startFontObservers() {
+        fontObserversJob?.cancel()
+        val coordinator = fontCoordinator ?: return
+        fontObserversJob = lifecycleScope.launch {
+            launch {
+                viewModel.currentPlayerItemFlow.collect { item ->
+                    val serverId = viewModel.appPreferences.getValue(viewModel.appPreferences.currentServer)
+                    val extractor = localMkvFontExtractor
+                    coordinator.activate(
+                        AssFontCoordinator.specForPlayerItem(
+                            item = item,
+                            serverId = serverId,
+                            fetchAttachment = repository::getMediaAttachment,
+                            localExtractor = extractor?.let { ext -> { uri -> ext.extractFonts(uri) } },
+                        ),
+                    )
+                }
+            }
+            launch {
+                viewModel.uiState
+                    .map { it.nextEpisode }
+                    .distinctUntilChanged()
+                    .collect { nextItem ->
+                        val serverId = viewModel.appPreferences.getValue(viewModel.appPreferences.currentServer)
+                        coordinator.prefetch(
+                            AssFontCoordinator.specForPlayerItem(
+                                item = nextItem,
+                                serverId = serverId,
+                                fetchAttachment = repository::getMediaAttachment,
+                            ),
+                        )
+                    }
             }
         }
-        Timber.i("beam subtitle: loaded embedded ASS fonts=%d itemId=%s", loadedFonts.size, itemId)
-        return loadedFonts
-    }
-
-    private fun isFontAttachment(fileName: String, mimeType: String, codec: String): Boolean {
-        val normalizedName = fileName.lowercase()
-        val normalizedMime = mimeType.lowercase()
-        val normalizedCodec = codec.lowercase()
-        return normalizedMime.contains("font") ||
-            normalizedMime.contains("truetype") ||
-            normalizedMime.contains("opentype") ||
-            normalizedName.endsWith(".ttf") ||
-            normalizedName.endsWith(".otf") ||
-            normalizedName.endsWith(".ttc") ||
-            normalizedName.endsWith(".otc") ||
-            normalizedCodec.contains("ttf") ||
-            normalizedCodec.contains("otf")
     }
 }
 
@@ -2221,7 +2228,7 @@ private fun BeamPlayerScreen(
                 displayRefreshRateHz = targetDisplay?.refreshRate ?: 0f,
                 subtitleEngineSummaryOverride = when {
                     !uiState.visualSubtitlesEnabled -> "Off"
-                    useLibass -> "libass JNI (60fps)"
+                    useLibass -> libassRenderer?.runtimeSummary(sinkLabel = "60fps") ?: "libass JNI (60fps)"
                     else -> "Media3 Cue Overlay"
                 },
             )

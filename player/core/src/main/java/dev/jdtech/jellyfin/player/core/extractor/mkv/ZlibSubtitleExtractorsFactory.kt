@@ -58,6 +58,7 @@ class ZlibSubtitleExtractorsFactory(
 
     @Deprecated("See Media3 DefaultExtractorsFactory", level = DeprecationLevel.WARNING)
     @Suppress("DEPRECATION")
+    @androidx.annotation.OptIn(androidx.media3.common.util.ExperimentalApi::class)
     override fun experimentalSetTextTrackTranscodingEnabled(enabled: Boolean): ZlibSubtitleExtractorsFactory {
         delegate.experimentalSetTextTrackTranscodingEnabled(enabled)
         return this

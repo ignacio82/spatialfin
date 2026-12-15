@@ -93,6 +93,10 @@ import dev.jdtech.jellyfin.player.core.preload.PlaybackPreloadCoordinator
 import javax.inject.Inject
 import kotlinx.coroutines.delay
 
+@androidx.annotation.OptIn(
+    androidx.media3.common.util.UnstableApi::class,
+    androidx.media3.common.util.ExperimentalApi::class,
+)
 @AndroidEntryPoint
 class MultitaskPlayerActivity : AppCompatActivity() {
 

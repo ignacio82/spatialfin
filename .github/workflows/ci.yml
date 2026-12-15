@@ -108,8 +108,11 @@ jobs:
           :shell:beam:testDebugUnitTest \
           :shell:tv:testDebugUnitTest
 
+    - name: Verify libass JNI ABI parity, 16 KB alignment, and C blend unit tests
+      run: bash .github/scripts/verify-libass-jni.sh
+
     - name: Android Lint (gated on new issues via committed baseline)
-      run: bash .github/scripts/run-gradle-with-retry.sh :app:unified:lintLibreDebug
+      run: bash .github/scripts/run-gradle-with-retry.sh :player:core:lintDebug :player:xr:lintDebug :app:unified:lintLibreDebug
 
     # Deprecated APIs otherwise pile up invisibly behind a green build — 39 Jetpack
     # XR ones did exactly that. Fails only on a *new* kind of deprecation.

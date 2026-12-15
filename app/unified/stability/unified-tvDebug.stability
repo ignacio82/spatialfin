@@ -171,15 +171,14 @@ private fun dev.spatialfin.unified.BadgeChip(text: kotlin.String): kotlin.Unit
     - text: STABLE (String is immutable)
 
 @Composable
-private fun dev.spatialfin.unified.ChapterSelectionDialog(chapters: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinChapter>, activeChapter: dev.jdtech.jellyfin.models.SpatialFinChapter?, baseUrl: kotlin.String, itemId: java.util.UUID, accessToken: kotlin.String?, onSelectChapter: kotlin.Function1<dev.jdtech.jellyfin.models.SpatialFinChapter, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
+private fun dev.spatialfin.unified.ChapterSelectionDialog(chapters: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinChapter>, activeChapter: dev.jdtech.jellyfin.models.SpatialFinChapter?, accessToken: kotlin.String?, isTv: kotlin.Boolean, onSelectChapter: kotlin.Function1<dev.jdtech.jellyfin.models.SpatialFinChapter, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
   skippable: true
   restartable: true
   params:
     - chapters: RUNTIME (requires runtime check)
     - activeChapter: UNSTABLE (cross-module type without @Stable/@Immutable)
-    - baseUrl: STABLE (String is immutable)
-    - itemId: UNSTABLE (Java class; stability cannot be inferred)
     - accessToken: STABLE (class with no mutable properties)
+    - isTv: STABLE (primitive type)
     - onSelectChapter: STABLE (function type)
     - onDismiss: STABLE (function type)
 
@@ -204,61 +203,157 @@ public fun dev.spatialfin.unified.DisambiguationCarousel(query: kotlin.String, i
     - modifier: STABLE (marked @Stable or @Immutable)
 
 @Composable
-public fun dev.spatialfin.unified.RemoteControlMiniPlayer(session: org.jellyfin.sdk.model.api.SessionInfoDto?, availableSessions: kotlin.collections.List<org.jellyfin.sdk.model.api.SessionInfoDto>, baseUrl: kotlin.String, accessToken: kotlin.String?, mediaStreams: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinMediaStream>, chapters: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinChapter>, onSelectSession: kotlin.Function1<kotlin.String, kotlin.Unit>, onPlayStateCommand: kotlin.Function1<org.jellyfin.sdk.model.api.PlaystateCommand, kotlin.Unit>, onGeneralCommand: kotlin.Function2<org.jellyfin.sdk.model.api.GeneralCommandType, kotlin.collections.Map<kotlin.String, kotlin.String>?, kotlin.Unit>, onSeekTo: kotlin.Function1<kotlin.Long, kotlin.Unit>, onSeekBy: kotlin.Function1<kotlin.Long, kotlin.Unit>, onSetVolume: kotlin.Function1<kotlin.Int, kotlin.Unit>, onToggleMute: kotlin.Function0<kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>, modifier: androidx.compose.ui.Modifier): kotlin.Unit
-  skippable: true
-  restartable: true
-  params:
-    - session: UNSTABLE (cross-module type without @Stable/@Immutable)
-    - availableSessions: RUNTIME (requires runtime check)
-    - baseUrl: STABLE (String is immutable)
-    - accessToken: STABLE (class with no mutable properties)
-    - mediaStreams: RUNTIME (requires runtime check)
-    - chapters: RUNTIME (requires runtime check)
-    - onSelectSession: STABLE (function type)
-    - onPlayStateCommand: STABLE (function type)
-    - onGeneralCommand: STABLE (function type)
-    - onSeekTo: STABLE (function type)
-    - onSeekBy: STABLE (function type)
-    - onSetVolume: STABLE (function type)
-    - onToggleMute: STABLE (function type)
-    - onDismiss: STABLE (function type)
-    - modifier: STABLE (marked @Stable or @Immutable)
-
-@Composable
-public fun dev.spatialfin.unified.RemoteControlMiniPlayerHost(modifier: androidx.compose.ui.Modifier): kotlin.Unit
-  skippable: true
-  restartable: true
-  params:
-    - modifier: STABLE (marked @Stable or @Immutable)
-
-@Composable
-public fun dev.spatialfin.unified.RemoteControlView(session: org.jellyfin.sdk.model.api.SessionInfoDto, availableSessions: kotlin.collections.List<org.jellyfin.sdk.model.api.SessionInfoDto>, baseUrl: kotlin.String, accessToken: kotlin.String?, mediaStreams: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinMediaStream>, chapters: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinChapter>, onSelectSession: kotlin.Function1<kotlin.String, kotlin.Unit>, onPlayStateCommand: kotlin.Function1<org.jellyfin.sdk.model.api.PlaystateCommand, kotlin.Unit>, onGeneralCommand: kotlin.Function2<org.jellyfin.sdk.model.api.GeneralCommandType, kotlin.collections.Map<kotlin.String, kotlin.String>?, kotlin.Unit>, onSeekTo: kotlin.Function1<kotlin.Long, kotlin.Unit>, onSeekBy: kotlin.Function1<kotlin.Long, kotlin.Unit>, onSetVolume: kotlin.Function1<kotlin.Int, kotlin.Unit>, onToggleMute: kotlin.Function0<kotlin.Unit>, modifier: androidx.compose.ui.Modifier): kotlin.Unit
-  skippable: true
-  restartable: true
-  params:
-    - session: UNSTABLE (cross-module type without @Stable/@Immutable)
-    - availableSessions: RUNTIME (requires runtime check)
-    - baseUrl: STABLE (String is immutable)
-    - accessToken: STABLE (class with no mutable properties)
-    - mediaStreams: RUNTIME (requires runtime check)
-    - chapters: RUNTIME (requires runtime check)
-    - onSelectSession: STABLE (function type)
-    - onPlayStateCommand: STABLE (function type)
-    - onGeneralCommand: STABLE (function type)
-    - onSeekTo: STABLE (function type)
-    - onSeekBy: STABLE (function type)
-    - onSetVolume: STABLE (function type)
-    - onToggleMute: STABLE (function type)
-    - modifier: STABLE (marked @Stable or @Immutable)
-
-@Composable
-private fun dev.spatialfin.unified.RemoteSessionSelector(sessions: kotlin.collections.List<org.jellyfin.sdk.model.api.SessionInfoDto>, selectedSessionId: kotlin.String?, onSelectSession: kotlin.Function1<kotlin.String, kotlin.Unit>): kotlin.Unit
+private fun dev.spatialfin.unified.GroupedSessionList(sessions: kotlin.collections.List<org.jellyfin.sdk.model.api.SessionInfoDto>, selectedSessionId: kotlin.String?, isOwnUser: kotlin.Function1<org.jellyfin.sdk.model.api.SessionInfoDto, kotlin.Boolean>, isTv: kotlin.Boolean, onSelectSession: kotlin.Function1<kotlin.String, kotlin.Unit>, modifier: androidx.compose.ui.Modifier): kotlin.Unit
   skippable: true
   restartable: true
   params:
     - sessions: RUNTIME (requires runtime check)
     - selectedSessionId: STABLE (class with no mutable properties)
+    - isOwnUser: STABLE (function type)
+    - isTv: STABLE (primitive type)
     - onSelectSession: STABLE (function type)
+    - modifier: STABLE (marked @Stable or @Immutable)
+
+@Composable
+public fun dev.spatialfin.unified.RemoteControlBanner(session: org.jellyfin.sdk.model.api.SessionInfoDto, isOtherUser: kotlin.Boolean, availableSessionCount: kotlin.Int, isPaused: kotlin.Boolean, baseUrl: kotlin.String, accessToken: kotlin.String?, isTv: kotlin.Boolean, onFocusChanged: kotlin.Function1<kotlin.Boolean, kotlin.Unit>, onOpenSheet: kotlin.Function0<kotlin.Unit>, onOpenSessionPicker: kotlin.Function0<kotlin.Unit>, onTogglePlayPause: kotlin.Function0<kotlin.Unit>, onCollapse: kotlin.Function0<kotlin.Unit>, modifier: androidx.compose.ui.Modifier): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - session: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - isOtherUser: STABLE (primitive type)
+    - availableSessionCount: STABLE (primitive type)
+    - isPaused: STABLE (primitive type)
+    - baseUrl: STABLE (String is immutable)
+    - accessToken: STABLE (class with no mutable properties)
+    - isTv: STABLE (primitive type)
+    - onFocusChanged: STABLE (function type)
+    - onOpenSheet: STABLE (function type)
+    - onOpenSessionPicker: STABLE (function type)
+    - onTogglePlayPause: STABLE (function type)
+    - onCollapse: STABLE (function type)
+    - modifier: STABLE (marked @Stable or @Immutable)
+
+@Composable
+public fun dev.spatialfin.unified.RemoteControlCollapsedPill(session: org.jellyfin.sdk.model.api.SessionInfoDto?, isOtherUser: kotlin.Boolean, availableCount: kotlin.Int, isTv: kotlin.Boolean, onFocusChanged: kotlin.Function1<kotlin.Boolean, kotlin.Unit>, onActivate: kotlin.Function0<kotlin.Unit>, modifier: androidx.compose.ui.Modifier): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - session: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - isOtherUser: STABLE (primitive type)
+    - availableCount: STABLE (primitive type)
+    - isTv: STABLE (primitive type)
+    - onFocusChanged: STABLE (function type)
+    - onActivate: STABLE (function type)
+    - modifier: STABLE (marked @Stable or @Immutable)
+
+@Composable
+public fun dev.spatialfin.unified.RemoteControlOverlayHost(coordinator: dev.jdtech.jellyfin.remote.RemoteControlSessionCoordinator, isTv: kotlin.Boolean, isXrFullSpace: kotlin.Boolean, onCollapseFocusRestore: kotlin.Function0<kotlin.Unit>?, slot: dev.jdtech.jellyfin.presentation.shell.RemoteControlOverlaySlot, modifier: androidx.compose.ui.Modifier): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - coordinator: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - isTv: STABLE (primitive type)
+    - isXrFullSpace: STABLE (primitive type)
+    - onCollapseFocusRestore: STABLE (function type)
+    - slot: STABLE (class with no mutable properties)
+    - modifier: STABLE (marked @Stable or @Immutable)
+
+@Composable
+private fun dev.spatialfin.unified.RemoteControlSheet(session: org.jellyfin.sdk.model.api.SessionInfoDto?, availableSessions: kotlin.collections.List<org.jellyfin.sdk.model.api.SessionInfoDto>, isOwnUser: kotlin.Function1<org.jellyfin.sdk.model.api.SessionInfoDto, kotlin.Boolean>, clockState: dev.jdtech.jellyfin.remote.RemotePlaybackClockState?, baseUrl: kotlin.String, accessToken: kotlin.String?, mediaStreams: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinMediaStream>, chapters: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinChapter>, isTv: kotlin.Boolean, isXrFullSpace: kotlin.Boolean, snackbarHostState: androidx.compose.material3.SnackbarHostState, onSelectSession: kotlin.Function1<kotlin.String, kotlin.Unit>, onPlayStateCommand: kotlin.Function1<org.jellyfin.sdk.model.api.PlaystateCommand, kotlin.Unit>, onGeneralCommand: kotlin.Function2<org.jellyfin.sdk.model.api.GeneralCommandType, kotlin.collections.Map<kotlin.String, kotlin.String>?, kotlin.Unit>, onSeekTo: kotlin.Function2<kotlin.Long, kotlin.Boolean, kotlin.Unit>, onSeekBy: kotlin.Function1<kotlin.Long, kotlin.Unit>, onSetVolume: kotlin.Function2<kotlin.Int, kotlin.Boolean, kotlin.Unit>, onAdjustVolumeBy: kotlin.Function1<kotlin.Int, kotlin.Unit>, onToggleMute: kotlin.Function0<kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - session: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - availableSessions: RUNTIME (requires runtime check)
+    - isOwnUser: STABLE (function type)
+    - clockState: UNSTABLE (has mutable properties or unstable members)
+    - baseUrl: STABLE (String is immutable)
+    - accessToken: STABLE (class with no mutable properties)
+    - mediaStreams: RUNTIME (requires runtime check)
+    - chapters: RUNTIME (requires runtime check)
+    - isTv: STABLE (primitive type)
+    - isXrFullSpace: STABLE (primitive type)
+    - snackbarHostState: STABLE (marked @Stable or @Immutable)
+    - onSelectSession: STABLE (function type)
+    - onPlayStateCommand: STABLE (function type)
+    - onGeneralCommand: STABLE (function type)
+    - onSeekTo: STABLE (function type)
+    - onSeekBy: STABLE (function type)
+    - onSetVolume: STABLE (function type)
+    - onAdjustVolumeBy: STABLE (function type)
+    - onToggleMute: STABLE (function type)
+    - onDismiss: STABLE (function type)
+
+@Composable
+public fun dev.spatialfin.unified.RemoteControlView(session: org.jellyfin.sdk.model.api.SessionInfoDto, availableSessions: kotlin.collections.List<org.jellyfin.sdk.model.api.SessionInfoDto>, isOwnUser: kotlin.Function1<org.jellyfin.sdk.model.api.SessionInfoDto, kotlin.Boolean>, clockState: dev.jdtech.jellyfin.remote.RemotePlaybackClockState?, baseUrl: kotlin.String, accessToken: kotlin.String?, mediaStreams: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinMediaStream>, chapters: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinChapter>, isTv: kotlin.Boolean, isXrFullSpace: kotlin.Boolean, onSelectSession: kotlin.Function1<kotlin.String, kotlin.Unit>, onPlayStateCommand: kotlin.Function1<org.jellyfin.sdk.model.api.PlaystateCommand, kotlin.Unit>, onGeneralCommand: kotlin.Function2<org.jellyfin.sdk.model.api.GeneralCommandType, kotlin.collections.Map<kotlin.String, kotlin.String>?, kotlin.Unit>, onSeekTo: kotlin.Function2<kotlin.Long, kotlin.Boolean, kotlin.Unit>, onSeekBy: kotlin.Function1<kotlin.Long, kotlin.Unit>, onSetVolume: kotlin.Function2<kotlin.Int, kotlin.Boolean, kotlin.Unit>, onAdjustVolumeBy: kotlin.Function1<kotlin.Int, kotlin.Unit>, onToggleMute: kotlin.Function0<kotlin.Unit>, modifier: androidx.compose.ui.Modifier): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - session: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - availableSessions: RUNTIME (requires runtime check)
+    - isOwnUser: STABLE (function type)
+    - clockState: UNSTABLE (has mutable properties or unstable members)
+    - baseUrl: STABLE (String is immutable)
+    - accessToken: STABLE (class with no mutable properties)
+    - mediaStreams: RUNTIME (requires runtime check)
+    - chapters: RUNTIME (requires runtime check)
+    - isTv: STABLE (primitive type)
+    - isXrFullSpace: STABLE (primitive type)
+    - onSelectSession: STABLE (function type)
+    - onPlayStateCommand: STABLE (function type)
+    - onGeneralCommand: STABLE (function type)
+    - onSeekTo: STABLE (function type)
+    - onSeekBy: STABLE (function type)
+    - onSetVolume: STABLE (function type)
+    - onAdjustVolumeBy: STABLE (function type)
+    - onToggleMute: STABLE (function type)
+    - modifier: STABLE (marked @Stable or @Immutable)
+
+@Composable
+private fun dev.spatialfin.unified.RemoteSessionPickerDialog(sessions: kotlin.collections.List<org.jellyfin.sdk.model.api.SessionInfoDto>, selectedSessionId: kotlin.String?, isOwnUser: kotlin.Function1<org.jellyfin.sdk.model.api.SessionInfoDto, kotlin.Boolean>, isTv: kotlin.Boolean, isXrFullSpace: kotlin.Boolean, onSelectSession: kotlin.Function1<kotlin.String, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - sessions: RUNTIME (requires runtime check)
+    - selectedSessionId: STABLE (class with no mutable properties)
+    - isOwnUser: STABLE (function type)
+    - isTv: STABLE (primitive type)
+    - isXrFullSpace: STABLE (primitive type)
+    - onSelectSession: STABLE (function type)
+    - onDismiss: STABLE (function type)
+
+@Composable
+private fun dev.spatialfin.unified.RemoteTrackPickerDialog(title: kotlin.String, options: kotlin.collections.List<dev.spatialfin.unified.RemotePickerOption>, isTv: kotlin.Boolean, onSelect: kotlin.Function1<kotlin.Int, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - title: STABLE (String is immutable)
+    - options: RUNTIME (requires runtime check)
+    - isTv: STABLE (primitive type)
+    - onSelect: STABLE (function type)
+    - onDismiss: STABLE (function type)
+
+@Composable
+private fun dev.spatialfin.unified.SessionPickerRow(session: org.jellyfin.sdk.model.api.SessionInfoDto, isOtherUser: kotlin.Boolean, isSelected: kotlin.Boolean, isTv: kotlin.Boolean, onClick: kotlin.Function0<kotlin.Unit>): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - session: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - isOtherUser: STABLE (primitive type)
+    - isSelected: STABLE (primitive type)
+    - isTv: STABLE (primitive type)
+    - onClick: STABLE (function type)
+
+@Composable
+private fun dev.spatialfin.unified.UnboundSessionPickerBody(availableSessions: kotlin.collections.List<org.jellyfin.sdk.model.api.SessionInfoDto>, isOwnUser: kotlin.Function1<org.jellyfin.sdk.model.api.SessionInfoDto, kotlin.Boolean>, isTv: kotlin.Boolean, onSelectSession: kotlin.Function1<kotlin.String, kotlin.Unit>, modifier: androidx.compose.ui.Modifier): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - availableSessions: RUNTIME (requires runtime check)
+    - isOwnUser: STABLE (function type)
+    - isTv: STABLE (primitive type)
+    - onSelectSession: STABLE (function type)
+    - modifier: STABLE (marked @Stable or @Immutable)
 
 @Composable
 private fun dev.spatialfin.unified.UnifiedMainActivity.FullSpaceContent(navController: androidx.navigation.NavHostController, navGraph: androidx.navigation.NavGraph, shellStateHolder: androidx.compose.runtime.saveable.SaveableStateHolder, observerState: dev.spatialfin.XrNavigationObserverState, state: dev.jdtech.jellyfin.viewmodels.MainState, appPreferences: dev.jdtech.jellyfin.settings.domain.AppPreferences, voiceSearchQuery: kotlin.String?, onInitialSearchConsumed: kotlin.Function0<kotlin.Unit>, voiceState: dev.jdtech.jellyfin.player.xr.voice.VoiceState, partialTranscript: kotlin.String, voiceFeedback: kotlin.String?, voiceGestureArmingProgress: kotlin.Float, voiceGestureHint: kotlin.String?, voiceMicLevel: kotlin.Float, transitioning: kotlin.Boolean, recommendationContext: dev.jdtech.jellyfin.player.xr.voice.RecommendationContext?, onSelectRecommendation: kotlin.Function2<kotlin.Int, dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>, onDismissRecommendation: kotlin.Function0<kotlin.Unit>, onReconnect: kotlin.Function0<kotlin.Unit>, onActivateStandalone: kotlin.Function0<kotlin.Unit>, onLogout: kotlin.Function0<kotlin.Unit>, onEnterHomeSpace: kotlin.Function0<kotlin.Unit>, onVoiceClick: kotlin.Function0<kotlin.Unit>?): kotlin.Unit
@@ -290,7 +385,7 @@ private fun dev.spatialfin.unified.UnifiedMainActivity.FullSpaceContent(navContr
     - onVoiceClick: STABLE (function type)
 
 @Composable
-private fun dev.spatialfin.unified.UnifiedMainActivity.HomeSpaceContent(navController: androidx.navigation.NavHostController, navGraph: androidx.navigation.NavGraph, shellStateHolder: androidx.compose.runtime.saveable.SaveableStateHolder, observerState: dev.spatialfin.XrNavigationObserverState, state: dev.jdtech.jellyfin.viewmodels.MainState, appPreferences: dev.jdtech.jellyfin.settings.domain.AppPreferences, voiceSearchQuery: kotlin.String?, onInitialSearchConsumed: kotlin.Function0<kotlin.Unit>, voiceState: dev.jdtech.jellyfin.player.xr.voice.VoiceState, partialTranscript: kotlin.String, voiceFeedback: kotlin.String?, voiceGestureArmingProgress: kotlin.Float, voiceGestureHint: kotlin.String?, voiceMicLevel: kotlin.Float, transitioning: kotlin.Boolean, recommendationContext: dev.jdtech.jellyfin.player.xr.voice.RecommendationContext?, onSelectRecommendation: kotlin.Function2<kotlin.Int, dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>, onDismissRecommendation: kotlin.Function0<kotlin.Unit>, onReconnect: kotlin.Function0<kotlin.Unit>, onActivateStandalone: kotlin.Function0<kotlin.Unit>, onLogout: kotlin.Function0<kotlin.Unit>, onEnterFullSpace: kotlin.Function0<kotlin.Unit>, onVoiceClick: kotlin.Function0<kotlin.Unit>?): kotlin.Unit
+private fun dev.spatialfin.unified.UnifiedMainActivity.HomeSpaceContent(navController: androidx.navigation.NavHostController, navGraph: androidx.navigation.NavGraph, shellStateHolder: androidx.compose.runtime.saveable.SaveableStateHolder, observerState: dev.spatialfin.XrNavigationObserverState, state: dev.jdtech.jellyfin.viewmodels.MainState, appPreferences: dev.jdtech.jellyfin.settings.domain.AppPreferences, voiceSearchQuery: kotlin.String?, onInitialSearchConsumed: kotlin.Function0<kotlin.Unit>, voiceState: dev.jdtech.jellyfin.player.xr.voice.VoiceState, partialTranscript: kotlin.String, voiceFeedback: kotlin.String?, voiceGestureArmingProgress: kotlin.Float, voiceGestureHint: kotlin.String?, voiceMicLevel: kotlin.Float, transitioning: kotlin.Boolean, recommendationContext: dev.jdtech.jellyfin.player.xr.voice.RecommendationContext?, onSelectRecommendation: kotlin.Function2<kotlin.Int, dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>, onDismissRecommendation: kotlin.Function0<kotlin.Unit>, onReconnect: kotlin.Function0<kotlin.Unit>, onActivateStandalone: kotlin.Function0<kotlin.Unit>, onLogout: kotlin.Function0<kotlin.Unit>, onEnterFullSpace: kotlin.Function0<kotlin.Unit>?, onVoiceClick: kotlin.Function0<kotlin.Unit>?): kotlin.Unit
   skippable: true
   restartable: true
   params:
@@ -352,6 +447,17 @@ private fun dev.spatialfin.unified.rememberPrefState(preference: dev.jdtech.jell
   params:
     - preference: RUNTIME (requires runtime check)
     - read: STABLE (function type)
+
+@Composable
+public fun dev.spatialfin.unified.remote.RemoteControlHostControllerImpl.RenderOverlay(modifier: androidx.compose.ui.Modifier, isTv: kotlin.Boolean, isXrFullSpace: kotlin.Boolean, onCollapseFocusRestore: kotlin.Function0<kotlin.Unit>?, slot: dev.jdtech.jellyfin.presentation.shell.RemoteControlOverlaySlot): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - modifier: STABLE (marked @Stable or @Immutable)
+    - isTv: STABLE (primitive type)
+    - isXrFullSpace: STABLE (primitive type)
+    - onCollapseFocusRestore: STABLE (function type)
+    - slot: STABLE (class with no mutable properties)
 
 @Composable
 private fun dev.spatialfin.unified.screenshots.TabletScreenshotActivity.CastAvatar(name: kotlin.String, role: kotlin.String): kotlin.Unit

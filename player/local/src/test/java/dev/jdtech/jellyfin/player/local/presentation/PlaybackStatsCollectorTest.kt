@@ -90,4 +90,24 @@ class PlaybackStatsCollectorTest {
         assertFalse(PlaybackStatsCollector.isHardwareAcceleratedDecoder("libdav1d"))
         assertFalse(PlaybackStatsCollector.isHardwareAcceleratedDecoder("None"))
     }
+
+    @Test
+    fun `preserves runtime libass subtitleEngineSummary with font origin and sink label`() {
+        val collector = PlaybackStatsCollector()
+        val runtimeSummary = "libass JNI (XR Surface 60fps) · 12 fonts [disk-cache]"
+        val snapshot = collector.buildSnapshotFromInputs(
+            videoFormat = null,
+            audioFormat = null,
+            bufferedDurationMs = 0L,
+            deliveryMethod = "Direct Play",
+            transcodeReasons = emptyList(),
+            containerFormat = "MKV",
+            displayRefreshRateHz = 90f,
+            audioModeSummary = "Spatial 3D Point-Source",
+            subtitleEngineSummary = runtimeSummary,
+            subtitleOffsetMs = 0L,
+            audioOffsetMs = 0L,
+        )
+        assertEquals(runtimeSummary, snapshot.subtitleEngineSummary)
+    }
 }

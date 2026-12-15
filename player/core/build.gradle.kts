@@ -11,7 +11,15 @@ android {
     compileSdkMinor = Versions.COMPILE_SDK_MINOR
     buildToolsVersion = Versions.BUILD_TOOLS
 
-    defaultConfig { minSdk = Versions.MIN_SDK }
+    defaultConfig {
+        minSdk = Versions.MIN_SDK
+        consumerProguardFiles("consumer-rules.pro")
+    }
+
+    lint {
+        abortOnError = true
+        warningsAsErrors = false
+    }
 
     buildTypes {
         named("release") { isMinifyEnabled = false }
@@ -55,6 +63,7 @@ dependencies {
 
 dependencies {
     testImplementation(libs.junit4)
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.mockk)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.okhttp.mockwebserver.junit4)

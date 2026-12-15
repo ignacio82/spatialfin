@@ -218,6 +218,8 @@ object CurvedSurfaceMeshBuilder {
     /**
      * Builds a [SurfaceEntity.Shape.CustomMesh] backed by direct native-order NIO buffers.
      */
+    // SceneCore CustomMesh / TriangleMesh / DrawMode are LIBRARY_GROUP-annotated in alpha XR SDK.
+    @android.annotation.SuppressLint("RestrictedApi")
     fun buildCylindricalQuad(
         width: Float,
         height: Float,

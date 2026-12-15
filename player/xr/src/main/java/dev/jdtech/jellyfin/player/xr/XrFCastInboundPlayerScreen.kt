@@ -90,6 +90,7 @@ import androidx.xr.scenecore.SurfaceEntity
 import androidx.xr.scenecore.scene
 import coil3.compose.AsyncImage
 import dev.jdtech.jellyfin.fcast.receiver.ExternalStreamRequest
+import dev.jdtech.jellyfin.player.core.subtitles.LibassRenderer
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel
 import kotlinx.coroutines.delay
@@ -113,6 +114,8 @@ private fun inboundVideoMoveAffordanceBounds(videoWidth: Float, videoHeight: Flo
  * External-cast theater UI. It intentionally exposes no library, recommendation, SyncPlay,
  * favorites, or progress-writing controls.
  */
+// SceneCore SurfaceEntity.create(..., MediaBlendingMode.OPAQUE, ...) is LIBRARY_GROUP-annotated in alpha XR SDK.
+@android.annotation.SuppressLint("RestrictedApi")
 @OptIn(UnstableApi::class)
 @Composable
 internal fun XrFCastInboundPlayerScreen(

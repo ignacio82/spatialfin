@@ -372,6 +372,7 @@ object SessionModule {
                     }
                 }
                 runCatching { File(context.cacheDir, "subtitle_ai").deleteRecursively() }
+                dev.jdtech.jellyfin.player.core.subtitles.AssFontDiskCache.clearAll(context.cacheDir)
                 runCatching {
                     context.cacheDir.listFiles()?.forEach { file ->
                         if (file.isFile && Regex("^transcode_offline_\\d+\\.mp4$").matches(file.name)) {

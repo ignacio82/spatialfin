@@ -53,6 +53,31 @@ internal class XrSurfaceCueRenderer(
     private var nextSlotIndex = 0
     private var lastHadCues = false
 
+    val hasActiveCues: Boolean
+        get() = lastHadCues
+
+    /**
+     * Renders a temporary preview cue (e.g. while adjusting the 3D Subtitle Depth slider during
+     * a silent scene) onto the subtitle surface without mutating ExoPlayer's active track cues.
+     */
+    fun presentSamplePreviewCue(
+        text: String,
+        bufferWidth: Int,
+        bufferHeight: Int,
+        xrSubtitleSize: Int,
+        captionStyle: CaptionStyleCompat,
+    ) {
+        val sampleCue = Cue.Builder().setText(text).build()
+        renderCues(
+            cues = listOf(sampleCue),
+            bufferWidth = bufferWidth,
+            bufferHeight = bufferHeight,
+            xrSubtitleSize = xrSubtitleSize,
+            captionStyle = captionStyle,
+            visualSubtitlesEnabled = true,
+        )
+    }
+
     private fun ensureSubtitleView(): SubtitleView {
         val existing = subtitleView
         if (existing != null) return existing

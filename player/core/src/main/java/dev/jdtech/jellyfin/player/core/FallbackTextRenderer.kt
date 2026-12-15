@@ -12,6 +12,7 @@ import androidx.media3.exoplayer.text.TextRenderer
 class FallbackTextRenderer(
     private val delegate: TextRenderer,
     private val subtitleOffsetMsProvider: () -> Long = { 0L },
+    private val excludeLibassFormats: Boolean = true,
 ) : Renderer by delegate {
     override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
         val offsetUs = subtitleOffsetMsProvider() * 1_000L
@@ -24,8 +25,10 @@ class FallbackTextRenderer(
         return object : RendererCapabilities by delegateCaps {
             override fun supportsFormat(format: Format): Int {
                 val mimeType = format.sampleMimeType
-                if (mimeType == MimeTypes.TEXT_SSA || mimeType == "text/x-ssa" ||
-                    mimeType == MimeTypes.APPLICATION_SUBRIP || mimeType == MimeTypes.TEXT_VTT) {
+                if (excludeLibassFormats && (
+                    mimeType == MimeTypes.TEXT_SSA || mimeType == "text/x-ssa" ||
+                    mimeType == MimeTypes.APPLICATION_SUBRIP || mimeType == MimeTypes.TEXT_VTT
+                )) {
                     return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE)
                 }
                 // Jellyfin HLS transcodes can expose a subtitle stream whose codec the

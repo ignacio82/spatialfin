@@ -1,8 +1,12 @@
-package dev.jdtech.jellyfin.player.xr
+package dev.jdtech.jellyfin.player.core.subtitles
 
+import android.graphics.Color
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.UUID
 
 class LibassTextRendererTest {
 
@@ -92,5 +96,34 @@ class LibassTextRendererTest {
             ),
             SrtOrVttSampleParser.parse(sample, sampleStartMs = 5_000),
         )
+    }
+
+    @Test
+    fun `SubtitleStyleConfig toAssColor inverts alpha and swaps RGB to BGR`() {
+        assertEquals("&H00FFFFFF", SubtitleStyleConfig.toAssColor(Color.WHITE))
+        assertEquals("&H000000FF", SubtitleStyleConfig.toAssColor(0xFFFF0000.toInt()))
+        assertEquals("&H00FF0000", SubtitleStyleConfig.toAssColor(0xFF0000FF.toInt()))
+        assertEquals("&HFF000000", SubtitleStyleConfig.toAssColor(Color.TRANSPARENT))
+        assertEquals("&H7F000000", SubtitleStyleConfig.toAssColor(0x80000000.toInt()))
+    }
+
+    @Test
+    fun `SubtitleRendererFactory parseJellyfinVideoUrl handles case-insensitive paths and MediaSourceId`() {
+        val id = UUID.fromString("12345678-1234-1234-1234-123456789abc")
+        val lower = SubtitleRendererFactory.parseJellyfinVideoUrl(
+            "https://jf.example/videos/$id/master.m3u8?MediaSourceId=src42&api_key=abc",
+        )
+        assertNotNull(lower)
+        assertEquals(id, lower?.itemId)
+        assertEquals("src42", lower?.mediaSourceId)
+
+        val compact = SubtitleRendererFactory.parseJellyfinVideoUrl(
+            "https://jf.example/Videos/12345678123412341234123456789abc/stream.mkv",
+        )
+        assertNotNull(compact)
+        assertEquals(id, compact?.itemId)
+        assertNull(compact?.mediaSourceId)
+
+        assertNull(SubtitleRendererFactory.parseJellyfinVideoUrl("https://other.example/stream.mp4"))
     }
 }

@@ -168,6 +168,15 @@ internal fun TrackSelectionDialogContent(
     onAudioStreamSelected: ((Int) -> Unit)? = null,
     /** When true (e.g. Split A/V video master with disabled local audio), list all Jellyfin audio tracks. */
     forceServerSideAudio: Boolean = false,
+    /** Shown only for flat/curved stereo 3D video (`currentStereoMode != "mono" && !immersiveProjection`). */
+    showStereoDepthControl: Boolean = false,
+    stereoDepthStep: Int = StereoSubtitleDepthPolicy.DEFAULT_STEP,
+    onStereoDepthStepChange: ((Int) -> Unit)? = null,
+    /** Shown only for 180°/360° immersive VR video. */
+    showVrSubtitleControls: Boolean = false,
+    vrFollowMode: VrSubtitleFollowMode = VrSubtitleFollowMode.FOLLOW_VIEW,
+    onVrFollowModeChange: ((VrSubtitleFollowMode) -> Unit)? = null,
+    onVrRecenterSubtitles: (() -> Unit)? = null,
 ) {
     var trackGroups by remember(player, trackType) {
         mutableStateOf(player.currentTracks.groups.filter { it.type == trackType && (trackType == C.TRACK_TYPE_TEXT || it.isSupported) })
@@ -257,6 +266,101 @@ internal fun TrackSelectionDialogContent(
                     selected = index == extraSelectedIndex,
                     onClick = { onExtraTrackSelected(index); onDismiss() },
                 )
+            }
+            if (trackType == C.TRACK_TYPE_TEXT && showStereoDepthControl && onStereoDepthStepChange != null) {
+                Spacer(Modifier.height(16.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "3D Subtitle Depth",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = "${StereoSubtitleDepthPolicy.stepLabel(stereoDepthStep)} ($stereoDepthStep/${StereoSubtitleDepthPolicy.MAX_STEP})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color(0xFF4FC3F7),
+                        )
+                    }
+                    @OptIn(ExperimentalMaterial3Api::class)
+                    run {
+                        val maxStepF = StereoSubtitleDepthPolicy.MAX_STEP.toFloat()
+                        val normalizedStep = (stereoDepthStep / maxStepF).coerceIn(0f, 1f)
+                        val depthSliderState = rememberSliderState(
+                            value = normalizedStep,
+                            steps = StereoSubtitleDepthPolicy.MAX_STEP - StereoSubtitleDepthPolicy.MIN_STEP - 1,
+                        )
+                        if (!depthSliderState.isDragging) {
+                            depthSliderState.value = normalizedStep
+                        }
+                        Slider(
+                            state = depthSliderState,
+                            onValueChange = { raw ->
+                                depthSliderState.value = raw
+                                val step = kotlin.math.round(raw * maxStepF).toInt()
+                                    .coerceIn(StereoSubtitleDepthPolicy.MIN_STEP, StereoSubtitleDepthPolicy.MAX_STEP)
+                                if (step != stereoDepthStep) onStereoDepthStepChange(step)
+                            },
+                        )
+                    }
+                }
+            }
+            if (trackType == C.TRACK_TYPE_TEXT && showVrSubtitleControls) {
+                Spacer(Modifier.height(16.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "VR Subtitle Placement",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        val isFollow = vrFollowMode == VrSubtitleFollowMode.FOLLOW_VIEW
+                        if (isFollow) {
+                            Button(
+                                onClick = { onVrFollowModeChange?.invoke(VrSubtitleFollowMode.FOLLOW_VIEW) },
+                                modifier = Modifier.weight(1f),
+                            ) { Text("Follow View") }
+                            OutlinedButton(
+                                onClick = { onVrFollowModeChange?.invoke(VrSubtitleFollowMode.FIXED_FORWARD) },
+                                modifier = Modifier.weight(1f),
+                            ) { Text("Fixed Forward") }
+                        } else {
+                            OutlinedButton(
+                                onClick = { onVrFollowModeChange?.invoke(VrSubtitleFollowMode.FOLLOW_VIEW) },
+                                modifier = Modifier.weight(1f),
+                            ) { Text("Follow View") }
+                            Button(
+                                onClick = { onVrFollowModeChange?.invoke(VrSubtitleFollowMode.FIXED_FORWARD) },
+                                modifier = Modifier.weight(1f),
+                            ) { Text("Fixed Forward") }
+                        }
+                    }
+                    if (onVrRecenterSubtitles != null) {
+                        OutlinedButton(
+                            onClick = onVrRecenterSubtitles,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Recenter Subtitles")
+                        }
+                    }
+                }
             }
         }
         Spacer(Modifier.height(8.dp))

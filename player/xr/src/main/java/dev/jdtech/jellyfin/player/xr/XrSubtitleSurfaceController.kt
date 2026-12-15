@@ -36,6 +36,8 @@ internal object XrSubtitleDebugOverrides {
  *   `SurfaceEntity.dispose()` (avoiding the Filament `MaterialInstance` leak / SIGABRT documented
  *   at Google IssueTracker 503521336).
  */
+// SceneCore SurfaceEntity.create(..., MediaBlendingMode.TRANSPARENT, ...) is LIBRARY_GROUP-annotated in alpha XR SDK.
+@android.annotation.SuppressLint("RestrictedApi")
 @OptIn(ExperimentalSurfaceEntityPixelDimensionsApi::class)
 @Stable
 internal class XrSubtitleSurfaceController(
@@ -88,6 +90,38 @@ internal class XrSubtitleSurfaceController(
     private var lastCurved: Boolean = false
     private var lastCurveRadius: Float = 0f
     private var lastImmersiveHud: Boolean = false
+    private var stereoDepthPlacement: StereoDepthPlacement? = null
+
+    /**
+     * Updates the active session-ephemeral 3D stereo depth placement and re-applies pose/scale
+     * immediately if a flat/curved subtitle entity is live. Retained across subsequent
+     * [syncPose] / [syncScale] / [syncParent] calls from `VideoStageRig`.
+     */
+    fun setStereoDepthPlacement(
+        placement: StereoDepthPlacement?,
+        videoPose: Pose? = null,
+        videoScale: Float? = null,
+        isCurved: Boolean = lastCurved,
+    ) {
+        stereoDepthPlacement = placement
+        if (videoPose != null && videoScale != null && !lastImmersiveHud) {
+            syncPose(videoPose = videoPose, videoScale = videoScale, isCurved = isCurved)
+        }
+    }
+
+    private fun computeSubtitlePose(videoPose: Pose, isCurved: Boolean): Pose {
+        val stereo = stereoDepthPlacement
+        return when {
+            stereo != null -> computeFlatSubtitlePose(videoPose, standoffMeters = stereo.forwardMeters)
+            isCurved -> videoPose
+            else -> computeFlatSubtitlePose(videoPose)
+        }
+    }
+
+    private fun computeSubtitleScale(videoScale: Float): Float {
+        val stereo = stereoDepthPlacement
+        return if (stereo != null) videoScale * stereo.scaleMultiplier else videoScale
+    }
 
     /**
      * Creates the transparent sibling [SurfaceEntity] under [parent] (defaulting to
@@ -117,9 +151,23 @@ internal class XrSubtitleSurfaceController(
         }
 
         val initialShape = if (immersiveProjection) {
-            SurfaceEntity.Shape.Quad(
-                FloatSize2d(IMMERSIVE_SUBTITLE_HUD_WIDTH_METERS, IMMERSIVE_SUBTITLE_HUD_HEIGHT_METERS),
-            )
+            // VR180/360: prefer a 2.09 m × 1.18 m curved arc at R = 2.5 m; degrade cleanly to a
+            // flat 2.09 m × 1.18 m Quad if CustomMesh is unavailable on this runtime.
+            runCatching {
+                CurvedSurfaceMeshBuilder.buildCylindricalQuad(
+                    width = ImmersiveLazyFollowController.VR_SUBTITLE_ARC_WIDTH_METERS,
+                    height = ImmersiveLazyFollowController.VR_SUBTITLE_ARC_HEIGHT_METERS,
+                    radius = ImmersiveLazyFollowController.VR_SUBTITLE_ARC_RADIUS_METERS,
+                    normalInsetMeters = 0f,
+                )
+            }.getOrElse {
+                SurfaceEntity.Shape.Quad(
+                    FloatSize2d(
+                        ImmersiveLazyFollowController.VR_SUBTITLE_ARC_WIDTH_METERS,
+                        ImmersiveLazyFollowController.VR_SUBTITLE_ARC_HEIGHT_METERS,
+                    ),
+                )
+            }
         } else if (isCurved && curveRadiusMeters > 0f) {
             runCatching {
                 CurvedSurfaceMeshBuilder.buildCylindricalQuad(
@@ -138,10 +186,9 @@ internal class XrSubtitleSurfaceController(
 
         val initialPose = when {
             immersiveProjection -> immersiveOverlayPose ?: initialVideoPose
-            isCurved -> initialVideoPose
-            else -> computeFlatSubtitlePose(initialVideoPose)
+            else -> computeSubtitlePose(initialVideoPose, isCurved)
         }
-        val effectiveScale = if (immersiveProjection) 1.0f else initialScale
+        val effectiveScale = if (immersiveProjection) 1.0f else computeSubtitleScale(initialScale)
 
         return runCatching {
             val created = entityFactory(session, initialPose, initialShape, targetParent)
@@ -229,9 +276,18 @@ internal class XrSubtitleSurfaceController(
         }
 
         val targetQuad = if (immersiveProjection) {
-            FloatSize2d(IMMERSIVE_SUBTITLE_HUD_WIDTH_METERS, IMMERSIVE_SUBTITLE_HUD_HEIGHT_METERS)
+            FloatSize2d(
+                ImmersiveLazyFollowController.VR_SUBTITLE_ARC_WIDTH_METERS,
+                ImmersiveLazyFollowController.VR_SUBTITLE_ARC_HEIGHT_METERS,
+            )
         } else {
             quad
+        }
+        val shapeCurved = if (immersiveProjection) true else effectiveCurved
+        val shapeRadius = if (immersiveProjection) {
+            ImmersiveLazyFollowController.VR_SUBTITLE_ARC_RADIUS_METERS
+        } else {
+            curveRadiusMeters
         }
 
         val result = shapeApplier(
@@ -239,9 +295,9 @@ internal class XrSubtitleSurfaceController(
             "flat",
             0f,
             targetQuad,
-            effectiveCurved,
-            wallPinActive,
-            curveRadiusMeters,
+            shapeCurved,
+            if (immersiveProjection) false else wallPinActive,
+            shapeRadius,
             if (effectiveCurved) CURVED_SUBTITLE_INSET_METERS else 0f,
         )
 
@@ -253,10 +309,12 @@ internal class XrSubtitleSurfaceController(
                 lastImmersiveHud = immersiveProjection
             }
             ShapeApplyResult.DEGRADED_TO_FLAT -> {
-                if (effectiveCurved) {
+                if (effectiveCurved && !immersiveProjection) {
                     Timber.w("XR_SUBTITLE: curved subtitle mesh degraded to flat Quad; activating SpatialPanel fallback for shape parity")
                     markFallback("curved subtitle CustomMesh rejected")
                 } else {
+                    // In VR180/360 mode, degrading from a curved arc to a flat 2.09m x 1.18m Quad
+                    // is an intentional cascade step and does not trigger SpatialPanel fallback.
                     lastQuad = quad
                     lastCurved = false
                     lastImmersiveHud = immersiveProjection
@@ -269,7 +327,7 @@ internal class XrSubtitleSurfaceController(
         }
     }
 
-    /** Synchronizes pose and scale for co-located flat or concentric curved placement. */
+    /** Synchronizes pose and scale for co-located flat, curved, or stereo-depth-offset placement. */
     fun syncPose(
         videoPose: Pose,
         videoScale: Float,
@@ -278,10 +336,11 @@ internal class XrSubtitleSurfaceController(
     ) {
         val target = entity ?: return
         if (fallbackActive || lastImmersiveHud) return
-        val subtitlePose = if (isCurved) videoPose else computeFlatSubtitlePose(videoPose)
+        val subtitlePose = computeSubtitlePose(videoPose, isCurved)
+        val subtitleScale = computeSubtitleScale(videoScale)
         runCatching {
             target.setPose(subtitlePose, space)
-            target.setScale(videoScale)
+            target.setScale(subtitleScale)
         }.onFailure { error ->
             Timber.d(error, "XR_SUBTITLE: syncPose failed")
         }
@@ -292,7 +351,7 @@ internal class XrSubtitleSurfaceController(
         val target = entity ?: return
         if (fallbackActive || lastImmersiveHud) return
         runCatching {
-            target.setScale(videoScale)
+            target.setScale(computeSubtitleScale(videoScale))
         }.onFailure { error ->
             Timber.d(error, "XR_SUBTITLE: syncScale failed")
         }
@@ -310,12 +369,12 @@ internal class XrSubtitleSurfaceController(
         if (fallbackActive) return
         runCatching {
             target.parent = parent
-            if (videoPose != null) {
-                val subtitlePose = if (isCurved) videoPose else computeFlatSubtitlePose(videoPose)
+            if (videoPose != null && !lastImmersiveHud) {
+                val subtitlePose = computeSubtitlePose(videoPose, isCurved)
                 target.setPose(subtitlePose, space)
             }
-            if (videoScale != null) {
-                target.setScale(videoScale)
+            if (videoScale != null && !lastImmersiveHud) {
+                target.setScale(computeSubtitleScale(videoScale))
             }
         }.onFailure { error ->
             Timber.w(error, "XR_SUBTITLE: syncParent failed")

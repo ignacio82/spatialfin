@@ -103,6 +103,8 @@ internal fun applySurfaceShapeWithFallback(
         SurfaceEntity.Shape.Quad(quad)
     }
 
+    // SceneCore Shape.CustomMesh is LIBRARY_GROUP-annotated in alpha XR SDK.
+    @android.annotation.SuppressLint("RestrictedApi")
     val applied = runCatching {
         if (targetShape is SurfaceEntity.Shape.CustomMesh) {
             // Impress 1.0.0-beta03 StereoSurface::SetCanvasShape sets internal entity_
@@ -137,6 +139,7 @@ internal fun applySurfaceShapeWithFallback(
  * container declares no spherical projection, leaving the filename/manual tiers
  * in charge.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun projectionFromFormat(format: Format): String? {
     if (format.projectionData == null) return null
     return if (format.stereoMode == C.STEREO_MODE_STEREO_MESH) {

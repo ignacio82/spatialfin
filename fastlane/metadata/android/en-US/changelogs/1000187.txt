@@ -1,0 +1,4 @@
+SpatialFin for Android TV 2.7.86:
+- Restored native libass ASS/SSA subtitle rendering with accurate colors and improved track switching.
+- Zero-blocking per-episode Jellyfin fonts plus embedded MKV font extraction for local, USB, and SMB playback.
+- Added runtime subtitle engine telemetry to Stats for Nerds and improved playback stability.

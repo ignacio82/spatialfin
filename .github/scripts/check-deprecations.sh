@@ -21,6 +21,7 @@ ACTUAL="$(mktemp)"
 trap 'rm -f "$ACTUAL"' EXIT
 
 TASKS=(
+  ":player:core:compileDebugKotlin"
   ":player:xr:compileDebugKotlin"
   ":app:unified:compileLibreDebugKotlin"
   ":modes:film:compileDebugKotlin"

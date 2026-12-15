@@ -6,15 +6,15 @@
 
 @Composable
 internal fun dev.jdtech.jellyfin.player.xr.ActorCard(person: dev.jdtech.jellyfin.player.core.domain.models.PlayerPerson, modifier: androidx.compose.ui.Modifier): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
-    - person: UNSTABLE (has mutable properties or unstable members)
+    - person: UNSTABLE (cross-module type without @Stable/@Immutable)
     - modifier: STABLE (marked @Stable or @Immutable)
 
 @Composable
 internal fun dev.jdtech.jellyfin.player.xr.CastCrewDialogContent(title: kotlin.String, overview: kotlin.String, people: kotlin.collections.List<dev.jdtech.jellyfin.player.core.domain.models.PlayerPerson>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
     - title: STABLE (String is immutable)
@@ -24,7 +24,7 @@ internal fun dev.jdtech.jellyfin.player.xr.CastCrewDialogContent(title: kotlin.S
 
 @Composable
 internal fun dev.jdtech.jellyfin.player.xr.ChaptersDialogContent(chapters: kotlin.collections.List<dev.jdtech.jellyfin.player.core.domain.models.PlayerChapter>, currentPosition: kotlin.Long, onPreviousChapter: kotlin.Function0<kotlin.Unit>, onNextChapter: kotlin.Function0<kotlin.Unit>, onSelectChapter: kotlin.Function1<kotlin.Int, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
     - chapters: RUNTIME (requires runtime check)
@@ -35,12 +35,12 @@ internal fun dev.jdtech.jellyfin.player.xr.ChaptersDialogContent(chapters: kotli
     - onDismiss: STABLE (function type)
 
 @Composable
-internal fun dev.jdtech.jellyfin.player.xr.ControlPanelUI(player: androidx.media3.common.Player, uiState: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel.UiState, isPlaying: kotlin.Boolean, currentPosition: kotlin.Long, duration: kotlin.Long, isLocked: kotlin.Boolean, spatialAudioAvailable: kotlin.Boolean, onControlInputActiveChange: kotlin.Function1<kotlin.Boolean, kotlin.Unit>, onChaptersClick: kotlin.Function0<kotlin.Unit>, onBackClick: kotlin.Function0<kotlin.Unit>, resetAutoHide: kotlin.Function0<kotlin.Unit>, showChaptersButton: kotlin.Boolean): kotlin.Unit
-  skippable: false
+internal fun dev.jdtech.jellyfin.player.xr.ControlPanelUI(player: androidx.media3.common.Player, uiState: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel.UiState, isPlaying: kotlin.Boolean, currentPosition: kotlin.Long, duration: kotlin.Long, isLocked: kotlin.Boolean, spatialAudioAvailable: kotlin.Boolean, onControlInputActiveChange: kotlin.Function1<kotlin.Boolean, kotlin.Unit>, onChaptersClick: kotlin.Function0<kotlin.Unit>, onBackClick: kotlin.Function0<kotlin.Unit>, resetAutoHide: kotlin.Function0<kotlin.Unit>, showChaptersButton: kotlin.Boolean, theaterSnapshot: dev.jdtech.jellyfin.player.core.splitav.TheaterSessionSnapshot?, onFoldBackToLocal: kotlin.Function0<kotlin.Unit>?, onTriggerAutoSync: kotlin.Function0<kotlin.Unit>?): kotlin.Unit
+  skippable: true
   restartable: true
   params:
-    - player: RUNTIME (requires runtime check)
-    - uiState: UNSTABLE (has mutable properties or unstable members)
+    - player: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - uiState: UNSTABLE (cross-module type without @Stable/@Immutable)
     - isPlaying: STABLE (primitive type)
     - currentPosition: STABLE (primitive type)
     - duration: STABLE (primitive type)
@@ -51,20 +51,23 @@ internal fun dev.jdtech.jellyfin.player.xr.ControlPanelUI(player: androidx.media
     - onBackClick: STABLE (function type)
     - resetAutoHide: STABLE (function type)
     - showChaptersButton: STABLE (primitive type)
+    - theaterSnapshot: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - onFoldBackToLocal: STABLE (function type)
+    - onTriggerAutoSync: STABLE (function type)
 
 @Composable
 internal fun dev.jdtech.jellyfin.player.xr.CrewRow(person: dev.jdtech.jellyfin.player.core.domain.models.PlayerPerson): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
-    - person: UNSTABLE (has mutable properties or unstable members)
+    - person: UNSTABLE (cross-module type without @Stable/@Immutable)
 
 @Composable
 private fun dev.jdtech.jellyfin.player.xr.InboundTrackPicker(player: androidx.media3.exoplayer.ExoPlayer, trackType: kotlin.Int, revision: kotlin.Int, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
-    - player: RUNTIME (requires runtime check)
+    - player: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - trackType: STABLE (primitive type)
     - revision: STABLE (primitive type)
     - onDismiss: STABLE (function type)
@@ -80,19 +83,19 @@ private fun dev.jdtech.jellyfin.player.xr.InboundTrackRow(label: kotlin.String, 
 
 @Composable
 private fun dev.jdtech.jellyfin.player.xr.MultitaskControllerOverlay(player: androidx.media3.common.Player, viewModel: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel, onBackClick: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
-    - player: RUNTIME (requires runtime check)
-    - viewModel: UNSTABLE (has mutable properties or unstable members)
+    - player: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - viewModel: UNSTABLE (cross-module type without @Stable/@Immutable)
     - onBackClick: STABLE (function type)
 
 @Composable
 internal fun dev.jdtech.jellyfin.player.xr.NextEpisodePanelContent(nextEpisode: dev.jdtech.jellyfin.player.core.domain.models.PlayerItem, onPlayNext: kotlin.Function0<kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
-    - nextEpisode: UNSTABLE (has mutable properties or unstable members)
+    - nextEpisode: UNSTABLE (cross-module type without @Stable/@Immutable)
     - onPlayNext: STABLE (function type)
     - onDismiss: STABLE (function type)
 
@@ -116,18 +119,28 @@ internal fun dev.jdtech.jellyfin.player.xr.PersonPhoto(imageUri: kotlin.String?,
     - sizeDp: STABLE (primitive type)
 
 @Composable
-public fun dev.jdtech.jellyfin.player.xr.ProgressSection(uiState: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel.UiState, player: androidx.media3.common.Player, currentPosition: kotlin.Long, duration: kotlin.Long, resetAutoHide: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+public fun dev.jdtech.jellyfin.player.xr.PlaybackStatsOverlay(snapshot: dev.jdtech.jellyfin.player.local.presentation.PlaybackStatsSnapshot, onClose: kotlin.Function0<kotlin.Unit>, modifier: androidx.compose.ui.Modifier): kotlin.Unit
+  skippable: true
   restartable: true
   params:
-    - uiState: UNSTABLE (has mutable properties or unstable members)
-    - player: RUNTIME (requires runtime check)
+    - snapshot: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - onClose: STABLE (function type)
+    - modifier: STABLE (marked @Stable or @Immutable)
+
+@Composable
+public fun dev.jdtech.jellyfin.player.xr.ProgressSection(uiState: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel.UiState, player: androidx.media3.common.Player, currentPosition: kotlin.Long, duration: kotlin.Long, resetAutoHide: kotlin.Function0<kotlin.Unit>, isLocked: kotlin.Boolean): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - uiState: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - player: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - currentPosition: STABLE (primitive type)
     - duration: STABLE (primitive type)
     - resetAutoHide: STABLE (function type)
+    - isLocked: STABLE (primitive type)
 
 @Composable
-internal fun dev.jdtech.jellyfin.player.xr.ProjectionDialogContent(currentProjection: kotlin.String, onProjectionSelected: kotlin.Function1<kotlin.String, kotlin.Unit>, onRecenter: kotlin.Function0<kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
+internal fun dev.jdtech.jellyfin.player.xr.ProjectionDialogContent(currentProjection: kotlin.String, onProjectionSelected: kotlin.Function1<kotlin.String, kotlin.Unit>, onRecenter: kotlin.Function0<kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>, wallPinned: kotlin.Boolean, wallPinStatus: kotlin.String?, onToggleWallPin: kotlin.Function0<kotlin.Unit>, curvedScreenEnabled: kotlin.Boolean, onToggleCurvedScreen: kotlin.Function0<kotlin.Unit>, currentCurvePreset: dev.jdtech.jellyfin.player.xr.XrScreenCurvePreset, onSelectCurvePreset: kotlin.Function1<dev.jdtech.jellyfin.player.xr.XrScreenCurvePreset, kotlin.Unit>?): kotlin.Unit
   skippable: true
   restartable: true
   params:
@@ -135,22 +148,32 @@ internal fun dev.jdtech.jellyfin.player.xr.ProjectionDialogContent(currentProjec
     - onProjectionSelected: STABLE (function type)
     - onRecenter: STABLE (function type)
     - onDismiss: STABLE (function type)
+    - wallPinned: STABLE (primitive type)
+    - wallPinStatus: STABLE (class with no mutable properties)
+    - onToggleWallPin: STABLE (function type)
+    - curvedScreenEnabled: STABLE (primitive type)
+    - onToggleCurvedScreen: STABLE (function type)
+    - currentCurvePreset: STABLE (class with no mutable properties)
+    - onSelectCurvePreset: STABLE (function type)
 
 @Composable
-internal fun dev.jdtech.jellyfin.player.xr.QualityDialogContent(currentMaxBitrate: kotlin.Long, onQualitySelected: kotlin.Function1<kotlin.Long, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
+internal fun dev.jdtech.jellyfin.player.xr.QualityDialogContent(currentMaxBitrate: kotlin.Long, transcodeReason: kotlin.String?, onQualitySelected: kotlin.Function1<kotlin.Long, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>, statsForNerdsEnabled: kotlin.Boolean, onToggleStatsForNerds: kotlin.Function0<kotlin.Unit>?): kotlin.Unit
   skippable: true
   restartable: true
   params:
     - currentMaxBitrate: STABLE (primitive type)
+    - transcodeReason: STABLE (class with no mutable properties)
     - onQualitySelected: STABLE (function type)
     - onDismiss: STABLE (function type)
+    - statsForNerdsEnabled: STABLE (primitive type)
+    - onToggleStatsForNerds: STABLE (function type)
 
 @Composable
 internal fun dev.jdtech.jellyfin.player.xr.SearchResultPoster(item: dev.jdtech.jellyfin.models.SpatialFinItem): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
-    - item: RUNTIME (requires runtime check)
+    - item: UNKNOWN (interface or non-final class; concrete implementation unknown)
 
 @Composable
 internal fun dev.jdtech.jellyfin.player.xr.SectionHeader(text: kotlin.String): kotlin.Unit
@@ -178,34 +201,66 @@ internal fun dev.jdtech.jellyfin.player.xr.SessionOrbiter(onCastClick: kotlin.Fu
     - modifier: STABLE (marked @Stable or @Immutable)
 
 @Composable
-public fun dev.jdtech.jellyfin.player.xr.SpatialPlayerScreen(viewModel: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel, session: androidx.xr.runtime.Session, initialStereoMode: kotlin.String, initialProjection: kotlin.String, itemId: java.util.UUID?, localMediaId: kotlin.Long?, networkVideoId: kotlin.String?, universalPluginId: kotlin.String?, universalItemId: kotlin.String?, universalVideoUrl: kotlin.String?, universalTitle: kotlin.String?, itemKind: kotlin.String, startFromBeginning: kotlin.Boolean, mediaSourceIndex: kotlin.Int?, maxBitrate: kotlin.Long?, openSyncPlayDialogOnStart: kotlin.Boolean, libassRenderer: dev.jdtech.jellyfin.player.xr.LibassRenderer?, onSearchQuery: kotlin.coroutines.SuspendFunction1<kotlin.String, kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinItem>>, onLaunchSearchResult: kotlin.Function1<dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>, telemetryStore: dev.jdtech.jellyfin.settings.voice.VoiceTelemetryStore, fcastController: dev.jdtech.jellyfin.fcast.sender.FCastCastingController, onBackClick: kotlin.Function0<kotlin.Unit>, splitAvVideoRole: kotlin.Boolean, onEndSplitAvFromMaster: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+internal fun dev.jdtech.jellyfin.player.xr.SpatialCastCardOverlay(model: dev.jdtech.jellyfin.player.xr.CastCardUiModel, onSelectPersonIndex: kotlin.Function1<kotlin.Int, kotlin.Unit>, onPlayItem: kotlin.Function1<dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>, modifier: androidx.compose.ui.Modifier): kotlin.Unit
+  skippable: true
   restartable: true
   params:
-    - viewModel: UNSTABLE (has mutable properties or unstable members)
-    - session: UNSTABLE (has mutable properties or unstable members)
+    - model: RUNTIME (requires runtime check)
+    - onSelectPersonIndex: STABLE (function type)
+    - onPlayItem: STABLE (function type)
+    - onDismiss: STABLE (function type)
+    - modifier: STABLE (marked @Stable or @Immutable)
+
+@Composable
+internal fun dev.jdtech.jellyfin.player.xr.SpatialPlayerRecoveryEffect(session: androidx.xr.runtime.Session, lifecycleOwner: androidx.lifecycle.LifecycleOwner, enabled: kotlin.Boolean, moveInProgress: kotlin.Boolean, onCancelMove: kotlin.Function0<kotlin.Unit>, onStabilizationTick: kotlin.Function1<androidx.xr.runtime.math.Pose, kotlin.Unit>): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - session: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - lifecycleOwner: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - enabled: STABLE (primitive type)
+    - moveInProgress: STABLE (primitive type)
+    - onCancelMove: STABLE (function type)
+    - onStabilizationTick: STABLE (function type)
+
+@Composable
+public fun dev.jdtech.jellyfin.player.xr.SpatialPlayerScreen(viewModel: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel, session: androidx.xr.runtime.Session, initialStereoMode: kotlin.String, initialProjection: kotlin.String, itemId: java.util.UUID?, localMediaId: kotlin.Long?, networkVideoId: kotlin.String?, universalPluginId: kotlin.String?, universalItemId: kotlin.String?, universalVideoUrl: kotlin.String?, universalTitle: kotlin.String?, mediaUri: android.net.Uri?, mediaTitle: kotlin.String?, itemKind: kotlin.String, startFromBeginning: kotlin.Boolean, mediaSourceIndex: kotlin.Int?, maxBitrate: kotlin.Long?, audioStreamIndex: kotlin.Int?, subtitleStreamIndex: kotlin.Int?, subtitlesDisabled: kotlin.Boolean, openSyncPlayDialogOnStart: kotlin.Boolean, libassRenderer: dev.jdtech.jellyfin.player.core.subtitles.LibassRenderer?, onSearchQuery: kotlin.coroutines.SuspendFunction1<kotlin.String, kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinItem>>, onLaunchSearchResult: kotlin.Function1<dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>, telemetryStore: dev.jdtech.jellyfin.settings.voice.VoiceTelemetryStore, fcastController: dev.jdtech.jellyfin.fcast.sender.FCastCastingController, onBackClick: kotlin.Function0<kotlin.Unit>, splitAvVideoRole: kotlin.Boolean, splitAvHoldAtStart: kotlin.Boolean, onEndSplitAvFromMaster: kotlin.Function0<kotlin.Unit>, spatialAudioController: dev.jdtech.jellyfin.player.xr.XrSpatialAudioController?, ephemeralDekReady: kotlin.Boolean, isAuthenticated: kotlin.Boolean): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - viewModel: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - session: UNSTABLE (cross-module type without @Stable/@Immutable)
     - initialStereoMode: STABLE (String is immutable)
     - initialProjection: STABLE (String is immutable)
-    - itemId: UNSTABLE (has mutable properties or unstable members)
+    - itemId: UNSTABLE (Java class; stability cannot be inferred)
     - localMediaId: STABLE (class with no mutable properties)
     - networkVideoId: STABLE (class with no mutable properties)
     - universalPluginId: STABLE (class with no mutable properties)
     - universalItemId: STABLE (class with no mutable properties)
     - universalVideoUrl: STABLE (class with no mutable properties)
     - universalTitle: STABLE (class with no mutable properties)
+    - mediaUri: UNSTABLE (Java class; stability cannot be inferred)
+    - mediaTitle: STABLE (class with no mutable properties)
     - itemKind: STABLE (String is immutable)
     - startFromBeginning: STABLE (primitive type)
     - mediaSourceIndex: STABLE (class with no mutable properties)
     - maxBitrate: STABLE (class with no mutable properties)
+    - audioStreamIndex: STABLE (class with no mutable properties)
+    - subtitleStreamIndex: STABLE (class with no mutable properties)
+    - subtitlesDisabled: STABLE (primitive type)
     - openSyncPlayDialogOnStart: STABLE (primitive type)
-    - libassRenderer: UNSTABLE (has mutable properties or unstable members)
-    - onSearchQuery: STABLE (function type)
+    - libassRenderer: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - onSearchQuery: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - onLaunchSearchResult: STABLE (function type)
     - telemetryStore: STABLE (class with no mutable properties)
-    - fcastController: STABLE (class with no mutable properties)
+    - fcastController: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - onBackClick: STABLE (function type)
     - splitAvVideoRole: STABLE (primitive type)
+    - splitAvHoldAtStart: STABLE (primitive type)
     - onEndSplitAvFromMaster: STABLE (function type)
+    - spatialAudioController: UNSTABLE (has mutable properties or unstable members)
+    - ephemeralDekReady: STABLE (primitive type)
+    - isAuthenticated: STABLE (primitive type)
 
 @Composable
 internal fun dev.jdtech.jellyfin.player.xr.SpeedDialogContent(currentSpeed: kotlin.Float, onSpeedSelected: kotlin.Function1<kotlin.Float, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
@@ -217,7 +272,7 @@ internal fun dev.jdtech.jellyfin.player.xr.SpeedDialogContent(currentSpeed: kotl
     - onDismiss: STABLE (function type)
 
 @Composable
-internal fun dev.jdtech.jellyfin.player.xr.StageControlsOrbiter(isLocked: kotlin.Boolean, sizeLabel: kotlin.String, smallerEnabled: kotlin.Boolean, biggerEnabled: kotlin.Boolean, onSmaller: kotlin.Function0<kotlin.Unit>, onResetSize: kotlin.Function0<kotlin.Unit>, onBigger: kotlin.Function0<kotlin.Unit>, passthroughEnabled: kotlin.Boolean, onPassthroughToggle: kotlin.Function0<kotlin.Unit>?, onLockToggle: kotlin.Function0<kotlin.Unit>?, modifier: androidx.compose.ui.Modifier): kotlin.Unit
+internal fun dev.jdtech.jellyfin.player.xr.StageControlsOrbiter(isLocked: kotlin.Boolean, sizeLabel: kotlin.String, smallerEnabled: kotlin.Boolean, biggerEnabled: kotlin.Boolean, onSmaller: kotlin.Function0<kotlin.Unit>, onResetSize: kotlin.Function0<kotlin.Unit>, onBigger: kotlin.Function0<kotlin.Unit>, onRecenter: kotlin.Function0<kotlin.Unit>?, passthroughEnabled: kotlin.Boolean, passthroughOpacity: kotlin.Float, onPassthroughToggle: kotlin.Function0<kotlin.Unit>?, curvedScreenEnabled: kotlin.Boolean, curvePreset: dev.jdtech.jellyfin.player.xr.XrScreenCurvePreset, onCurvedScreenToggle: kotlin.Function0<kotlin.Unit>?, onLockToggle: kotlin.Function0<kotlin.Unit>?, modifier: androidx.compose.ui.Modifier): kotlin.Unit
   skippable: true
   restartable: true
   params:
@@ -228,25 +283,59 @@ internal fun dev.jdtech.jellyfin.player.xr.StageControlsOrbiter(isLocked: kotlin
     - onSmaller: STABLE (function type)
     - onResetSize: STABLE (function type)
     - onBigger: STABLE (function type)
+    - onRecenter: STABLE (function type)
     - passthroughEnabled: STABLE (primitive type)
+    - passthroughOpacity: STABLE (primitive type)
     - onPassthroughToggle: STABLE (function type)
+    - curvedScreenEnabled: STABLE (primitive type)
+    - curvePreset: STABLE (class with no mutable properties)
+    - onCurvedScreenToggle: STABLE (function type)
     - onLockToggle: STABLE (function type)
     - modifier: STABLE (marked @Stable or @Immutable)
 
 @Composable
-internal fun dev.jdtech.jellyfin.player.xr.SubtitleSearchDialogContent(viewModel: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+private fun dev.jdtech.jellyfin.player.xr.StatsRow(label: kotlin.String, value: kotlin.String): kotlin.Unit
+  skippable: true
   restartable: true
   params:
-    - viewModel: UNSTABLE (has mutable properties or unstable members)
+    - label: STABLE (String is immutable)
+    - value: STABLE (String is immutable)
+
+@Composable
+internal fun dev.jdtech.jellyfin.player.xr.SubtitleSearchDialogContent(viewModel: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - viewModel: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - onDismiss: STABLE (function type)
+
+@Composable
+public fun dev.jdtech.jellyfin.player.xr.SyncOffsetDialogContent(subtitleOffsetMs: kotlin.Long, onAdjustSubtitleOffsetMs: kotlin.Function1<kotlin.Long, kotlin.Unit>, onResetSubtitleOffset: kotlin.Function0<kotlin.Unit>, audioOffsetMs: kotlin.Long, onAdjustAudioOffsetMs: kotlin.Function1<kotlin.Long, kotlin.Unit>, onResetAudioOffset: kotlin.Function0<kotlin.Unit>, isPositiveAudioDelayBypassedByPassthrough: kotlin.Boolean, showPassthroughControls: kotlin.Boolean, passthroughOpacity: kotlin.Float, onPassthroughOpacityChange: kotlin.Function1<kotlin.Float, kotlin.Unit>, theaterSnapshot: dev.jdtech.jellyfin.player.core.splitav.TheaterSessionSnapshot?, onEmitTheaterEvent: kotlin.Function1<dev.jdtech.jellyfin.player.core.splitav.TheaterClientEvent, kotlin.Unit>, onTriggerAutoSync: kotlin.Function0<kotlin.Unit>?, autoSyncDisabledReason: kotlin.String?, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - subtitleOffsetMs: STABLE (primitive type)
+    - onAdjustSubtitleOffsetMs: STABLE (function type)
+    - onResetSubtitleOffset: STABLE (function type)
+    - audioOffsetMs: STABLE (primitive type)
+    - onAdjustAudioOffsetMs: STABLE (function type)
+    - onResetAudioOffset: STABLE (function type)
+    - isPositiveAudioDelayBypassedByPassthrough: STABLE (primitive type)
+    - showPassthroughControls: STABLE (primitive type)
+    - passthroughOpacity: STABLE (primitive type)
+    - onPassthroughOpacityChange: STABLE (function type)
+    - theaterSnapshot: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - onEmitTheaterEvent: STABLE (function type)
+    - onTriggerAutoSync: STABLE (function type)
+    - autoSyncDisabledReason: STABLE (class with no mutable properties)
     - onDismiss: STABLE (function type)
 
 @Composable
 internal fun dev.jdtech.jellyfin.player.xr.SyncPlayDialogContent(state: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel.SyncPlayUiState, onRefresh: kotlin.Function0<kotlin.Unit>, onCreateGroup: kotlin.Function0<kotlin.Unit>, onJoinGroup: kotlin.Function1<java.util.UUID, kotlin.Unit>, onLeaveGroup: kotlin.Function0<kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
-    - state: UNSTABLE (has mutable properties or unstable members)
+    - state: UNSTABLE (cross-module type without @Stable/@Immutable)
     - onRefresh: STABLE (function type)
     - onCreateGroup: STABLE (function type)
     - onJoinGroup: STABLE (function type)
@@ -254,7 +343,7 @@ internal fun dev.jdtech.jellyfin.player.xr.SyncPlayDialogContent(state: dev.jdte
     - onDismiss: STABLE (function type)
 
 @Composable
-internal fun dev.jdtech.jellyfin.player.xr.TrackOptionsOrbiter(onSubtitleClick: kotlin.Function0<kotlin.Unit>, onAudioClick: kotlin.Function0<kotlin.Unit>, onQualityClick: kotlin.Function0<kotlin.Unit>, onSpeedClick: kotlin.Function0<kotlin.Unit>?, onProjectionClick: kotlin.Function0<kotlin.Unit>?, modifier: androidx.compose.ui.Modifier): kotlin.Unit
+internal fun dev.jdtech.jellyfin.player.xr.TrackOptionsOrbiter(onSubtitleClick: kotlin.Function0<kotlin.Unit>, onAudioClick: kotlin.Function0<kotlin.Unit>, onQualityClick: kotlin.Function0<kotlin.Unit>, onSpeedClick: kotlin.Function0<kotlin.Unit>?, onProjectionClick: kotlin.Function0<kotlin.Unit>?, onSyncClick: kotlin.Function0<kotlin.Unit>?, syncActive: kotlin.Boolean, modifier: androidx.compose.ui.Modifier): kotlin.Unit
   skippable: true
   restartable: true
   params:
@@ -263,27 +352,32 @@ internal fun dev.jdtech.jellyfin.player.xr.TrackOptionsOrbiter(onSubtitleClick: 
     - onQualityClick: STABLE (function type)
     - onSpeedClick: STABLE (function type)
     - onProjectionClick: STABLE (function type)
+    - onSyncClick: STABLE (function type)
+    - syncActive: STABLE (primitive type)
     - modifier: STABLE (marked @Stable or @Immutable)
 
 @Composable
-private fun dev.jdtech.jellyfin.player.xr.TrackSelectionDialogContent(title: kotlin.String, player: androidx.media3.common.Player, trackType: @[TrackType] kotlin.Int, onTrackSelected: kotlin.Function1<kotlin.Int, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>, onSearchSubtitles: kotlin.Function0<kotlin.Unit>?): kotlin.Unit
-  skippable: false
+private fun dev.jdtech.jellyfin.player.xr.TrackSelectionDialogContent(title: kotlin.String, player: androidx.media3.common.Player, trackType: @[TrackType] kotlin.Int, onTrackSelected: kotlin.Function1<kotlin.Int, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>, onSearchSubtitles: kotlin.Function0<kotlin.Unit>?, mediaStreams: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinMediaStream>, activeAudioStreamIndex: kotlin.Int?, onAudioStreamSelected: kotlin.Function1<kotlin.Int, kotlin.Unit>?): kotlin.Unit
+  skippable: true
   restartable: true
   params:
     - title: STABLE (String is immutable)
-    - player: RUNTIME (requires runtime check)
+    - player: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - trackType: STABLE (primitive type)
     - onTrackSelected: STABLE (function type)
     - onDismiss: STABLE (function type)
     - onSearchSubtitles: STABLE (function type)
+    - mediaStreams: RUNTIME (requires runtime check)
+    - activeAudioStreamIndex: STABLE (class with no mutable properties)
+    - onAudioStreamSelected: STABLE (function type)
 
 @Composable
-internal fun dev.jdtech.jellyfin.player.xr.TrackSelectionDialogContent(title: kotlin.String, player: androidx.media3.common.Player, trackType: @[TrackType] kotlin.Int, onTrackSelected: kotlin.Function1<kotlin.Int, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>, onSearchSubtitles: kotlin.Function0<kotlin.Unit>?, visualSubtitlesEnabled: kotlin.Boolean, extraTrackNames: kotlin.collections.List<kotlin.String>, extraSelectedIndex: kotlin.Int, onExtraTrackSelected: kotlin.Function1<kotlin.Int, kotlin.Unit>): kotlin.Unit
-  skippable: false
+internal fun dev.jdtech.jellyfin.player.xr.TrackSelectionDialogContent(title: kotlin.String, player: androidx.media3.common.Player, trackType: @[TrackType] kotlin.Int, onTrackSelected: kotlin.Function1<kotlin.Int, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>, onSearchSubtitles: kotlin.Function0<kotlin.Unit>?, visualSubtitlesEnabled: kotlin.Boolean, extraTrackNames: kotlin.collections.List<kotlin.String>, extraSelectedIndex: kotlin.Int, onExtraTrackSelected: kotlin.Function1<kotlin.Int, kotlin.Unit>, mediaStreams: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinMediaStream>, activeAudioStreamIndex: kotlin.Int?, onAudioStreamSelected: kotlin.Function1<kotlin.Int, kotlin.Unit>?, forceServerSideAudio: kotlin.Boolean, showStereoDepthControl: kotlin.Boolean, stereoDepthStep: kotlin.Int, onStereoDepthStepChange: kotlin.Function1<kotlin.Int, kotlin.Unit>?, showVrSubtitleControls: kotlin.Boolean, vrFollowMode: dev.jdtech.jellyfin.player.xr.VrSubtitleFollowMode, onVrFollowModeChange: kotlin.Function1<dev.jdtech.jellyfin.player.xr.VrSubtitleFollowMode, kotlin.Unit>?, onVrRecenterSubtitles: kotlin.Function0<kotlin.Unit>?): kotlin.Unit
+  skippable: true
   restartable: true
   params:
     - title: STABLE (String is immutable)
-    - player: RUNTIME (requires runtime check)
+    - player: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - trackType: STABLE (primitive type)
     - onTrackSelected: STABLE (function type)
     - onDismiss: STABLE (function type)
@@ -292,10 +386,21 @@ internal fun dev.jdtech.jellyfin.player.xr.TrackSelectionDialogContent(title: ko
     - extraTrackNames: RUNTIME (requires runtime check)
     - extraSelectedIndex: STABLE (primitive type)
     - onExtraTrackSelected: STABLE (function type)
+    - mediaStreams: RUNTIME (requires runtime check)
+    - activeAudioStreamIndex: STABLE (class with no mutable properties)
+    - onAudioStreamSelected: STABLE (function type)
+    - forceServerSideAudio: STABLE (primitive type)
+    - showStereoDepthControl: STABLE (primitive type)
+    - stereoDepthStep: STABLE (primitive type)
+    - onStereoDepthStepChange: STABLE (function type)
+    - showVrSubtitleControls: STABLE (primitive type)
+    - vrFollowMode: STABLE (class with no mutable properties)
+    - onVrFollowModeChange: STABLE (function type)
+    - onVrRecenterSubtitles: STABLE (function type)
 
 @Composable
 internal fun dev.jdtech.jellyfin.player.xr.VoiceSearchDialogContent(query: kotlin.String, loading: kotlin.Boolean, error: kotlin.String?, results: kotlin.collections.List<dev.jdtech.jellyfin.models.SpatialFinItem>, currentItemTitle: kotlin.String, onWatchTrailer: kotlin.Function1<dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>, onMoreLikeThis: kotlin.Function1<dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>, onToggleFavorite: kotlin.Function1<dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>, onPlayResult: kotlin.Function1<dev.jdtech.jellyfin.models.SpatialFinItem, kotlin.Unit>, onDismiss: kotlin.Function0<kotlin.Unit>): kotlin.Unit
-  skippable: false
+  skippable: true
   restartable: true
   params:
     - query: STABLE (String is immutable)
@@ -310,24 +415,22 @@ internal fun dev.jdtech.jellyfin.player.xr.VoiceSearchDialogContent(query: kotli
     - onDismiss: STABLE (function type)
 
 @Composable
-internal fun dev.jdtech.jellyfin.player.xr.XrFCastInboundPlayerScreen(session: androidx.xr.runtime.Session, player: androidx.media3.exoplayer.ExoPlayer, requestState: kotlinx.coroutines.flow.StateFlow<dev.jdtech.jellyfin.fcast.receiver.ExternalStreamRequest?>, cuesState: kotlinx.coroutines.flow.StateFlow<kotlin.collections.List<androidx.media3.common.text.Cue>>, libassBitmapState: kotlinx.coroutines.flow.StateFlow<android.graphics.Bitmap?>, libassFrameVersionState: kotlinx.coroutines.flow.StateFlow<kotlin.Int>, libassEnabled: kotlin.Boolean, preferences: dev.jdtech.jellyfin.settings.domain.AppPreferences, onSurfaceAttached: kotlin.Function0<kotlin.Unit>, onExit: kotlin.Function0<kotlin.Unit>, onSubtitleResize: kotlin.Function4<kotlin.Int, kotlin.Int, kotlin.Int, kotlin.Int, kotlin.Unit>): kotlin.Unit
-  skippable: false
+internal fun dev.jdtech.jellyfin.player.xr.XrFCastInboundPlayerScreen(session: androidx.xr.runtime.Session, player: androidx.media3.exoplayer.ExoPlayer, requestState: kotlinx.coroutines.flow.StateFlow<dev.jdtech.jellyfin.fcast.receiver.ExternalStreamRequest?>, libassRenderer: dev.jdtech.jellyfin.player.core.subtitles.LibassRenderer?, preferences: dev.jdtech.jellyfin.settings.domain.AppPreferences, onSurfaceAttached: kotlin.Function0<kotlin.Unit>, onExit: kotlin.Function0<kotlin.Unit>, spatialAudioController: dev.jdtech.jellyfin.player.xr.XrSpatialAudioController?, syncController: dev.jdtech.jellyfin.player.core.sync.AudioSubtitleSyncController?): kotlin.Unit
+  skippable: true
   restartable: true
   params:
-    - session: UNSTABLE (has mutable properties or unstable members)
-    - player: RUNTIME (requires runtime check)
-    - requestState: RUNTIME (requires runtime check)
-    - cuesState: RUNTIME (requires runtime check)
-    - libassBitmapState: RUNTIME (requires runtime check)
-    - libassFrameVersionState: RUNTIME (requires runtime check)
-    - libassEnabled: STABLE (primitive type)
-    - preferences: STABLE (class with no mutable properties)
+    - session: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - player: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - requestState: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - libassRenderer: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - preferences: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - onSurfaceAttached: STABLE (function type)
     - onExit: STABLE (function type)
-    - onSubtitleResize: STABLE (function type)
+    - spatialAudioController: UNSTABLE (has mutable properties or unstable members)
+    - syncController: UNSTABLE (cross-module type without @Stable/@Immutable)
 
 @Composable
-internal fun dev.jdtech.jellyfin.player.xr.XrGlassSheet(title: kotlin.String, onDismiss: kotlin.Function0<kotlin.Unit>, modifier: androidx.compose.ui.Modifier, subtitle: kotlin.String?, width: androidx.compose.ui.unit.Dp, content: @[Composable] androidx.compose.runtime.internal.ComposableFunction0<kotlin.Unit>): kotlin.Unit
+internal fun dev.jdtech.jellyfin.player.xr.XrGlassSheet(title: kotlin.String, onDismiss: kotlin.Function0<kotlin.Unit>, modifier: androidx.compose.ui.Modifier, subtitle: kotlin.String?, width: androidx.compose.ui.unit.Dp, responsive: kotlin.Boolean, content: @[Composable] androidx.compose.runtime.internal.ComposableFunction0<kotlin.Unit>): kotlin.Unit
   skippable: true
   restartable: true
   params:
@@ -336,6 +439,7 @@ internal fun dev.jdtech.jellyfin.player.xr.XrGlassSheet(title: kotlin.String, on
     - modifier: STABLE (marked @Stable or @Immutable)
     - subtitle: STABLE (class with no mutable properties)
     - width: STABLE (marked @Stable or @Immutable)
+    - responsive: STABLE (primitive type)
     - content: STABLE (composable function type)
 
 @Composable
@@ -351,29 +455,85 @@ internal fun dev.jdtech.jellyfin.player.xr.XrOptionRow(title: kotlin.String, onC
     - selected: STABLE (primitive type)
 
 @Composable
-internal fun dev.jdtech.jellyfin.player.xr.rememberLibassRenderer(player: androidx.media3.common.Player, currentStereoMode: kotlin.String, libassUsagePref: kotlin.String, libassRenderer: dev.jdtech.jellyfin.player.xr.LibassRenderer?, onCueRecorded: kotlin.Function2<@[ParameterName(name = \): dev.jdtech.jellyfin.player.xr.LibassRendererState
-  skippable: false
+internal fun dev.jdtech.jellyfin.player.xr.XrSubtitleFallbackPanel(metrics: dev.jdtech.jellyfin.player.xr.FallbackSubtitlePanelMetrics, libass: dev.jdtech.jellyfin.player.xr.LibassRendererState, xrSubtitleSize: kotlin.Int, captionStyle: androidx.media3.ui.CaptionStyleCompat): kotlin.Unit
+  skippable: true
   restartable: true
   params:
-    - player: RUNTIME (requires runtime check)
+    - metrics: STABLE (class with no mutable properties)
+    - libass: STABLE (marked @Stable or @Immutable)
+    - xrSubtitleSize: STABLE (primitive type)
+    - captionStyle: UNSTABLE (Java class; stability cannot be inferred)
+
+@Composable
+internal fun dev.jdtech.jellyfin.player.xr.XrSubtitleSurfaceHostEffects(session: androidx.xr.runtime.Session, controller: dev.jdtech.jellyfin.player.xr.XrSubtitleSurfaceController, libassRenderer: dev.jdtech.jellyfin.player.core.subtitles.LibassRenderer?, libass: dev.jdtech.jellyfin.player.xr.LibassRendererState, videoSize: androidx.media3.common.VideoSize, currentStereoMode: kotlin.String, videoWidth: kotlin.Float, videoHeight: kotlin.Float, videoPoseProvider: kotlin.Function0<androidx.xr.runtime.math.Pose>, videoScaleProvider: kotlin.Function0<kotlin.Float>, activeParentProvider: kotlin.Function0<androidx.xr.scenecore.Entity?>, immersiveOverlayPoseProvider: kotlin.Function0<androidx.xr.runtime.math.Pose?>, curvedScreenEnabled: kotlin.Boolean, wallPinActive: kotlin.Boolean, curveRadiusMeters: kotlin.Float, immersiveProjection: kotlin.Boolean, visualSubtitlesEnabled: kotlin.Boolean, xrSubtitleSize: kotlin.Int, captionStyle: androidx.media3.ui.CaptionStyleCompat, stereoDepthPlacement: dev.jdtech.jellyfin.player.xr.StereoDepthPlacement?, previewCueRequestToken: kotlin.Int, isVr180: kotlin.Boolean, vrFollowMode: dev.jdtech.jellyfin.player.xr.VrSubtitleFollowMode, vrRecenterToken: kotlin.Int): kotlin.Unit
+  skippable: true
+  restartable: true
+  params:
+    - session: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - controller: STABLE (marked @Stable or @Immutable)
+    - libassRenderer: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - libass: STABLE (marked @Stable or @Immutable)
+    - videoSize: UNSTABLE (Java class; stability cannot be inferred)
+    - currentStereoMode: STABLE (String is immutable)
+    - videoWidth: STABLE (primitive type)
+    - videoHeight: STABLE (primitive type)
+    - videoPoseProvider: STABLE (function type)
+    - videoScaleProvider: STABLE (function type)
+    - activeParentProvider: STABLE (function type)
+    - immersiveOverlayPoseProvider: STABLE (function type)
+    - curvedScreenEnabled: STABLE (primitive type)
+    - wallPinActive: STABLE (primitive type)
+    - curveRadiusMeters: STABLE (primitive type)
+    - immersiveProjection: STABLE (primitive type)
+    - visualSubtitlesEnabled: STABLE (primitive type)
+    - xrSubtitleSize: STABLE (primitive type)
+    - captionStyle: UNSTABLE (Java class; stability cannot be inferred)
+    - stereoDepthPlacement: STABLE (class with no mutable properties)
+    - previewCueRequestToken: STABLE (primitive type)
+    - isVr180: STABLE (primitive type)
+    - vrFollowMode: STABLE (class with no mutable properties)
+    - vrRecenterToken: STABLE (primitive type)
+
+@Composable
+internal fun dev.jdtech.jellyfin.player.xr.rememberLibassRenderer(player: androidx.media3.common.Player, currentStereoMode: kotlin.String, libassUsagePref: kotlin.String, libassRenderer: dev.jdtech.jellyfin.player.core.subtitles.LibassRenderer?, subtitleOffsetMs: kotlin.Long, visualSubtitlesEnabled: kotlin.Boolean, surfaceOutputActive: kotlin.Boolean, reportToMcp: kotlin.Boolean, onCueRecorded: kotlin.Function2<@[ParameterName(name = \): dev.jdtech.jellyfin.player.xr.LibassRendererState
+  skippable: false
+  restartable: false
+  params:
+    - player: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - currentStereoMode: STABLE (String is immutable)
     - libassUsagePref: STABLE (String is immutable)
-    - libassRenderer: UNSTABLE (has mutable properties or unstable members)
+    - libassRenderer: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - subtitleOffsetMs: STABLE (primitive type)
+    - visualSubtitlesEnabled: STABLE (primitive type)
+    - surfaceOutputActive: STABLE (primitive type)
+    - reportToMcp: STABLE (primitive type)
     - onCueRecorded: STABLE (function type)
+
+@Composable
+public fun dev.jdtech.jellyfin.player.xr.rememberPlaybackStatsSnapshot(enabled: kotlin.Boolean, player: androidx.media3.common.Player, viewModel: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel, displayRefreshRateHz: kotlin.Float, audioModeSummaryOverride: kotlin.String?, subtitleEngineSummaryOverride: kotlin.String?): dev.jdtech.jellyfin.player.local.presentation.PlaybackStatsSnapshot?
+  skippable: false
+  restartable: false
+  params:
+    - enabled: STABLE (primitive type)
+    - player: UNKNOWN (interface or non-final class; concrete implementation unknown)
+    - viewModel: UNSTABLE (cross-module type without @Stable/@Immutable)
+    - displayRefreshRateHz: STABLE (primitive type)
+    - audioModeSummaryOverride: STABLE (class with no mutable properties)
+    - subtitleEngineSummaryOverride: STABLE (class with no mutable properties)
 
 @Composable
 internal fun dev.jdtech.jellyfin.player.xr.rememberPlayerSubtitleContext(viewModel: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel): dev.jdtech.jellyfin.player.xr.PlayerSubtitleContext
   skippable: false
-  restartable: true
+  restartable: false
   params:
-    - viewModel: UNSTABLE (has mutable properties or unstable members)
+    - viewModel: UNSTABLE (cross-module type without @Stable/@Immutable)
 
 @Composable
 internal fun dev.jdtech.jellyfin.player.xr.rememberPlayerVoiceCoordinator(player: androidx.media3.common.Player, voiceService: dev.jdtech.jellyfin.player.xr.voice.SpatialVoiceService, tts: dev.jdtech.jellyfin.player.xr.voice.SpatialVoiceSynthesizer, followUpListenWindowMs: kotlin.Long, splitAvVideoRole: kotlin.Boolean): dev.jdtech.jellyfin.player.xr.PlayerVoiceCoordinator
   skippable: false
-  restartable: true
+  restartable: false
   params:
-    - player: RUNTIME (requires runtime check)
+    - player: UNKNOWN (interface or non-final class; concrete implementation unknown)
     - voiceService: UNSTABLE (has mutable properties or unstable members)
     - tts: UNSTABLE (has mutable properties or unstable members)
     - followUpListenWindowMs: STABLE (primitive type)
@@ -382,9 +542,9 @@ internal fun dev.jdtech.jellyfin.player.xr.rememberPlayerVoiceCoordinator(player
 @Composable
 internal fun dev.jdtech.jellyfin.player.xr.rememberPlayerVoiceServices(viewModel: dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel): dev.jdtech.jellyfin.player.xr.PlayerVoiceServices
   skippable: false
-  restartable: true
+  restartable: false
   params:
-    - viewModel: UNSTABLE (has mutable properties or unstable members)
+    - viewModel: UNSTABLE (cross-module type without @Stable/@Immutable)
 
 @Composable
 public fun dev.jdtech.jellyfin.player.xr.voice.AssistantSpeechTransitionEffect(isTtsSpeaking: kotlin.Boolean, pendingStart: kotlin.Boolean, started: kotlin.Boolean, followUpPending: kotlin.Boolean, followUpDeadlineMs: kotlin.Long, spokenReplyGraceMs: kotlin.Long, onTtsStarted: kotlin.Function0<kotlin.Unit>, onTtsSkipped: kotlin.Function0<kotlin.Unit>, onTtsFinished: kotlin.Function0<kotlin.Unit>, onArmFollowUpWindow: kotlin.Function1<@[ParameterName(name = \): kotlin.Unit

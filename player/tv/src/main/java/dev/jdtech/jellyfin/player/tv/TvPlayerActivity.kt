@@ -126,9 +126,15 @@ import dev.jdtech.jellyfin.models.SpatialFinItem
 import dev.jdtech.jellyfin.models.SpatialFinMovie
 import dev.jdtech.jellyfin.models.SpatialFinSegmentType
 import dev.jdtech.jellyfin.models.SpatialFinSource
-import dev.jdtech.jellyfin.player.beam.LibassRenderer
-import dev.jdtech.jellyfin.player.beam.LibassSubtitleHelper
-import dev.jdtech.jellyfin.player.beam.LibassTextRenderer
+import dev.jdtech.jellyfin.player.core.subtitles.AssFontCoordinator
+import dev.jdtech.jellyfin.player.core.subtitles.AssFontDiskCache
+import dev.jdtech.jellyfin.player.core.subtitles.LibassRenderer
+import dev.jdtech.jellyfin.player.core.subtitles.LibassSubtitleHelper
+import dev.jdtech.jellyfin.player.core.subtitles.MatroskaAttachmentExtractor
+import dev.jdtech.jellyfin.player.core.subtitles.SubtitleRendererFactory
+import dev.jdtech.jellyfin.player.core.subtitles.SubtitleStyleConfig
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import dev.jdtech.jellyfin.player.xr.ProgressSection
 import dev.jdtech.jellyfin.player.core.domain.models.PlayerChapter
 import dev.jdtech.jellyfin.player.core.domain.models.PlayerItem
@@ -147,10 +153,12 @@ import dev.jdtech.jellyfin.settings.presentation.enums.QualityOption
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
 import timber.log.Timber
 import java.util.ArrayList
 import java.util.UUID
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @AndroidEntryPoint
 class TvPlayerActivity : AppCompatActivity() {
     @javax.inject.Inject lateinit var serverDatabase: dev.jdtech.jellyfin.database.ServerDatabaseDao
@@ -319,6 +327,9 @@ class TvPlayerActivity : AppCompatActivity() {
     private val viewModel: PlayerViewModel by viewModels()
     private var mediaSession: MediaSession? = null
     private var libassRenderer: LibassRenderer? = null
+    private var fontCoordinator: AssFontCoordinator? = null
+    private var localMkvFontExtractor: MatroskaAttachmentExtractor? = null
+    private var fontObserversJob: Job? = null
     private var splitAvAdapter: PlayerSplitAvAdapter? = null
     private var displayManager: DisplayManager? = null
     private var displayListener: DisplayManager.DisplayListener? = null
@@ -624,10 +635,15 @@ class TvPlayerActivity : AppCompatActivity() {
         viewModel.player.playWhenReady = false
         mediaSession?.release()
         mediaSession = null
+        fontCoordinator?.clearSensitiveMemory()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        fontObserversJob?.cancel()
+        fontObserversJob = null
+        fontCoordinator?.clearSensitiveMemory()
+        fontCoordinator = null
         displayListener?.let { displayManager?.unregisterDisplayListener(it) }
         displayListener = null
         displayManager = null
@@ -651,14 +667,34 @@ class TvPlayerActivity : AppCompatActivity() {
             .coerceAtLeast(18)
         val subtitleTextColor = viewModel.appPreferences.getValue(viewModel.appPreferences.subtitleTextColor)
         val subtitleBackgroundColor = viewModel.appPreferences.getValue(viewModel.appPreferences.subtitleBackgroundColor)
+        fontObserversJob?.cancel()
+        fontObserversJob = null
+        fontCoordinator?.clearSensitiveMemory()
+        fontCoordinator = null
+        libassRenderer?.destroy()
+        libassRenderer = null
         libassRenderer =
             runCatching {
-                if (LibassRenderer.isAvailable()) {
+                if (SubtitleRendererFactory.isLibassEnabled(libassUsagePref)) {
                     LibassRenderer(1920, 1080).apply { init() }
                 } else {
                     null
                 }
+            }.onFailure {
+                Timber.e(it, "Failed to initialize TV libass renderer")
             }.getOrNull()
+        val activeLibass = libassRenderer != null
+        fontCoordinator = libassRenderer?.let { renderer ->
+            AssFontCoordinator(
+                scope = lifecycleScope,
+                libassRenderer = renderer,
+                diskCache = AssFontDiskCache(
+                    cacheDir = cacheDir,
+                    maxBytes = AssFontDiskCache.DEFAULT_MAX_BYTES_TV,
+                ),
+            )
+        }
+        startFontObservers()
 
         val renderersFactory =
             object : DefaultRenderersFactory(this) {
@@ -694,29 +730,26 @@ class TvPlayerActivity : AppCompatActivity() {
                     extensionRendererMode: Int,
                     out: ArrayList<Renderer>,
                 ) {
-                    libassRenderer?.let { renderer ->
-                        out.add(
-                            LibassTextRenderer(
-                                libassRenderer = renderer,
-                                onTrackInitialized = {},
-                                usagePref = libassUsagePref,
-                                srtFontSize = subtitleTextSize.coerceIn(18, 72),
-                                subtitleTextColor = subtitleTextColor,
-                                subtitleBackgroundColor = subtitleBackgroundColor,
-                            )
-                        )
-                    }
                     super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
-                    out.filterIsInstance<androidx.media3.exoplayer.text.TextRenderer>().forEach {
-                        it.experimentalSetLegacyDecodingEnabled(true)
-                        val index = out.indexOf(it)
-                        if (index != -1) {
-                            out[index] = dev.jdtech.jellyfin.player.core.FallbackTextRenderer(
-                                delegate = it,
-                                subtitleOffsetMsProvider = viewModel.syncController::currentSubtitleOffsetMs,
-                            )
-                        }
-                    }
+                    SubtitleRendererFactory.wrapAndInstallTextRenderers(
+                        out = out,
+                        libassRenderer = libassRenderer,
+                        usagePref = libassUsagePref,
+                        styleConfig = SubtitleStyleConfig(
+                            srtFontSize = subtitleTextSize.coerceIn(18, 72),
+                            textColor = subtitleTextColor,
+                            backgroundColor = subtitleBackgroundColor,
+                        ),
+                        subtitleOffsetMsProvider = viewModel.syncController::currentSubtitleOffsetMs,
+                        onTrackLocaleChanged = { family, lang ->
+                            fontCoordinator?.setActiveTrackLocale(family, lang)
+                        },
+                        activeMediaIdProvider = {
+                            viewModel.currentPlayerItemFlow.value?.itemId?.toString()
+                                ?: viewModel.uiState.value.currentItemId
+                        },
+                        onSubtitleText = viewModel::recordAssistantSubtitleLine,
+                    )
                 }
             }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
                 .setEnableDecoderFallback(true)
@@ -735,10 +768,11 @@ class TvPlayerActivity : AppCompatActivity() {
                 database = serverDatabase,
                 usbObjectReader = usbObjectReader,
             )
+        localMkvFontExtractor = MatroskaAttachmentExtractor(encryptedDataSourceFactory)
         val mediaSourceFactory =
             dev.jdtech.jellyfin.player.core.extractor.mkv.SideloadedSubtitleMediaSourceFactory(
                 dataSourceFactory = encryptedDataSourceFactory,
-                parseSubtitlesDuringExtraction = true,
+                parseSubtitlesDuringExtraction = !activeLibass,
                 stripEmbeddedSubtitlesWhenSideloaded = false,
             )
 
@@ -799,6 +833,42 @@ class TvPlayerActivity : AppCompatActivity() {
             adapter.setAudioMuted(true)
             SplitAvVideoBridge.bind(adapter)
             Timber.i("TvPlayer: bound as split-A/V video master (audio track disabled)")
+        }
+    }
+
+    private fun startFontObservers() {
+        fontObserversJob?.cancel()
+        val coordinator = fontCoordinator ?: return
+        fontObserversJob = lifecycleScope.launch {
+            launch {
+                viewModel.currentPlayerItemFlow.collect { item ->
+                    val serverId = viewModel.appPreferences.getValue(viewModel.appPreferences.currentServer)
+                    val extractor = localMkvFontExtractor
+                    coordinator.activate(
+                        AssFontCoordinator.specForPlayerItem(
+                            item = item,
+                            serverId = serverId,
+                            fetchAttachment = viewModel.repository::getMediaAttachment,
+                            localExtractor = extractor?.let { ext -> { uri -> ext.extractFonts(uri) } },
+                        ),
+                    )
+                }
+            }
+            launch {
+                viewModel.uiState
+                    .map { it.nextEpisode }
+                    .distinctUntilChanged()
+                    .collect { nextItem ->
+                        val serverId = viewModel.appPreferences.getValue(viewModel.appPreferences.currentServer)
+                        coordinator.prefetch(
+                            AssFontCoordinator.specForPlayerItem(
+                                item = nextItem,
+                                serverId = serverId,
+                                fetchAttachment = viewModel.repository::getMediaAttachment,
+                            ),
+                        )
+                    }
+            }
         }
     }
 }
@@ -893,9 +963,22 @@ private fun TvPlayerScreen(
         }
     }
 
-    LaunchedEffect(player.currentTracks) {
-        val libassPref = viewModel.appPreferences.getValue(viewModel.appPreferences.libassSubtitleUsage)
-        useLibass = LibassSubtitleHelper.shouldUseLibass(player, libassPref)
+    val libassUsagePref = remember(viewModel.appPreferences) {
+        viewModel.appPreferences.getValue(viewModel.appPreferences.libassSubtitleUsage)
+    }
+    DisposableEffect(player, libassRenderer, libassUsagePref) {
+        fun syncUseLibass() {
+            useLibass = libassRenderer != null &&
+                LibassSubtitleHelper.shouldUseLibass(player, libassUsagePref)
+        }
+        val subtitleTrackListener = object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                syncUseLibass()
+            }
+        }
+        syncUseLibass()
+        player.addListener(subtitleTrackListener)
+        onDispose { player.removeListener(subtitleTrackListener) }
     }
 
     LaunchedEffect(uiState.currentItemId, uiState.currentItemKind) {
@@ -1780,7 +1863,7 @@ private fun TvPlayerScreen(
                 subtitleEngineSummaryOverride =
                     when {
                         !uiState.visualSubtitlesEnabled -> "Off"
-                        useLibass -> "libass JNI (30fps)"
+                        useLibass -> libassRenderer?.runtimeSummary(sinkLabel = "30fps") ?: "libass JNI (30fps)"
                         else -> "Media3 Cue Overlay"
                     },
             )

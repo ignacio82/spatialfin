@@ -32,7 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.jdtech.jellyfin.player.xr.LibassRenderer
+import dev.jdtech.jellyfin.player.core.subtitles.LibassRenderer
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import dev.spatialfin.presentation.theme.spacings
 import java.io.File

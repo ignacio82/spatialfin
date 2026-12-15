@@ -1,0 +1,5 @@
+SpatialFin 2.7.86:
+- Unified native libass ASS/SSA subtitle engine across XR, Phone/Tablet, TV, and FCast with accurate colors.
+- Zero-blocking per-episode Jellyfin fonts plus embedded MKV font extraction for local, offline, USB, and SMB files.
+- Android XR: Native libass for 2D/3D/VR, 3D Subtitle Depth slider with live preview, and VR180/360 lazy-follow subtitles.
+- Improved Stats for Nerds subtitle telemetry and playback stability.
