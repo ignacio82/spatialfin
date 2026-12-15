@@ -18,6 +18,7 @@ import androidx.xr.runtime.Config
 import androidx.xr.runtime.DeviceTrackingMode
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.SessionConfigureSuccess
+import androidx.xr.runtime.math.FloatSize2d
 import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Vector3
@@ -32,6 +33,7 @@ import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
@@ -746,4 +748,331 @@ internal fun safeGetEntityPose(entity: Entity): Pose? {
     return runCatching { entity.getPose(Space.PARENT) }
         .onFailure { Timber.d("Skipping disposed XR player entity pose save") }
         .getOrNull()
+}
+
+// ============================================================================
+// Video & Subtitle Surface Geometry Helpers
+// ============================================================================
+
+internal const val BASE_VIDEO_WIDTH_METERS = 8.0f
+internal const val FLAT_SUBTITLE_STANDOFF_METERS = 0.02f
+internal const val CURVED_SUBTITLE_INSET_METERS = CurvedSurfaceMeshBuilder.DEFAULT_SUBTITLE_CURVE_INSET_METERS
+internal const val IMMERSIVE_SUBTITLE_HUD_WIDTH_METERS = 1.8f
+internal const val IMMERSIVE_SUBTITLE_HUD_HEIGHT_METERS = 1.0125f
+internal const val DEFAULT_XR_DP_PER_METER = 1152f
+internal const val MIN_SUBTITLE_BUFFER_HEIGHT_PX = 720
+internal const val MAX_SUBTITLE_BUFFER_WIDTH_PX = 2560
+internal const val MAX_SUBTITLE_BUFFER_HEIGHT_PX = 1440
+
+/**
+ * Resolved pixel dimensions for subtitle rendering:
+ * - [renderWidth] × [renderHeight]: raster buffer size (capped at 2560×1440 to limit CPU blit cost).
+ * - [storageWidth] × [storageHeight]: PAR- and stereo-adjusted display size passed to libass
+ *   `ass_set_storage_size` so `\pos`/`\an` script coordinates match the video surface 1:1.
+ */
+internal data class SubtitleBufferSize(
+    val renderWidth: Int,
+    val renderHeight: Int,
+    val storageWidth: Int,
+    val storageHeight: Int,
+)
+
+/**
+ * Unclamped world-meter and dp dimensions for the emergency `SpatialPanel` subtitle fallback.
+ */
+internal data class FallbackSubtitlePanelMetrics(
+    val widthMeters: Float,
+    val heightMeters: Float,
+    val widthDp: Float,
+    val heightDp: Float,
+)
+
+/**
+ * Computes the physical display aspect ratio (`width / height`) for a video frame, incorporating
+ * Media3's [pixelWidthHeightRatio] (PAR/SAR) and 3D `stereoMode` (`sbs` / `top_bottom`) packing.
+ * Falls back to `16f / 9f` when dimensions are non-positive.
+ */
+internal fun computeDisplayAspectRatio(
+    videoWidthPx: Int,
+    videoHeightPx: Int,
+    pixelWidthHeightRatio: Float = 1f,
+    stereoMode: String = "mono",
+): Float {
+    if (videoWidthPx <= 0 || videoHeightPx <= 0) return 16f / 9f
+    val safePar = if (pixelWidthHeightRatio.isFinite() && pixelWidthHeightRatio > 0f) {
+        pixelWidthHeightRatio
+    } else {
+        1f
+    }
+    var ratio = (videoWidthPx.toFloat() * safePar) / videoHeightPx.toFloat()
+    when (stereoMode) {
+        "sbs" -> if (ratio > 3.0f) ratio /= 2f
+        "top_bottom" -> if (videoHeightPx > videoWidthPx) ratio *= 2f
+    }
+    return if (ratio.isFinite() && ratio > 0f) ratio else 16f / 9f
+}
+
+/**
+ * Computes the base world-meter quad size (`FloatSize2d`) for both the video and co-located
+ * subtitle `SurfaceEntity` from [displayAspectRatio].
+ */
+internal fun computeVideoWorldSize(
+    displayAspectRatio: Float,
+    baseWidthMeters: Float = BASE_VIDEO_WIDTH_METERS,
+): FloatSize2d {
+    val safeRatio = if (displayAspectRatio.isFinite() && displayAspectRatio > 0.1f) {
+        displayAspectRatio
+    } else {
+        16f / 9f
+    }
+    val safeBaseWidth = if (baseWidthMeters.isFinite() && baseWidthMeters > 0.1f) {
+        baseWidthMeters
+    } else {
+        BASE_VIDEO_WIDTH_METERS
+    }
+    return FloatSize2d(safeBaseWidth, safeBaseWidth / safeRatio)
+}
+
+/**
+ * Computes the single authoritative subtitle buffer dimensions ([SubtitleBufferSize]) from the
+ * active video track dimensions, PAR, and [stereoMode].
+ *
+ * - `storageWidth × storageHeight` preserves the full PAR- and stereo-adjusted display size for
+ *   exact ASS typesetting coordinates.
+ * - `renderWidth × renderHeight` preserves aspect ratio, upscales sources shorter than
+ *   [minHeightPx], and caps within `[maxWidthPx × maxHeightPx]` (ceiling takes precedence over
+ *   [minHeightPx] on extreme ultra-wide aspect ratios).
+ */
+internal fun resolveSubtitleBufferSize(
+    videoWidthPx: Int,
+    videoHeightPx: Int,
+    pixelWidthHeightRatio: Float = 1f,
+    stereoMode: String = "mono",
+    minHeightPx: Int = MIN_SUBTITLE_BUFFER_HEIGHT_PX,
+    maxWidthPx: Int = MAX_SUBTITLE_BUFFER_WIDTH_PX,
+    maxHeightPx: Int = MAX_SUBTITLE_BUFFER_HEIGHT_PX,
+): SubtitleBufferSize {
+    if (videoWidthPx <= 0 || videoHeightPx <= 0) {
+        return SubtitleBufferSize(
+            renderWidth = 1920,
+            renderHeight = 1080,
+            storageWidth = 1920,
+            storageHeight = 1080,
+        )
+    }
+
+    val safePar = if (pixelWidthHeightRatio.isFinite() && pixelWidthHeightRatio > 0f) {
+        pixelWidthHeightRatio
+    } else {
+        1f
+    }
+    var displayW = videoWidthPx.toFloat() * safePar
+    var displayH = videoHeightPx.toFloat()
+    when (stereoMode) {
+        "sbs" -> if (displayW / displayH > 3.0f) displayW *= 0.5f
+        "top_bottom" -> if (videoHeightPx > videoWidthPx) displayH *= 0.5f
+    }
+
+    val storageW = displayW.roundToInt().coerceAtLeast(1)
+    val storageH = displayH.roundToInt().coerceAtLeast(1)
+
+    var renderW = displayW
+    var renderH = displayH
+    val safeMinH = minHeightPx.coerceAtLeast(1).toFloat()
+    if (renderH < safeMinH) {
+        val upscale = safeMinH / renderH
+        renderW *= upscale
+        renderH *= upscale
+    }
+
+    val safeMaxW = maxWidthPx.coerceAtLeast(1).toFloat()
+    val safeMaxH = maxHeightPx.coerceAtLeast(1).toFloat()
+    val capScale = min(safeMaxW / renderW, safeMaxH / renderH)
+    if (capScale < 1f) {
+        renderW *= capScale
+        renderH *= capScale
+    }
+
+    return SubtitleBufferSize(
+        renderWidth = renderW.roundToInt().coerceIn(1, maxWidthPx.coerceAtLeast(1)),
+        renderHeight = renderH.roundToInt().coerceIn(1, maxHeightPx.coerceAtLeast(1)),
+        storageWidth = storageW,
+        storageHeight = storageH,
+    )
+}
+
+/**
+ * Computes the sibling pose for a flat co-located subtitle `SurfaceEntity`, shifted forward along
+ * the video plane's local `+Z` normal by a constant world-meter [standoffMeters] independent of
+ * `videoScale`.
+ */
+internal fun computeFlatSubtitlePose(
+    videoPose: Pose,
+    standoffMeters: Float = FLAT_SUBTITLE_STANDOFF_METERS,
+): Pose {
+    val safeStandoff = if (standoffMeters.isFinite()) standoffMeters.coerceAtLeast(0f) else FLAT_SUBTITLE_STANDOFF_METERS
+    val forwardNormal = videoPose.rotation * Vector3(0f, 0f, safeStandoff)
+    return Pose(
+        Vector3(
+            videoPose.translation.x + forwardNormal.x,
+            videoPose.translation.y + forwardNormal.y,
+            videoPose.translation.z + forwardNormal.z,
+        ),
+        videoPose.rotation,
+    )
+}
+
+/**
+ * Shared viewer-projection depth ratio used by [projectOverlayPoseTowardViewer] and
+ * [computeFallbackPanelMetrics], clamped to `[0.15f, 1.0f]` to guard against zero/negative depths.
+ */
+internal fun overlayProjectionRatio(
+    videoDepthMeters: Float,
+    uiDepthMeters: Float = UI_DEPTH_METERS,
+): Float {
+    val safeVideoDepth = if (videoDepthMeters.isFinite() && videoDepthMeters > 0.05f) {
+        videoDepthMeters
+    } else {
+        VIDEO_DEPTH_METERS
+    }
+    val safeUiDepth = if (uiDepthMeters.isFinite() && uiDepthMeters > 0.05f) {
+        uiDepthMeters
+    } else {
+        UI_DEPTH_METERS
+    }
+    val effectiveUiDepth = min(safeUiDepth, safeVideoDepth * 0.85f)
+    return (effectiveUiDepth / safeVideoDepth).coerceIn(0.15f, 1.0f)
+}
+
+/**
+ * Computes unclamped world-meter and dp dimensions for the emergency `SpatialPanel` fallback (and
+ * 180°/360° HUD if routed through `SpatialPanel`), using Android XR `virtualPixelDensity` instead
+ * of a hardcoded `* 1000f` multiplier.
+ *
+ * [videoWidthMeters] and [videoHeightMeters] are the unscaled base quad dimensions returned by
+ * [computeVideoWorldSize]; this helper applies [videoScale] and [overlayProjectionRatio] directly.
+ */
+internal fun computeFallbackPanelMetrics(
+    videoWidthMeters: Float,
+    videoHeightMeters: Float,
+    videoScale: Float = DEFAULT_VIDEO_PANEL_SCALE,
+    videoDepthMeters: Float = VIDEO_DEPTH_METERS,
+    uiDepthMeters: Float = UI_DEPTH_METERS,
+    pixelsPerMeter: Float = 0f,
+    density: Float = 1f,
+    immersiveProjection: Boolean = false,
+): FallbackSubtitlePanelMetrics {
+    val safeDensity = if (density.isFinite() && density > 0f) density else 1f
+    val dpPerMeter = if (pixelsPerMeter.isFinite() && pixelsPerMeter > 0f) {
+        pixelsPerMeter / safeDensity
+    } else {
+        DEFAULT_XR_DP_PER_METER
+    }
+
+    val (widthMeters, heightMeters) = if (immersiveProjection) {
+        IMMERSIVE_SUBTITLE_HUD_WIDTH_METERS to IMMERSIVE_SUBTITLE_HUD_HEIGHT_METERS
+    } else {
+        val safeW = if (videoWidthMeters.isFinite() && videoWidthMeters > 0.1f) videoWidthMeters else BASE_VIDEO_WIDTH_METERS
+        val safeH = if (videoHeightMeters.isFinite() && videoHeightMeters > 0.1f) videoHeightMeters else BASE_VIDEO_WIDTH_METERS * 9f / 16f
+        val safeScale = if (videoScale.isFinite() && videoScale > 0.05f) videoScale else DEFAULT_VIDEO_PANEL_SCALE
+        val ratio = overlayProjectionRatio(videoDepthMeters = videoDepthMeters, uiDepthMeters = uiDepthMeters)
+        (safeW * safeScale * ratio) to (safeH * safeScale * ratio)
+    }
+
+    return FallbackSubtitlePanelMetrics(
+        widthMeters = widthMeters,
+        heightMeters = heightMeters,
+        widthDp = widthMeters * dpPerMeter,
+        heightDp = heightMeters * dpPerMeter,
+    )
+}
+
+/**
+ * Single transform facade coordinating `videoEntity`, optional `videoRootEntity`, and the sibling
+ * [XrSubtitleSurfaceController] so no pose, scale, or parent mutation can drift between video and
+ * subtitles.
+ */
+internal object VideoStageRig {
+    fun applyPoseAndScale(
+        videoEntity: Entity?,
+        videoRoot: Entity?,
+        subtitleController: XrSubtitleSurfaceController?,
+        videoPose: Pose,
+        videoScale: Float,
+        isCurved: Boolean,
+        space: Space = Space.PARENT,
+    ) {
+        runCatching {
+            videoRoot?.setPose(videoPose, space)
+            videoRoot?.setScale(videoScale)
+        }
+        runCatching {
+            videoEntity?.setPose(videoPose, space)
+            videoEntity?.setScale(videoScale)
+        }
+        subtitleController?.syncPose(
+            videoPose = videoPose,
+            videoScale = videoScale,
+            isCurved = isCurved,
+            space = space,
+        )
+    }
+
+    fun applyScaleOnly(
+        videoEntity: Entity?,
+        videoRoot: Entity?,
+        subtitleController: XrSubtitleSurfaceController?,
+        videoScale: Float,
+    ) {
+        runCatching { videoRoot?.setScale(videoScale) }
+        runCatching { videoEntity?.setScale(videoScale) }
+        subtitleController?.syncScale(videoScale)
+    }
+
+    fun applyParentAndPose(
+        videoEntity: Entity?,
+        videoRoot: Entity?,
+        subtitleController: XrSubtitleSurfaceController?,
+        parent: Entity,
+        videoPose: Pose? = null,
+        videoScale: Float? = null,
+        isCurved: Boolean = false,
+        space: Space = Space.ACTIVITY,
+    ) {
+        runCatching {
+            videoEntity?.let { entity ->
+                entity.parent = parent
+                if (videoPose != null) entity.setPose(videoPose, space)
+                if (videoScale != null) entity.setScale(videoScale)
+            }
+            videoRoot?.let { root ->
+                root.parent = parent
+                if (videoPose != null) root.setPose(videoPose, space)
+                if (videoScale != null) root.setScale(videoScale)
+            }
+        }
+        subtitleController?.syncParent(
+            parent = parent,
+            videoPose = videoPose,
+            videoScale = videoScale,
+            isCurved = isCurved,
+            space = space,
+        )
+    }
+
+    fun applyImmersivePoses(
+        videoEntity: Entity?,
+        videoRoot: Entity?,
+        subtitleController: XrSubtitleSurfaceController?,
+        spherePose: Pose,
+        overlayPose: Pose,
+    ) {
+        runCatching {
+            videoRoot?.setScale(1.0f)
+            videoRoot?.setPose(spherePose)
+            videoEntity?.setScale(1.0f)
+            videoEntity?.setPose(spherePose)
+        }
+        subtitleController?.syncImmersiveHudPose(overlayPose)
+    }
 }

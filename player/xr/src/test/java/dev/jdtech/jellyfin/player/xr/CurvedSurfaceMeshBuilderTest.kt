@@ -124,4 +124,68 @@ class CurvedSurfaceMeshBuilderTest {
         assertTrue(cinemaLeftZ > subtleLeftZ)
         assertTrue(deepLeftZ > cinemaLeftZ)
     }
+
+    @Test
+    fun `generateCylindricalMeshData with normalInsetMeters stays concentric and preserves angular span`() {
+        val width = 8.0f
+        val height = 4.5f
+        val radius = CurvedSurfaceMeshBuilder.DEFAULT_CURVE_RADIUS_METERS
+        val inset = CurvedSurfaceMeshBuilder.DEFAULT_SUBTITLE_CURVE_INSET_METERS
+        val segments = 48
+
+        val videoMesh = CurvedSurfaceMeshBuilder.generateCylindricalMeshData(
+            width = width,
+            height = height,
+            radius = radius,
+            segments = segments,
+            normalInsetMeters = 0f,
+        )
+        val subMesh = CurvedSurfaceMeshBuilder.generateCylindricalMeshData(
+            width = width,
+            height = height,
+            radius = radius,
+            segments = segments,
+            normalInsetMeters = inset,
+        )
+
+        // Center column sits at x = 0, z = +inset in front of video center (z = 0)
+        val centerCol = segments / 2
+        val centerTopIdx = (centerCol * 2) * 3
+        assertEquals(0f, subMesh.positions[centerTopIdx], 1e-5f)
+        assertEquals(inset, subMesh.positions[centerTopIdx + 2], 1e-5f)
+
+        // Every vertex lies on the concentric cylinder of radius (R - inset) around (0, y, R)
+        // and is radially inset by exact distance `inset` from the corresponding video vertex
+        for (v in 0 until subMesh.vertexCount) {
+            val vx = videoMesh.positions[v * 3]
+            val vz = videoMesh.positions[v * 3 + 2]
+            val sx = subMesh.positions[v * 3]
+            val sz = subMesh.positions[v * 3 + 2]
+
+            val distFromAxis = sqrt(sx * sx + (radius - sz) * (radius - sz))
+            assertEquals(radius - inset, distFromAxis, 1e-4f)
+
+            val radialSep = sqrt((vx - sx) * (vx - sx) + (vz - sz) * (vz - sz))
+            assertEquals(inset, radialSep, 1e-4f)
+            assertTrue("Subtitle vertex should sit closer to viewer (sz > vz)", sz > vz)
+        }
+
+        // Negative or NaN inset clamps safely to 0f (never behind the video surface)
+        val negMesh = CurvedSurfaceMeshBuilder.generateCylindricalMeshData(
+            width = width,
+            height = height,
+            radius = radius,
+            segments = segments,
+            normalInsetMeters = -0.1f,
+        )
+        val nanMesh = CurvedSurfaceMeshBuilder.generateCylindricalMeshData(
+            width = width,
+            height = height,
+            radius = radius,
+            segments = segments,
+            normalInsetMeters = Float.NaN,
+        )
+        assertEquals(0f, negMesh.positions[centerTopIdx + 2], 1e-5f)
+        assertEquals(0f, nanMesh.positions[centerTopIdx + 2], 1e-5f)
+    }
 }

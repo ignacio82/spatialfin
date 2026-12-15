@@ -18,6 +18,28 @@ import timber.log.Timber
 @OptIn(UnstableApi::class)
 internal object XrSurfaceColorMetadata {
 
+    /**
+     * Explicit full-range sRGB metadata for CPU/Canvas-rendered transparent subtitle surfaces so
+     * Impress does not interpret untagged 0..255 RGBA buffers as limited-range video (16..235).
+     */
+    val SDR_SRGB_FULL: SurfaceEntity.ContentColorMetadata =
+        SurfaceEntity.ContentColorMetadata(
+            colorSpace = SurfaceEntity.ContentColorMetadata.ColorSpace.BT709,
+            colorTransfer = SurfaceEntity.ContentColorMetadata.ColorTransfer.SRGB,
+            colorRange = SurfaceEntity.ContentColorMetadata.ColorRange.FULL,
+            maxContentLightLevel = SurfaceEntity.ContentColorMetadata.MAX_CONTENT_LIGHT_LEVEL_UNKNOWN,
+        )
+
+    fun applySdrFullRangeToSurfaceEntity(surfaceEntity: SurfaceEntity?) {
+        if (surfaceEntity == null) return
+        runCatching {
+            surfaceEntity.contentColorMetadata = SDR_SRGB_FULL
+            Timber.d("XR_SUBTITLE: applied SDR_SRGB_FULL ContentColorMetadata to subtitle SurfaceEntity")
+        }.onFailure { error ->
+            Timber.w(error, "XR_SUBTITLE: failed to apply SDR_SRGB_FULL ContentColorMetadata")
+        }
+    }
+
     fun mapColorSpace(media3ColorSpace: Int): SurfaceEntity.ContentColorMetadata.ColorSpace =
         when (media3ColorSpace) {
             C.COLOR_SPACE_BT2020 -> SurfaceEntity.ContentColorMetadata.ColorSpace.BT2020

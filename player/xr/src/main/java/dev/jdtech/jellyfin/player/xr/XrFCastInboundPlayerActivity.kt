@@ -88,7 +88,6 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
     private var xrSession: Session? = null
     private var bridge: FCastInboundBridgeIpcClient? = null
     private var ticker: Job? = null
-    private var subtitleTicker: Job? = null
     private var bindTimeoutJob: Job? = null
     private var libassRenderer: LibassRenderer? = null
     private val spatialAudioController = XrSpatialAudioController()
@@ -101,9 +100,6 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
     @Volatile private var forceClosed = false
     private var pendingRequest: ExternalStreamRequest? = null
     private val requestState = MutableStateFlow<ExternalStreamRequest?>(null)
-    private val cuesState = MutableStateFlow<List<androidx.media3.common.text.Cue>>(emptyList())
-    private val libassBitmapState = MutableStateFlow<Bitmap?>(null)
-    private val libassFrameVersionState = MutableStateFlow(0)
     private val mediaPreparer by lazy {
         ExternalStreamMediaPreparer(this, parseSubtitlesDuringExtraction = false)
     }
@@ -313,9 +309,6 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
             applySmartSubtitleSelection(tracks)
             pushTracksSnapshot(tracks)
         }
-        override fun onCues(cueGroup: CueGroup) {
-            cuesState.value = cueGroup.cues
-        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -362,16 +355,10 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
                     session = session,
                     player = exo,
                     requestState = requestState,
-                    cuesState = cuesState,
-                    libassBitmapState = libassBitmapState,
-                    libassFrameVersionState = libassFrameVersionState,
-                    libassEnabled = libassRenderer != null,
+                    libassRenderer = libassRenderer,
                     preferences = appPreferences,
                     onSurfaceAttached = {},
                     onExit = { requestFinish("user-exit") },
-                    onSubtitleResize = { rw, rh, sw, sh ->
-                        libassRenderer?.resize(rw, rh, sw, sh)
-                    },
                     spatialAudioController = spatialAudioController,
                     syncController = syncController,
                 )
@@ -406,27 +393,6 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
             while (isActive) {
                 pushPlaybackSnapshot()
                 delay(1_000L)
-            }
-        }
-        subtitleTicker?.cancel()
-        subtitleTicker = lifecycleScope.launch {
-            while (isActive) {
-                val subtitleSelected = exo.currentTracks.groups.any {
-                    it.type == C.TRACK_TYPE_TEXT && it.isSelected
-                }
-                val effectiveSubtitlePosMs =
-                    dev.jdtech.jellyfin.player.core.sync.AudioSubtitleSyncController
-                        .effectiveLibassPositionMs(exo.currentPosition, syncController.currentSubtitleOffsetMs())
-                val rendered =
-                    if (subtitleSelected) libassRenderer?.renderFrame(effectiveSubtitlePosMs) else null
-                val newBitmap = rendered?.bitmap?.takeIf { rendered.hasContent }
-                if (newBitmap != null) {
-                    libassBitmapState.value = newBitmap
-                    libassFrameVersionState.value += 1
-                } else if (libassBitmapState.value != null) {
-                    libassBitmapState.value = null
-                }
-                delay(16L)
             }
         }
     }
@@ -850,7 +816,6 @@ class XrFCastInboundPlayerActivity : AppCompatActivity() {
         bindTimeoutJob = null
         libassFontsDeferred?.complete(emptyList())
         ticker?.cancel()
-        subtitleTicker?.cancel()
         cancelScheduledResume()
         bridge?.disconnect()
         bridge = null

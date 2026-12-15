@@ -341,4 +341,118 @@ class PlayerGeometryTest {
         assertFalse(shouldAllowXrScreenMovement(false, false, false, false, true, false))
         assertFalse(shouldAllowXrScreenMovement(false, false, false, false, false, true))
     }
+
+    @Test
+    fun `computeDisplayAspectRatio handles PAR, 3D SBS, Top-Bottom, and invalid dimensions`() {
+        assertEquals(16f / 9f, computeDisplayAspectRatio(1920, 1080), 1e-4f)
+        assertEquals(16f / 9f, computeDisplayAspectRatio(0, 1080), 1e-4f)
+        assertEquals(16f / 9f, computeDisplayAspectRatio(1920, -1), 1e-4f)
+        // Anamorphic DVD 720x480 with PAR 32/27 -> 16:9
+        assertEquals(16f / 9f, computeDisplayAspectRatio(720, 480, pixelWidthHeightRatio = 32f / 27f), 1e-3f)
+        // Full-SBS 3840x1080 -> halved to 16:9
+        assertEquals(16f / 9f, computeDisplayAspectRatio(3840, 1080, stereoMode = "sbs"), 1e-4f)
+        // Half-SBS 1920x1080 (ratio <= 3.0) -> remains 16:9
+        assertEquals(16f / 9f, computeDisplayAspectRatio(1920, 1080, stereoMode = "sbs"), 1e-4f)
+        // Full-TB 1920x2160 (height > width) -> doubled to 16:9
+        assertEquals(16f / 9f, computeDisplayAspectRatio(1920, 2160, stereoMode = "top_bottom"), 1e-4f)
+    }
+
+    @Test
+    fun `computeVideoWorldSize derives quad height from display aspect ratio`() {
+        val quad16x9 = computeVideoWorldSize(16f / 9f)
+        assertEquals(8.0f, quad16x9.width, 1e-4f)
+        assertEquals(4.5f, quad16x9.height, 1e-4f)
+
+        val quad4x3 = computeVideoWorldSize(4f / 3f)
+        assertEquals(8.0f, quad4x3.width, 1e-4f)
+        assertEquals(6.0f, quad4x3.height, 1e-4f)
+    }
+
+    @Test
+    fun `resolveSubtitleBufferSize preserves aspect ratio, handles PAR and 3D stereo, upscales below 720p, and caps at 1440p`() {
+        // 4:3 SD -> upscaled to 960x720, storage stays 640x480
+        val sd4x3 = resolveSubtitleBufferSize(640, 480)
+        assertEquals(SubtitleBufferSize(960, 720, 640, 480), sd4x3)
+
+        // 1080p stays 1:1
+        val hd1080 = resolveSubtitleBufferSize(1920, 1080)
+        assertEquals(SubtitleBufferSize(1920, 1080, 1920, 1080), hd1080)
+
+        // 4K caps render to 2560x1440 while keeping storage at 3840x2160
+        val uhd4k = resolveSubtitleBufferSize(3840, 2160)
+        assertEquals(SubtitleBufferSize(2560, 1440, 3840, 2160), uhd4k)
+
+        // 3D Full-SBS 3840x1080 -> 1920x1080 (matches 16:9 MONO quad)
+        val fullSbs = resolveSubtitleBufferSize(3840, 1080, stereoMode = "sbs")
+        assertEquals(SubtitleBufferSize(1920, 1080, 1920, 1080), fullSbs)
+
+        // 3D Full-TB 1920x2160 -> 1920x1080 (matches 16:9 MONO quad)
+        val fullTb = resolveSubtitleBufferSize(1920, 2160, stereoMode = "top_bottom")
+        assertEquals(SubtitleBufferSize(1920, 1080, 1920, 1080), fullTb)
+
+        // Extreme ultra-wide (4000x500 -> 8:1): maxWidthPx cap wins over minHeightPx
+        val ultraWide = resolveSubtitleBufferSize(4000, 500)
+        assertEquals(2560, ultraWide.renderWidth)
+        assertEquals(320, ultraWide.renderHeight)
+        assertEquals(4000, ultraWide.storageWidth)
+        assertEquals(500, ultraWide.storageHeight)
+
+        // Anamorphic DVD 720x480 PAR 32/27 -> 853x480 storage, 1280x720 render
+        val anamorphicDvd = resolveSubtitleBufferSize(720, 480, pixelWidthHeightRatio = 32f / 27f)
+        assertEquals(1280, anamorphicDvd.renderWidth)
+        assertEquals(720, anamorphicDvd.renderHeight)
+        assertEquals(853, anamorphicDvd.storageWidth)
+        assertEquals(480, anamorphicDvd.storageHeight)
+    }
+
+    @Test
+    fun `computeFlatSubtitlePose offsets along rotated local +Z by constant world meters`() {
+        val rot90Yaw = quatFromYawPitchDeg(yawDeg = 90f, pitchDeg = 0f)
+        val videoPose = Pose(Vector3(1f, 2f, -4f), rot90Yaw)
+        val subtitlePose = computeFlatSubtitlePose(videoPose, standoffMeters = 0.02f)
+
+        // Local +Z rotated +90 deg about +Y points along +X
+        assertEquals(1.02f, subtitlePose.translation.x, 1e-4f)
+        assertEquals(2.0f, subtitlePose.translation.y, 1e-4f)
+        assertEquals(-4.0f, subtitlePose.translation.z, 1e-4f)
+        assertEquals(rot90Yaw, subtitlePose.rotation)
+    }
+
+    @Test
+    fun `computeFallbackPanelMetrics applies virtualPixelDensity, positive depth clamp, and immersive HUD size`() {
+        // Immersive 180/360 HUD is fixed 1.8m x 1.0125m
+        val immersive = computeFallbackPanelMetrics(
+            videoWidthMeters = 8.0f,
+            videoHeightMeters = 4.5f,
+            pixelsPerMeter = 2304f,
+            density = 2.0f,
+            immersiveProjection = true,
+        )
+        assertEquals(1.8f, immersive.widthMeters, 1e-4f)
+        assertEquals(1.0125f, immersive.heightMeters, 1e-4f)
+        assertEquals(1.8f * 1152f, immersive.widthDp, 1e-2f)
+        assertEquals(1.0125f * 1152f, immersive.heightDp, 1e-2f)
+
+        // Flat fallback at 6.0m depth, scale 1.39f -> ratio = 2/6 = 1/3
+        val flat = computeFallbackPanelMetrics(
+            videoWidthMeters = 8.0f,
+            videoHeightMeters = 4.5f,
+            videoScale = 1.39f,
+            videoDepthMeters = 6.0f,
+            uiDepthMeters = 2.0f,
+            pixelsPerMeter = 0f, // triggers DEFAULT_XR_DP_PER_METER fallback
+            density = 2.0f,
+            immersiveProjection = false,
+        )
+        val expectedWidthM = 8.0f * 1.39f * (2.0f / 6.0f)
+        val expectedHeightM = 4.5f * 1.39f * (2.0f / 6.0f)
+        assertEquals(expectedWidthM, flat.widthMeters, 1e-4f)
+        assertEquals(expectedHeightM, flat.heightMeters, 1e-4f)
+        assertEquals(expectedWidthM * DEFAULT_XR_DP_PER_METER, flat.widthDp, 1e-2f)
+
+        // Close depth (1.0m) clamps effectiveUiDepth to 0.85 * dist -> ratio = 0.85
+        assertEquals(0.85f, overlayProjectionRatio(videoDepthMeters = 1.0f, uiDepthMeters = 2.0f), 1e-4f)
+        // Extreme far depth (100m) clamps ratio >= 0.15f
+        assertEquals(0.15f, overlayProjectionRatio(videoDepthMeters = 100.0f, uiDepthMeters = 2.0f), 1e-4f)
+    }
 }

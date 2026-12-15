@@ -95,6 +95,7 @@ object CurvedSurfaceMeshBuilder {
     const val SUBTLE_CURVE_RADIUS_METERS: Float = 9.0f
     const val DEEP_CURVE_RADIUS_METERS: Float = 5.2f
     const val DEFAULT_CURVE_SEGMENTS: Int = 48
+    const val DEFAULT_SUBTITLE_CURVE_INSET_METERS: Float = 0.025f
 
     fun shouldUseCurvedMesh(
         preset: XrScreenCurvePreset,
@@ -126,17 +127,25 @@ object CurvedSurfaceMeshBuilder {
     /**
      * Computes raw vertex positions (`x, y, z`), normalized texture coordinates (`u, v`), and
      * counter-clockwise triangle indices (`+Z` front-facing) for a cylindrical cinema screen.
+     *
+     * When [normalInsetMeters] > 0, vertices lie on a concentric inner cylinder of radius
+     * `(radius - normalInsetMeters)` centered on the same cylinder axis `(0, y, radius)` while
+     * preserving the video cylinder's exact angular span (`width / radius`), keeping subtitle
+     * surfaces uniformly in front of the curved video surface with edge-to-edge alignment.
      */
     fun generateCylindricalMeshData(
         width: Float,
         height: Float,
         radius: Float = DEFAULT_CURVE_RADIUS_METERS,
         segments: Int = DEFAULT_CURVE_SEGMENTS,
+        normalInsetMeters: Float = 0f,
     ): CylindricalMeshData {
         val safeWidth = width.coerceAtLeast(0.1f)
         val safeHeight = height.coerceAtLeast(0.1f)
         val safeRadius = radius.coerceAtLeast(1.0f)
         val safeSegments = segments.coerceIn(4, 256)
+        val safeInset = if (normalInsetMeters.isFinite()) normalInsetMeters.coerceAtLeast(0f) else 0f
+        val effectiveRadius = (safeRadius - safeInset).coerceAtLeast(0.5f)
 
         val columnCount = safeSegments + 1
         val vertexCount = columnCount * 2
@@ -152,8 +161,8 @@ object CurvedSurfaceMeshBuilder {
         for (i in 0..safeSegments) {
             val u = i.toFloat() / safeSegments.toFloat()
             val theta = (u - 0.5f) * totalArcRadians
-            val x = safeRadius * sin(theta)
-            val z = safeRadius * (1.0f - cos(theta))
+            val x = effectiveRadius * sin(theta)
+            val z = safeRadius - effectiveRadius * cos(theta)
 
             val topVertex = i * 2
             val bottomVertex = topVertex + 1
@@ -214,12 +223,14 @@ object CurvedSurfaceMeshBuilder {
         height: Float,
         radius: Float = DEFAULT_CURVE_RADIUS_METERS,
         segments: Int = DEFAULT_CURVE_SEGMENTS,
+        normalInsetMeters: Float = 0f,
     ): SurfaceEntity.Shape.CustomMesh {
         val data = generateCylindricalMeshData(
             width = width,
             height = height,
             radius = radius,
             segments = segments,
+            normalInsetMeters = normalInsetMeters,
         )
         val triangleMesh = SurfaceEntity.Shape.TriangleMesh(
             positions = toDirectFloatBuffer(data.positions),

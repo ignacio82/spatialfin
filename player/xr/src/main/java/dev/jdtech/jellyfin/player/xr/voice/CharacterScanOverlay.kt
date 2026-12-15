@@ -63,7 +63,8 @@ fun CharacterScanOverlay(
 
     Orbiter(
         position = OrbiterPosition.TopEnd(
-            offset = DpVolumeOffset(x = 20.dp, z = OrbiterDefaults.Elevation),
+            // Clear the 2 cm co-located subtitle SurfaceEntity (+48 dp ≈ 4.2 cm in front of video).
+            offset = DpVolumeOffset(x = 20.dp, z = 48.dp),
         ),
     ) {
         Column(

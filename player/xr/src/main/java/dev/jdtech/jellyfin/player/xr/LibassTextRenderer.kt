@@ -109,7 +109,6 @@ class LibassTextRenderer(
             language.startsWith("zh") || language.startsWith("ja") || language.startsWith("ko") -> "Noto Sans CJK JP"
             else -> "Roboto"
         }
-        libassRenderer.setDefaultFamily(defaultFamily)
 
         Timber.i(
             "subtitle: LibassTextRenderer stream started mime=%s lang=%s initData=%d blocks sizes=%s defaultFamily=%s",
@@ -119,7 +118,10 @@ class LibassTextRenderer(
             initData.map { it.size },
             defaultFamily
         )
+        // Register embedded MKV fonts BEFORE setDefaultFamily() (which calls ass_set_fonts()
+        // and builds libass's font selector index from library->fontdata).
         ensureFontsLoaded()
+        libassRenderer.setDefaultFamily(defaultFamily)
         if (initData.isNotEmpty()) {
             val codecPrivate = buildCodecPrivate(initData)
             Timber.i(

@@ -41,6 +41,8 @@ internal class LibassRendererState {
         private set
     var hasContent by mutableStateOf(false)
         private set
+    var surfaceOutputActive by mutableStateOf(false)
+        private set
     var frameVersion by mutableIntStateOf(0)
         private set
     var overlayAttachmentVersion by mutableIntStateOf(0)
@@ -58,7 +60,7 @@ internal class LibassRendererState {
 
     /** True when there is content to show, either from libass or Media3 cues. */
     val hasSubtitleContent: Boolean
-        get() = (useLibass && hasContent && bitmap != null) ||
+        get() = (useLibass && hasContent && (surfaceOutputActive || bitmap != null)) ||
             (!useLibass && subtitleTrackSelected && currentCues.isNotEmpty())
 
     /** Screen calls this when the video overlay entity is (re)attached. */
@@ -71,6 +73,7 @@ internal class LibassRendererState {
         useLibass = false
         subtitleTrackSelected = false
         hasContent = false
+        surfaceOutputActive = false
         bitmap = null
         currentCues = emptyList()
     }
@@ -85,10 +88,28 @@ internal class LibassRendererState {
         }
     }
 
-    /** Returns true if the bitmap changed (caller may want to log). */
+    internal fun setSurfaceOutputActive(active: Boolean) {
+        surfaceOutputActive = active
+        if (active && bitmap != null) {
+            bitmap = null
+        }
+    }
+
+    /**
+     * Applies a render tick result. Returns true if the fallback Compose `bitmap` reference
+     * actually changed (avoiding per-frame recompositions when unchanged or in direct-surface mode).
+     */
     internal fun applyRenderResult(newBitmap: Bitmap?, newHasContent: Boolean): Boolean {
         hasContent = newHasContent
-        return if (newBitmap != null) {
+        if (surfaceOutputActive) {
+            if (bitmap != null) bitmap = null
+            return false
+        }
+        if (!newHasContent) {
+            bitmap = null
+            return false
+        }
+        return if (newBitmap != null && newBitmap !== bitmap) {
             bitmap = newBitmap
             frameVersion++
             true
@@ -124,13 +145,64 @@ internal fun rememberLibassRenderer(
     libassUsagePref: String,
     libassRenderer: LibassRenderer?,
     subtitleOffsetMs: Long = 0L,
-    onCueRecorded: (positionMs: Long, text: String) -> Unit,
+    visualSubtitlesEnabled: Boolean = true,
+    surfaceOutputActive: Boolean = false,
+    reportToMcp: Boolean = true,
+    onCueRecorded: (positionMs: Long, text: String) -> Unit = { _, _ -> },
 ): LibassRendererState {
     val state = remember { LibassRendererState() }
     val currentSubtitleOffsetMs by rememberUpdatedState(subtitleOffsetMs)
 
+    LaunchedEffect(surfaceOutputActive) {
+        state.setSurfaceOutputActive(surfaceOutputActive)
+    }
+
     // Player.Listener: updates cues + subtitle-track-selected, records to AI context.
     DisposableEffect(player) {
+        fun syncTracks(tracks: Tracks) {
+            val selected =
+                tracks.groups.any { group ->
+                    group.type == C.TRACK_TYPE_TEXT &&
+                        (group.type == C.TRACK_TYPE_TEXT || group.isSupported) &&
+                        groupIsSelected(group)
+                }
+
+            // AI context optimization: find and record the first available SDH track for
+            // assistant context, even if not visually selected. Gives the AI non-verbal
+            // cues (e.g. [Door Slams]).
+            val aiTrack =
+                tracks.groups
+                    .filter { it.type == C.TRACK_TYPE_TEXT }
+                    .sortedByDescending { group ->
+                        val label = group.mediaTrackGroup.getFormat(0).label?.lowercase() ?: ""
+                        val roleFlags = group.mediaTrackGroup.getFormat(0).roleFlags
+                        var score = 0
+                        if (label.contains("sdh") || label.contains("cc")) score += 100
+                        if (roleFlags and C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND != 0) score += 50
+                        if (roleFlags and C.ROLE_FLAG_TRANSCRIBES_DIALOG != 0) score += 50
+                        score
+                    }
+                    .firstOrNull()
+
+            if (aiTrack != null) {
+                val format = aiTrack.mediaTrackGroup.getFormat(0)
+                Timber.i(
+                    "subtitle: XR assistant track candidate label=%s lang=%s roleFlags=%d",
+                    format.label,
+                    format.language,
+                    format.roleFlags,
+                )
+            }
+
+            state.updateSubtitleTrackSelection(selected)
+            Timber.i(
+                "subtitle: XR track snapshot updated version=%d textGroups=%d selected=%b",
+                state.subtitleTrackVersion,
+                tracks.groups.count { it.type == C.TRACK_TYPE_TEXT },
+                selected,
+            )
+        }
+
         val listener = object : Player.Listener {
             override fun onCues(cueGroup: CueGroup) {
                 state.handleCues(cueGroup.cues)
@@ -145,49 +217,10 @@ internal fun rememberLibassRenderer(
             }
 
             override fun onTracksChanged(tracks: Tracks) {
-                val selected =
-                    tracks.groups.any { group ->
-                        group.type == C.TRACK_TYPE_TEXT &&
-                            (group.type == C.TRACK_TYPE_TEXT || group.isSupported) &&
-                            groupIsSelected(group)
-                    }
-
-                // AI context optimization: find and record the first available SDH track for
-                // assistant context, even if not visually selected. Gives the AI non-verbal
-                // cues (e.g. [Door Slams]).
-                val aiTrack =
-                    tracks.groups
-                        .filter { it.type == C.TRACK_TYPE_TEXT }
-                        .sortedByDescending { group ->
-                            val label = group.mediaTrackGroup.getFormat(0).label?.lowercase() ?: ""
-                            val roleFlags = group.mediaTrackGroup.getFormat(0).roleFlags
-                            var score = 0
-                            if (label.contains("sdh") || label.contains("cc")) score += 100
-                            if (roleFlags and C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND != 0) score += 50
-                            if (roleFlags and C.ROLE_FLAG_TRANSCRIBES_DIALOG != 0) score += 50
-                            score
-                        }
-                        .firstOrNull()
-
-                if (aiTrack != null) {
-                    val format = aiTrack.mediaTrackGroup.getFormat(0)
-                    Timber.i(
-                        "subtitle: XR assistant track candidate label=%s lang=%s roleFlags=%d",
-                        format.label,
-                        format.language,
-                        format.roleFlags,
-                    )
-                }
-
-                state.updateSubtitleTrackSelection(selected)
-                Timber.i(
-                    "subtitle: XR track snapshot updated version=%d textGroups=%d selected=%b",
-                    state.subtitleTrackVersion,
-                    tracks.groups.count { it.type == C.TRACK_TYPE_TEXT },
-                    selected,
-                )
+                syncTracks(tracks)
             }
         }
+        syncTracks(player.currentTracks)
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
     }
@@ -213,9 +246,13 @@ internal fun rememberLibassRenderer(
         )
     }
 
-    // ~60fps render loop while libass is active.
-    LaunchedEffect(state.useLibass) {
-        while (state.useLibass) {
+    // ~60fps render loop while libass and visual subtitles are active.
+    LaunchedEffect(state.useLibass, visualSubtitlesEnabled) {
+        if (!state.useLibass || !visualSubtitlesEnabled) {
+            state.applyRenderResult(null, false)
+            return@LaunchedEffect
+        }
+        while (state.useLibass && visualSubtitlesEnabled) {
             val pos = AudioSubtitleSyncController.effectiveLibassPositionMs(
                 rawPositionMs = player.currentPosition,
                 subtitleOffsetMs = currentSubtitleOffsetMs,
@@ -225,10 +262,11 @@ internal fun rememberLibassRenderer(
                 val bitmapChanged = state.applyRenderResult(result.bitmap, result.hasContent)
                 if ((bitmapChanged || result.hasContent) && state.consumeFirstFrameAfterMove()) {
                     Timber.i(
-                        "subtitle: first frame after move overlayVersion=%d hasContent=%b bitmap=%b frameVersion=%d posMs=%d",
+                        "subtitle: first frame after move overlayVersion=%d hasContent=%b bitmap=%b surfaceOutput=%b frameVersion=%d posMs=%d",
                         state.overlayAttachmentVersion,
                         result.hasContent,
                         result.bitmap != null,
+                        state.surfaceOutputActive,
                         state.frameVersion,
                         pos,
                     )
@@ -238,9 +276,9 @@ internal fun rememberLibassRenderer(
         }
     }
 
-    // Post-move diagnostic snapshot.
-    LaunchedEffect(state.overlayAttachmentVersion) {
-        if (state.overlayAttachmentVersion <= 0) return@LaunchedEffect
+    // Post-move diagnostic snapshot (emergency fallback logging only).
+    LaunchedEffect(state.overlayAttachmentVersion, state.surfaceOutputActive) {
+        if (state.overlayAttachmentVersion <= 0 || state.surfaceOutputActive) return@LaunchedEffect
         delay(750L)
         Timber.i(
             "subtitle: post-move state overlayVersion=%d useLibass=%b hasContent=%b frameVersion=%d bitmap=%b",
@@ -252,12 +290,22 @@ internal fun rememberLibassRenderer(
         )
     }
 
-    // MCP bridge mirror.
-    LaunchedEffect(state.useLibass, state.hasContent, state.frameVersion, state.bitmap) {
+    // MCP bridge mirror (opt-in so FCast inbound stays isolated from Jellyfin MCP diagnostics).
+    LaunchedEffect(
+        reportToMcp,
+        state.useLibass,
+        state.hasContent,
+        state.frameVersion,
+        state.bitmap,
+        state.surfaceOutputActive,
+        libassRenderer?.renderWidth,
+        libassRenderer?.renderHeight,
+    ) {
+        if (!reportToMcp) return@LaunchedEffect
         McpBridge.updateLibass(
             LibassState(
-                renderWidth = state.bitmap?.width ?: 0,
-                renderHeight = state.bitmap?.height ?: 0,
+                renderWidth = state.bitmap?.width ?: libassRenderer?.renderWidth ?: 0,
+                renderHeight = state.bitmap?.height ?: libassRenderer?.renderHeight ?: 0,
                 hasContent = state.hasContent,
                 frameVersion = state.frameVersion,
             ),

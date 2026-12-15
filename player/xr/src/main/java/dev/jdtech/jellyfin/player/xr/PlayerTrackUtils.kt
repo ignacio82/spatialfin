@@ -32,6 +32,13 @@ internal fun isImmersiveProjection(projection: String): Boolean =
     projection == ProjectionModeDetector.PROJECTION_180 ||
         projection == ProjectionModeDetector.PROJECTION_360
 
+/** Outcome of applying a target [SurfaceEntity.Shape] via [applySurfaceShapeWithFallback]. */
+internal enum class ShapeApplyResult {
+    APPLIED,
+    DEGRADED_TO_FLAT,
+    FAILED,
+}
+
 /**
  * Maps the player's `"projection"` string to the SceneCore canvas shape. 180° →
  * front hemisphere, 360° → full sphere (both radius [radiusMeters], head at
@@ -45,6 +52,7 @@ internal fun mapProjectionShape(
     curvedScreenEnabled: Boolean = false,
     wallPinActive: Boolean = false,
     curveRadiusMeters: Float = CurvedSurfaceMeshBuilder.DEFAULT_CURVE_RADIUS_METERS,
+    normalInsetMeters: Float = 0f,
 ): SurfaceEntity.Shape = when (projection) {
     ProjectionModeDetector.PROJECTION_180 -> SurfaceEntity.Shape.Hemisphere(radiusMeters)
     ProjectionModeDetector.PROJECTION_360 -> SurfaceEntity.Shape.Sphere(radiusMeters)
@@ -53,6 +61,7 @@ internal fun mapProjectionShape(
             width = quad.width,
             height = quad.height,
             radius = curveRadiusMeters,
+            normalInsetMeters = normalInsetMeters,
         )
     } else {
         SurfaceEntity.Shape.Quad(quad)
@@ -62,6 +71,10 @@ internal fun mapProjectionShape(
 /**
  * Applies the target [SurfaceEntity.Shape] to [entity] and falls back to a flat
  * [SurfaceEntity.Shape.Quad] if the runtime firmware rejects [SurfaceEntity.Shape.CustomMesh].
+ *
+ * Returns [ShapeApplyResult.APPLIED] if the requested shape succeeded,
+ * [ShapeApplyResult.DEGRADED_TO_FLAT] if building or applying the requested shape failed and the
+ * flat fallback [quad] succeeded, or [ShapeApplyResult.FAILED] if even the fallback failed.
  */
 internal fun applySurfaceShapeWithFallback(
     entity: SurfaceEntity,
@@ -71,7 +84,9 @@ internal fun applySurfaceShapeWithFallback(
     curvedScreenEnabled: Boolean = false,
     wallPinActive: Boolean = false,
     curveRadiusMeters: Float = CurvedSurfaceMeshBuilder.DEFAULT_CURVE_RADIUS_METERS,
-) {
+    normalInsetMeters: Float = 0f,
+): ShapeApplyResult {
+    var buildDegraded = false
     val targetShape = runCatching {
         mapProjectionShape(
             projection = projection,
@@ -80,13 +95,15 @@ internal fun applySurfaceShapeWithFallback(
             curvedScreenEnabled = curvedScreenEnabled,
             wallPinActive = wallPinActive,
             curveRadiusMeters = curveRadiusMeters,
+            normalInsetMeters = normalInsetMeters,
         )
     }.getOrElse { e ->
         Timber.w(e, "Failed to build target surface shape; falling back to flat Quad")
+        buildDegraded = true
         SurfaceEntity.Shape.Quad(quad)
     }
 
-    runCatching {
+    val applied = runCatching {
         if (targetShape is SurfaceEntity.Shape.CustomMesh) {
             // Impress 1.0.0-beta03 StereoSurface::SetCanvasShape sets internal entity_
             // localScale to (width, height, 1.0f) for Quad and (r, r, r) for Sphere/Hemisphere,
@@ -96,12 +113,20 @@ internal fun applySurfaceShapeWithFallback(
             entity.shape = SurfaceEntity.Shape.Quad(FloatSize2d(1.0f, 1.0f))
         }
         entity.shape = targetShape
-    }.onFailure { e ->
-        Timber.w(e, "SceneCore rejected surface shape %s; falling back to flat Quad", targetShape::class.simpleName)
-        runCatching {
-            entity.shape = SurfaceEntity.Shape.Quad(quad)
-        }
     }
+    if (applied.isSuccess) {
+        return if (buildDegraded) ShapeApplyResult.DEGRADED_TO_FLAT else ShapeApplyResult.APPLIED
+    }
+
+    Timber.w(
+        applied.exceptionOrNull(),
+        "SceneCore rejected surface shape %s; falling back to flat Quad",
+        targetShape::class.simpleName,
+    )
+    val fallbackApplied = runCatching {
+        entity.shape = SurfaceEntity.Shape.Quad(quad)
+    }
+    return if (fallbackApplied.isSuccess) ShapeApplyResult.DEGRADED_TO_FLAT else ShapeApplyResult.FAILED
 }
 
 /**

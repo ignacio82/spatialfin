@@ -146,4 +146,16 @@ class XrSurfaceColorMetadataTest {
             mappedHlg.maxContentLightLevel,
         )
     }
+
+    @Test
+    fun `SDR_SRGB_FULL specifies BT709 SRGB FULL range for subtitle surfaces`() {
+        val sdrFull = XrSurfaceColorMetadata.SDR_SRGB_FULL
+        assertEquals(SurfaceEntity.ContentColorMetadata.ColorSpace.BT709, sdrFull.colorSpace)
+        assertEquals(SurfaceEntity.ContentColorMetadata.ColorTransfer.SRGB, sdrFull.colorTransfer)
+        assertEquals(SurfaceEntity.ContentColorMetadata.ColorRange.FULL, sdrFull.colorRange)
+        assertEquals(
+            SurfaceEntity.ContentColorMetadata.MAX_CONTENT_LIGHT_LEVEL_UNKNOWN,
+            sdrFull.maxContentLightLevel,
+        )
+    }
 }

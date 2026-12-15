@@ -26,18 +26,20 @@ data class RenderResult(
 
 /**
  * Kotlin bridge to the native libass subtitle renderer.
- * All native calls are dispatched to a single background thread for thread safety.
+ * All native calls are dispatched to a single background thread (`"libass-renderer"`) in FIFO order.
  *
- * The render dimensions should be computed from the SpatialPanel's dp size
- * multiplied by the display density — do NOT hardcode 1080p. Example:
- *   val renderWidth = (panelWidthDp * density.density).toInt().coerceIn(1280, 7680)
- *   val renderHeight = (panelHeightDp * density.density).toInt().coerceIn(720, 4320)
+ * Supports two output paths:
+ * - Direct surface output via [SubtitleSurfacePresenter] (primary XR path): blits directly into the
+ *   transparent `SurfaceEntity` on the worker thread without publishing Compose `Bitmap`s.
+ * - Emergency fallback 3-slot `Bitmap` ring (when no presenter is attached): writes each new frame
+ *   to the next ring slot instead of mutating the previous frame's `Bitmap` in place.
  */
 class LibassRenderer(
     private var width: Int,
     private var height: Int,
 ) {
     companion object {
+        private const val FALLBACK_BITMAP_POOL_SIZE = 3
         private var libraryLoaded = false
 
         fun isAvailable(): Boolean {
@@ -55,17 +57,32 @@ class LibassRenderer(
     private var nativeCtx: Long = 0L
     private val thread = HandlerThread("libass-renderer").also { it.start() }
     private val handler = Handler(thread.looper)
+    internal val workerHandler: Handler
+        get() = handler
     @Volatile private var destroyed = false
 
-    // Reusable bitmap for the current frame. Never recycle eagerly: Compose may still
-    // be drawing a previously published bitmap on the UI thread when resize/destroy
-    // happens, and recycling it here will crash with "trying to use a recycled bitmap".
-    // @Volatile so renderFrame (caller-thread blocked on latch) observes any value
-    // written by the render-handler thread without torn references.
-    @Volatile private var cachedBitmap: Bitmap? = null
+    @Volatile var renderWidth: Int = width
+        private set
+    @Volatile var renderHeight: Int = height
+        private set
 
-    // Track whether the last render had content — used by callers to decide
-    // whether to compose the SpatialPanel (raycast passthrough when false)
+    // Single-writer presenter when rendering directly onto a transparent SurfaceEntity.
+    // Mutated on the worker thread via setSurfacePresenter(); surfaceOutputActive reflects the
+    // latest desired mode for non-blocking caller checks.
+    private var surfacePresenter: SubtitleSurfacePresenter? = null
+    @Volatile var surfaceOutputActive: Boolean = false
+        private set
+
+    // Thread-private bitmap reused exclusively on "libass-renderer" for direct-surface blits.
+    private var directBitmap: Bitmap? = null
+
+    // 3-slot ring buffer used strictly in emergency Compose SpatialPanel fallback mode so each
+    // frame writes to a distinct slot rather than mutating the previous frame's Bitmap in place.
+    // Never call Bitmap.recycle() eagerly: Compose/RenderThread may still sample a prior slot.
+    private val fallbackBitmapPool = arrayOfNulls<Bitmap>(FALLBACK_BITMAP_POOL_SIZE)
+    private var fallbackPoolIndex: Int = 0
+
+    // Track whether the last render had content.
     @Volatile var hasActiveSubtitles: Boolean = false
         private set
 
@@ -173,20 +190,62 @@ class LibassRenderer(
     }
 
     /**
+     * Attaches or detaches the single-writer [SubtitleSurfacePresenter].
+     *
+     * Because `libass_jni.c` returns `NULL` on unchanged timestamps (`changed == 0 &&
+     * has_cached_frame == 1`), attaching a new presenter immediately re-blits the current native
+     * pixel buffer when subtitles are active, and detaching back to emergency fallback immediately
+     * publishes the current buffer into the 3-slot fallback ring — never invoking `clearCache()`
+     * (which flushes active ASS events).
+     */
+    internal fun setSurfacePresenter(presenter: SubtitleSurfacePresenter?) {
+        if (destroyed) return
+        surfaceOutputActive = presenter != null
+        postWork("setSurfacePresenter") {
+            surfacePresenter = presenter
+            if (hasActiveSubtitles && nativeCtx != 0L) {
+                val buffer = nativeGetBuffer(nativeCtx)
+                if (buffer != null) {
+                    buffer.rewind()
+                    if (presenter != null) {
+                        val bmp = acquireDirectBitmap()
+                        bmp.copyPixelsFromBuffer(buffer)
+                        presenter.presentBitmapOnWorker(bmp)
+                        lastResult = RenderResult(hasContent = true, bitmap = null)
+                    } else {
+                        val bmp = acquireNextFallbackBitmap()
+                        bmp.copyPixelsFromBuffer(buffer)
+                        lastResult = RenderResult(hasContent = true, bitmap = bmp)
+                    }
+                }
+            } else if (presenter != null) {
+                presenter.clearOnWorker(force = true)
+            }
+        }
+    }
+
+    /**
      * Update render resolution and storage size.
-     * @param newWidth physical pixels width of the display panel.
-     * @param newHeight physical pixels height of the display panel.
-     * @param storageW pixel width of the original video (for correct positioning).
-     * @param storageH pixel height of the original video.
+     * @param newWidth pixel width of the raster subtitle buffer.
+     * @param newHeight pixel height of the raster subtitle buffer.
+     * @param storageW display pixel width of the video (for exact ASS coordinate placement).
+     * @param storageH display pixel height of the video.
      */
     fun resize(newWidth: Int, newHeight: Int, storageW: Int = 0, storageH: Int = 0) {
         if (destroyed) return
-        Timber.d("subtitle: resize %dx%d → %dx%d storage=%dx%d", width, height, newWidth, newHeight, storageW, storageH)
+        val safeW = newWidth.coerceAtLeast(1)
+        val safeH = newHeight.coerceAtLeast(1)
+        Timber.d("subtitle: resize %dx%d → %dx%d storage=%dx%d", width, height, safeW, safeH, storageW, storageH)
         postWork("resize") {
-            width = newWidth
-            height = newHeight
-            if (nativeCtx != 0L) nativeResize(nativeCtx, newWidth, newHeight, storageW, storageH)
-            cachedBitmap = null
+            if (width == safeW && height == safeH && storageW == 0 && storageH == 0) return@postWork
+            width = safeW
+            height = safeH
+            renderWidth = safeW
+            renderHeight = safeH
+            if (nativeCtx != 0L) nativeResize(nativeCtx, safeW, safeH, storageW, storageH)
+            directBitmap = null
+            fallbackBitmapPool.fill(null)
+            fallbackPoolIndex = 0
         }
     }
 
@@ -197,6 +256,30 @@ class LibassRenderer(
     fun setDefaultFamily(family: String) {
         postWork("setDefaultFamily") {
             if (nativeCtx != 0L) nativeSetDefaultFamily(nativeCtx, family)
+        }
+    }
+
+    private fun acquireDirectBitmap(): Bitmap {
+        val existing = directBitmap
+        if (existing != null && existing.width == width && existing.height == height) {
+            return existing
+        }
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+            it.setHasAlpha(true)
+            directBitmap = it
+        }
+    }
+
+    private fun acquireNextFallbackBitmap(): Bitmap {
+        val slot = fallbackPoolIndex
+        fallbackPoolIndex = (fallbackPoolIndex + 1) % FALLBACK_BITMAP_POOL_SIZE
+        val existing = fallbackBitmapPool[slot]
+        if (existing != null && existing.width == width && existing.height == height) {
+            return existing
+        }
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+            it.setHasAlpha(true)
+            fallbackBitmapPool[slot] = it
         }
     }
 
@@ -211,43 +294,55 @@ class LibassRenderer(
     /**
      * Request a subtitle frame render at the given playback time.
      *
-     * Non-blocking: posts work to the renderer thread and returns the most recently
-     * completed frame. A 16 ms caller-side budget is not viable — heavy anime karaoke
-     * and sign lines can produce 200–900 image blits and take 40–70 ms to composite
-     * on the CPU, which would cause every single frame to be dropped. Callers poll
-     * this method on a loop; the cached [lastResult] is updated by the render thread
-     * as new frames complete.
+     * Non-blocking: posts work in FIFO order to the renderer thread (so lifecycle commands like
+     * `setSurfacePresenter` and `resize` are never overtaken) and returns the most recently
+     * completed frame.
      */
     fun renderFrame(timeMs: Long): RenderResult {
         if (destroyed) return RenderResult(hasContent = false)
         if (!renderInFlight) {
             renderInFlight = true
-            val posted = handler.postAtFrontOfQueue {
+            val posted = handler.post {
                 try {
-                    if (destroyed || nativeCtx == 0L) return@postAtFrontOfQueue
-                    val nativeResult = nativeRenderFrame(nativeCtx, timeMs) ?: return@postAtFrontOfQueue
+                    if (destroyed || nativeCtx == 0L) return@post
+                    val nativeResult = nativeRenderFrame(nativeCtx, timeMs) ?: return@post
                     val hasContent = nativeResult[0] != 0
+                    val hadContent = hasActiveSubtitles
                     hasActiveSubtitles = hasContent
+                    val activePresenter = surfacePresenter
                     if (!hasContent) {
-                        lastResult = RenderResult(hasContent = false)
-                        return@postAtFrontOfQueue
-                    }
-                    val buffer = nativeGetBuffer(nativeCtx) ?: return@postAtFrontOfQueue
-                    buffer.rewind()
-                    val bitmap = cachedBitmap?.takeIf { it.width == width && it.height == height }
-                        ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
-                            it.setHasAlpha(true)
-                            cachedBitmap = it
+                        if (activePresenter != null && hadContent) {
+                            activePresenter.clearOnWorker()
                         }
-                    bitmap.copyPixelsFromBuffer(buffer)
-                    lastResult = RenderResult(
-                        hasContent = true,
-                        bitmap = bitmap,
-                        dirtyX = nativeResult[1],
-                        dirtyY = nativeResult[2],
-                        dirtyW = nativeResult[3],
-                        dirtyH = nativeResult[4],
-                    )
+                        lastResult = RenderResult(hasContent = false, bitmap = null)
+                        return@post
+                    }
+                    val buffer = nativeGetBuffer(nativeCtx) ?: return@post
+                    buffer.rewind()
+                    if (activePresenter != null) {
+                        val bitmap = acquireDirectBitmap()
+                        bitmap.copyPixelsFromBuffer(buffer)
+                        activePresenter.presentBitmapOnWorker(bitmap)
+                        lastResult = RenderResult(
+                            hasContent = true,
+                            bitmap = null,
+                            dirtyX = nativeResult[1],
+                            dirtyY = nativeResult[2],
+                            dirtyW = nativeResult[3],
+                            dirtyH = nativeResult[4],
+                        )
+                    } else {
+                        val bitmap = acquireNextFallbackBitmap()
+                        bitmap.copyPixelsFromBuffer(buffer)
+                        lastResult = RenderResult(
+                            hasContent = true,
+                            bitmap = bitmap,
+                            dirtyX = nativeResult[1],
+                            dirtyY = nativeResult[2],
+                            dirtyW = nativeResult[3],
+                            dirtyH = nativeResult[4],
+                        )
+                    }
                 } finally {
                     renderInFlight = false
                 }
@@ -263,10 +358,13 @@ class LibassRenderer(
     fun destroy() {
         if (destroyed) return
         destroyed = true
+        surfaceOutputActive = false
         hasActiveSubtitles = false
-        cachedBitmap = null
         val posted =
             handler.post {
+                surfacePresenter = null
+                directBitmap = null
+                fallbackBitmapPool.fill(null)
                 if (nativeCtx != 0L) {
                     nativeDestroy(nativeCtx)
                     nativeCtx = 0L
@@ -275,6 +373,9 @@ class LibassRenderer(
             }
         if (!posted) {
             Timber.w("destroy: renderer thread already unavailable; destroying context on caller thread")
+            surfacePresenter = null
+            directBitmap = null
+            fallbackBitmapPool.fill(null)
             if (nativeCtx != 0L) {
                 nativeDestroy(nativeCtx)
                 nativeCtx = 0L

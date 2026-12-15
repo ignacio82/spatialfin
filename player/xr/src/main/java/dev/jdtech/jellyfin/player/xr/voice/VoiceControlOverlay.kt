@@ -86,7 +86,8 @@ fun VoiceControlOverlay(
 
     Orbiter(
         position = OrbiterPosition.TopCenter(
-            offset = DpVolumeOffset(y = 40.dp, z = OrbiterDefaults.Elevation),
+            // Clear the 2 cm co-located subtitle SurfaceEntity (+48 dp ≈ 4.2 cm in front of video).
+            offset = DpVolumeOffset(y = 40.dp, z = 48.dp),
         ),
     ) {
         VoiceOrbOverlay(

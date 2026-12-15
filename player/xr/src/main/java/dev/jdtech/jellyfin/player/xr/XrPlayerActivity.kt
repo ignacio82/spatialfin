@@ -492,9 +492,9 @@ class XrPlayerActivity : AppCompatActivity() {
         recordLaunchPhase("onCreate:subtitle-prefs-ready")
 
         if (!stereoPlayback) {
-            // Initial dimensions are a placeholder — we resize() below as soon as
-            // ExoPlayer reports the actual Format size via onVideoSizeChanged so
-            // libass renders at the native video resolution (pixel-perfect cues).
+            // Initial dimensions are a placeholder — SpatialPlayerScreen owns the single
+            // resize() path via resolveSubtitleBufferSize(videoSize, PAR, stereoMode) so
+            // libass and the co-located transparent SurfaceEntity stay 1:1 in sync.
             libassRenderer =
                 runCatching { LibassRenderer(1920, 1080).apply { init() } }
                     .onFailure { Timber.w(it, "subtitle: failed to initialize LibassRenderer") }
@@ -663,23 +663,6 @@ class XrPlayerActivity : AppCompatActivity() {
             Timber.i("XrPlayer: prepared split-A/V video master (holdAtStart=%b, awaiting session verification)", splitAvHoldAtStart)
         }
 
-        // Match the libass render resolution to the actual video size. Without this
-        // we render 1080p ASS cues and upscale them into the panel, which shows as
-        // fuzzy edges on 4K content.
-        if (libassRenderer != null) {
-            player.addListener(
-                object : androidx.media3.common.Player.Listener {
-                    override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
-                        val w = videoSize.width
-                        val h = videoSize.height
-                        if (w > 0 && h > 0) {
-                            Timber.i("subtitle: video size changed %dx%d — resizing libass renderer", w, h)
-                            libassRenderer?.resize(w, h, w, h)
-                        }
-                    }
-                }
-            )
-        }
         Timber.d("XrPlayer: step 2 — replacePlayer done")
         recordLaunchPhase("onCreate:player-replaced")
 
@@ -844,9 +827,13 @@ class XrPlayerActivity : AppCompatActivity() {
     private fun startFontsPreloadIfEligible() {
         if (!fontsLoadStarted.compareAndSet(false, true)) return
         val id = launchedItemId
-        val isAuth =
-            sessionActivationCoordinator.sessionState.value.sessionMode == SessionMode.SERVER_AUTHENTICATED
-        if (!initialSessionVerified || !isAuth || viewModel.isOfflineLocalPlayback || id == null) {
+        if (!initialSessionVerified || viewModel.isOfflineLocalPlayback || id == null) {
+            Timber.i(
+                "subtitle: skipping embedded ASS font preload verified=%b offline=%b itemId=%s",
+                initialSessionVerified,
+                viewModel.isOfflineLocalPlayback,
+                id,
+            )
             fontsDeferred.complete(emptyList())
             return
         }
@@ -854,9 +841,22 @@ class XrPlayerActivity : AppCompatActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             var loaded: List<Pair<String, ByteArray>> = emptyList()
             try {
-                loaded = runCatching { loadLibassFonts(id, bitrate) }
-                    .onFailure { err -> Timber.w(err, "subtitle: preload embedded ASS fonts failed") }
-                    .getOrDefault(emptyList())
+                val state = runCatching { sessionActivationCoordinator.ensureInitialized() }
+                    .onFailure { err ->
+                        Timber.w(err, "subtitle: ensureInitialized failed before ASS font preload")
+                    }
+                    .getOrNull()
+                if (state?.sessionMode == SessionMode.SERVER_AUTHENTICATED) {
+                    loaded = runCatching { loadLibassFonts(id, bitrate) }
+                        .onFailure { err -> Timber.w(err, "subtitle: preload embedded ASS fonts failed") }
+                        .getOrDefault(emptyList())
+                } else {
+                    Timber.i(
+                        "subtitle: skipping embedded ASS font preload sessionMode=%s itemId=%s",
+                        state?.sessionMode,
+                        id,
+                    )
+                }
             } finally {
                 fontsDeferred.complete(loaded)
             }

@@ -565,12 +565,24 @@ fun SpatialPlayerScreen(
     var videoWidth by remember { mutableFloatStateOf(DEFAULT_VIDEO_WIDTH_METERS) }
     var videoHeight by remember { mutableFloatStateOf(DEFAULT_VIDEO_HEIGHT_METERS) }
 
+    val subtitleSurfaceController = remember { XrSubtitleSurfaceController() }
+    val useSurfaceBackend = !XrSubtitleDebugOverrides.forceSpatialPanelFallback &&
+        !subtitleSurfaceController.fallbackActive &&
+        subtitleSurfaceController.activeSurface != null
+    val isSubtitleCurved = effectiveCurvedScreenEnabled &&
+        !(wallPinActive && !lcrScreenLockActive) &&
+        !immersiveProjection &&
+        effectiveCurvePreset.radiusMeters > 0f
+
     val libass = rememberLibassRenderer(
         player = player,
         currentStereoMode = currentStereoMode,
         libassUsagePref = libassUsagePref,
         libassRenderer = libassRenderer,
         subtitleOffsetMs = subtitleOffsetMs,
+        visualSubtitlesEnabled = uiState.visualSubtitlesEnabled,
+        surfaceOutputActive = useSurfaceBackend,
+        reportToMcp = true,
         onCueRecorded = subtitleContext::recordCueLine,
     )
 
@@ -808,16 +820,23 @@ fun SpatialPlayerScreen(
         val headPose = computeHeadCenteredPose(session)
         val (spherePose, overlayPose) = computeImmersiveViewerPoses(headPose, UI_DEPTH_METERS)
         lastAnchorHeadPos.value = headPose?.translation ?: Vector3.Zero
+        VideoStageRig.applyImmersivePoses(
+            videoEntity = videoEntity.value,
+            videoRoot = videoRootEntity.value,
+            subtitleController = subtitleSurfaceController,
+            spherePose = spherePose,
+            overlayPose = overlayPose,
+        )
         runCatching {
-            videoRootEntity.value?.setPose(spherePose)
-            videoEntity.value?.setPose(spherePose)
             uiRootEntity.value?.let { root ->
                 root.setPose(overlayPose)
                 root.setScale(videoPanelScale)
             }
-            subtitleRootEntity.value?.let { root ->
-                root.setPose(overlayPose)
-                root.setScale(videoPanelScale)
+            if (!useSurfaceBackend) {
+                subtitleRootEntity.value?.let { root ->
+                    root.setPose(overlayPose)
+                    root.setScale(1.0f)
+                }
             }
         }
         lastReportedMovePose.value = spherePose
@@ -862,28 +881,26 @@ fun SpatialPlayerScreen(
         val targetPose = computeViewerCenteredPanelPose(headPose, targetDepth, manualPitch)
         val projectedOverlayPose = projectOverlayPoseTowardViewer(targetPose, headPos, UI_DEPTH_METERS)
         lastReportedMovePose.value = targetPose
-        runCatching {
-            videoRootEntity.value?.let { root ->
-                root.setPose(targetPose)
-                root.setScale(targetScale)
-            }
-        }
-        runCatching {
-            videoEntity.value?.let { surface ->
-                surface.setPose(targetPose)
-                surface.setScale(targetScale)
-            }
-        }
+        VideoStageRig.applyPoseAndScale(
+            videoEntity = videoEntity.value,
+            videoRoot = videoRootEntity.value,
+            subtitleController = subtitleSurfaceController,
+            videoPose = targetPose,
+            videoScale = targetScale,
+            isCurved = isSubtitleCurved,
+        )
         runCatching {
             uiRootEntity.value?.let { root ->
                 root.setPose(projectedOverlayPose)
                 root.setScale(targetScale)
             }
         }
-        runCatching {
-            subtitleRootEntity.value?.let { root ->
-                root.setPose(projectedOverlayPose)
-                root.setScale(targetScale)
+        if (!useSurfaceBackend) {
+            runCatching {
+                subtitleRootEntity.value?.let { root ->
+                    root.setPose(projectedOverlayPose)
+                    root.setScale(targetScale)
+                }
             }
         }
         savePlayerRootPose(viewModel, targetPose)
@@ -951,12 +968,12 @@ fun SpatialPlayerScreen(
                         }
                     videoPanelScale = updatedScale
                     savePlayerRootScale(viewModel, updatedScale)
-                    videoRootEntity.value?.let { root ->
-                        runCatching { root.setScale(updatedScale) }
-                    }
-                    videoEntity.value?.let { surface ->
-                        runCatching { surface.setScale(updatedScale) }
-                    }
+                    VideoStageRig.applyScaleOnly(
+                        videoEntity = videoEntity.value,
+                        videoRoot = videoRootEntity.value,
+                        subtitleController = subtitleSurfaceController,
+                        videoScale = updatedScale,
+                    )
                 },
                 onAdjustDistance = { delta, reset ->
                     val updatedDepth = if (reset) {
@@ -1712,16 +1729,20 @@ fun SpatialPlayerScreen(
         )
         val newUiPose = projectOverlayPoseTowardViewer(newVideoPose, headPos, UI_DEPTH_METERS)
 
-        videoRoot.setPose(newVideoPose)
-        videoRoot.setScale(videoPanelScale)
-        videoEntity.value?.let { surface ->
-            surface.setPose(newVideoPose)
-            surface.setScale(videoPanelScale)
-        }
+        VideoStageRig.applyPoseAndScale(
+            videoEntity = videoEntity.value,
+            videoRoot = videoRoot,
+            subtitleController = subtitleSurfaceController,
+            videoPose = newVideoPose,
+            videoScale = videoPanelScale,
+            isCurved = isSubtitleCurved,
+        )
         uiRoot.setPose(newUiPose)
         uiRoot.setScale(videoPanelScale)
-        subtitleRoot.setPose(newUiPose)
-        subtitleRoot.setScale(videoPanelScale)
+        if (!useSurfaceBackend) {
+            subtitleRoot.setPose(newUiPose)
+            subtitleRoot.setScale(videoPanelScale)
+        }
         lastReportedMovePose.value = newVideoPose
 
         // Persist the new base position.
@@ -1740,15 +1761,15 @@ fun SpatialPlayerScreen(
             val rollbackPose = preMoveSnapshotPose ?: savedPlayerPose
             val rollbackHeadPos = preMoveSnapshotHeadPos ?: lastAnchorHeadPos.value
             lastAnchorHeadPos.value = rollbackHeadPos
+            VideoStageRig.applyPoseAndScale(
+                videoEntity = videoEntity.value,
+                videoRoot = videoRootEntity.value,
+                subtitleController = subtitleSurfaceController,
+                videoPose = rollbackPose,
+                videoScale = videoPanelScale,
+                isCurved = isSubtitleCurved,
+            )
             runCatching {
-                videoRootEntity.value?.let { root ->
-                    root.setPose(rollbackPose)
-                    root.setScale(videoPanelScale)
-                }
-                videoEntity.value?.let { surface ->
-                    surface.setPose(rollbackPose)
-                    surface.setScale(videoPanelScale)
-                }
                 val uiRoot = uiRootEntity.value
                 val subRoot = subtitleRootEntity.value
                 if (uiRoot != null && subRoot != null) {
@@ -1907,12 +1928,14 @@ fun SpatialPlayerScreen(
                             initialPose.translation,
                             viewerFacingRotation(initialPose.translation, headPos ?: Vector3.Zero, allowPitch = true),
                         )
-                        runCatching {
-                            entity.setPose(startPose)
-                            entity.setScale(videoPanelScale)
-                            videoRoot.setPose(startPose)
-                            videoRoot.setScale(videoPanelScale)
-                        }
+                        VideoStageRig.applyPoseAndScale(
+                            videoEntity = entity,
+                            videoRoot = videoRoot,
+                            subtitleController = subtitleSurfaceController,
+                            videoPose = startPose,
+                            videoScale = videoPanelScale,
+                            isCurved = isSubtitleCurved,
+                        )
                         androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
                             lastReportedMovePose.value = startPose
                             // Do not update videoDepth yet to avoid triggering LaunchedEffect fights
@@ -1954,12 +1977,14 @@ fun SpatialPlayerScreen(
                             headPos = headPos,
                             grabDepthMeters = grabDepth,
                         )
-                        runCatching {
-                            entity.setPose(depthPreservedPose)
-                            entity.setScale(videoPanelScale)
-                            videoRoot.setPose(depthPreservedPose)
-                            videoRoot.setScale(videoPanelScale)
-                        }
+                        VideoStageRig.applyPoseAndScale(
+                            videoEntity = entity,
+                            videoRoot = videoRoot,
+                            subtitleController = subtitleSurfaceController,
+                            videoPose = depthPreservedPose,
+                            videoScale = videoPanelScale,
+                            isCurved = isSubtitleCurved,
+                        )
                         androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
                             lastReportedMovePose.value = depthPreservedPose
                         }
@@ -2001,12 +2026,14 @@ fun SpatialPlayerScreen(
                             viewerFacingRotation(finalTranslation, headPos ?: Vector3.Zero, allowPitch = true),
                         )
                         val effectiveDepth = extractVideoDepth(endPose, videoDepth, headPos)
-                        runCatching {
-                            entity.setPose(endPose)
-                            entity.setScale(videoPanelScale)
-                            videoRoot.setPose(endPose)
-                            videoRoot.setScale(videoPanelScale)
-                        }
+                        VideoStageRig.applyPoseAndScale(
+                            videoEntity = entity,
+                            videoRoot = videoRoot,
+                            subtitleController = subtitleSurfaceController,
+                            videoPose = endPose,
+                            videoScale = videoPanelScale,
+                            isCurved = isSubtitleCurved,
+                        )
                         androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
                             lastReportedMovePose.value = endPose
                             videoDepth = effectiveDepth
@@ -2049,12 +2076,14 @@ fun SpatialPlayerScreen(
                 // SceneCore can briefly re-home a movable entity until the first interaction.
                 // Re-apply the intended launch layout after the movable component attaches so the
                 // screen starts in the cinema baseline instead of snapping there on first tap.
-                runCatching {
-                    videoRoot.setPose(videoCreatePose)
-                    videoRoot.setScale(videoPanelScale)
-                    surfaceEntity.setPose(videoCreatePose)
-                    surfaceEntity.setScale(videoPanelScale)
-                }
+                VideoStageRig.applyPoseAndScale(
+                    videoEntity = surfaceEntity,
+                    videoRoot = videoRoot,
+                    subtitleController = subtitleSurfaceController,
+                    videoPose = videoCreatePose,
+                    videoScale = videoPanelScale,
+                    isCurved = isSubtitleCurved,
+                )
                 syncViewerProjectedOverlayRoots(
                     videoCreatePose,
                     videoPanelScale,
@@ -2067,9 +2096,14 @@ fun SpatialPlayerScreen(
             } else {
                 // Immersive: lock the surface centred on the head and the overlays
                 // a fixed distance straight ahead.
+                VideoStageRig.applyImmersivePoses(
+                    videoEntity = surfaceEntity,
+                    videoRoot = videoRoot,
+                    subtitleController = subtitleSurfaceController,
+                    spherePose = videoCreatePose,
+                    overlayPose = overlayCreatePose,
+                )
                 runCatching {
-                    videoRoot.setPose(videoCreatePose)
-                    surfaceEntity.setPose(videoCreatePose)
                     uiRoot.setPose(overlayCreatePose)
                     subtitleRoot.setPose(overlayCreatePose)
                 }
@@ -2162,6 +2196,10 @@ fun SpatialPlayerScreen(
                 val p = safeGetEntityPose(e)
                 entities.add(EntityInfo("VideoSurface", e.javaClass.simpleName, p?.translation?.x ?: 0f, p?.translation?.y ?: 0f, p?.translation?.z ?: 0f, 1f, true))
             }
+            subtitleSurfaceController.entity?.let { e ->
+                val p = safeGetEntityPose(e)
+                entities.add(EntityInfo("SubtitleSurface", e.javaClass.simpleName, p?.translation?.x ?: 0f, p?.translation?.y ?: 0f, p?.translation?.z ?: 0f, 1f, useSurfaceBackend))
+            }
             if (pausedMascotAvailable) {
                 val p = PausedMascotPose.translation
                 entities.add(EntityInfo("Mascot", "SpatialGltfModel", p.x, p.y, p.z, 1.35f, pausedMascotVisible))
@@ -2189,20 +2227,30 @@ fun SpatialPlayerScreen(
             }
             val poseToMirror = lastReportedMovePose.value ?: safeGetEntityPose(videoRoot)
             poseToMirror?.let { pose ->
-                videoEntity.value?.let { surface ->
-                    runCatching {
-                        surface.setPose(pose)
-                        surface.setScale(videoPanelScale)
-                    }
-                }
-                syncViewerProjectedOverlayRoots(
-                    pose,
-                    videoPanelScale,
-                    lastAnchorHeadPos.value,
-                    uiRoot,
-                    subtitleRoot,
-                    UI_DEPTH_METERS,
+                VideoStageRig.applyPoseAndScale(
+                    videoEntity = videoEntity.value,
+                    videoRoot = null,
+                    subtitleController = subtitleSurfaceController,
+                    videoPose = pose,
+                    videoScale = videoPanelScale,
+                    isCurved = isSubtitleCurved,
                 )
+                if (useSurfaceBackend) {
+                    val projectedPose = projectOverlayPoseTowardViewer(pose, lastAnchorHeadPos.value, UI_DEPTH_METERS)
+                    runCatching {
+                        uiRoot.setScale(videoPanelScale)
+                        uiRoot.setPose(projectedPose)
+                    }
+                } else {
+                    syncViewerProjectedOverlayRoots(
+                        pose,
+                        videoPanelScale,
+                        lastAnchorHeadPos.value,
+                        uiRoot,
+                        subtitleRoot,
+                        UI_DEPTH_METERS,
+                    )
+                }
             }
             delay(100L)
         }
@@ -2373,19 +2421,22 @@ fun SpatialPlayerScreen(
                     )
                     entityForProjection.stereoMode =
                         mapStereoMode(currentStereoMode) ?: SurfaceEntity.StereoMode.MONO
-                    entityForProjection.setScale(1.0f)
-                    entityForProjection.setPose(spherePose)
-                    videoRootEntity.value?.let {
-                        it.setScale(1.0f)
-                        it.setPose(spherePose)
-                    }
+                    VideoStageRig.applyImmersivePoses(
+                        videoEntity = entityForProjection,
+                        videoRoot = videoRootEntity.value,
+                        subtitleController = subtitleSurfaceController,
+                        spherePose = spherePose,
+                        overlayPose = overlayPose,
+                    )
                     uiRootEntity.value?.let {
                         it.setScale(1.0f)
                         it.setPose(overlayPose)
                     }
-                    subtitleRootEntity.value?.let {
-                        it.setScale(1.0f)
-                        it.setPose(overlayPose)
+                    if (!useSurfaceBackend) {
+                        subtitleRootEntity.value?.let {
+                            it.setScale(1.0f)
+                            it.setPose(overlayPose)
+                        }
                     }
                     entityForProjection.edgeFeatheringParams =
                         if (currentProjection == ProjectionModeDetector.PROJECTION_180) {
@@ -2398,25 +2449,27 @@ fun SpatialPlayerScreen(
             }
             return@LaunchedEffect
         }
-        // 1. Recalculate video dimensions from the player if available.
+        // 1. Recalculate SAR/PAR- and stereo-aware video dimensions from the player if available.
         val videoSize = reportedVideoSize
-
-        if (videoSize.width > 0 && videoSize.height > 0) {
-            var aspectRatio = videoSize.width.toFloat() / videoSize.height.toFloat()
-            if (currentStereoMode == "sbs" && aspectRatio > 3.0f) aspectRatio /= 2f
-            else if (currentStereoMode == "top_bottom" && videoSize.height > videoSize.width) aspectRatio *= 2f
-            videoWidth = DEFAULT_VIDEO_WIDTH_METERS
-            videoHeight = videoWidth / aspectRatio
-        } else {
-            videoWidth = DEFAULT_VIDEO_WIDTH_METERS
-            videoHeight = videoWidth / (16f / 9f)
-        }
+        val displayAspectRatio = computeDisplayAspectRatio(
+            videoWidthPx = videoSize.width,
+            videoHeightPx = videoSize.height,
+            pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
+            stereoMode = currentStereoMode,
+        )
+        val worldQuad = computeVideoWorldSize(
+            displayAspectRatio = displayAspectRatio,
+            baseWidthMeters = DEFAULT_VIDEO_WIDTH_METERS,
+        )
+        videoWidth = worldQuad.width
+        videoHeight = worldQuad.height
         val sceneStereoMode = mapStereoMode(currentStereoMode) ?: SurfaceEntity.StereoMode.MONO
         Timber.i(
-            "XR_VIDEO: video geometry source=%dx%d ratio=%.4f requestedStereo=%s sceneStereo=%s world=%.3fm x %.3fm entityPresent=%b",
+            "XR_VIDEO: video geometry source=%dx%d par=%.3f ratio=%.4f requestedStereo=%s sceneStereo=%s world=%.3fm x %.3fm entityPresent=%b",
             videoSize.width,
             videoSize.height,
-            if (videoHeight > 0f) videoWidth / videoHeight else 0f,
+            videoSize.pixelWidthHeightRatio,
+            displayAspectRatio,
             currentStereoMode,
             sceneStereoMode,
             videoWidth,
@@ -2431,15 +2484,21 @@ fun SpatialPlayerScreen(
             entity = entity,
             projection = currentProjection,
             radiusMeters = VR_SPHERE_RADIUS_METERS,
-            quad = FloatSize2d(videoWidth, videoHeight),
+            quad = worldQuad,
             curvedScreenEnabled = effectiveCurvedScreenEnabled,
             wallPinActive = wallPinActive && !lcrScreenLockActive,
             curveRadiusMeters = effectiveCurvePreset.radiusMeters,
         )
         entity.stereoMode = sceneStereoMode
         if (!wallPinActive && !(lcrScreenLockActive && theaterAnchorSpace.value != null)) {
-            entity.setPose(lastReportedMovePose.value ?: savedPlayerPose)
-            entity.setScale(videoPanelScale)
+            VideoStageRig.applyPoseAndScale(
+                videoEntity = entity,
+                videoRoot = null,
+                subtitleController = subtitleSurfaceController,
+                videoPose = lastReportedMovePose.value ?: savedPlayerPose,
+                videoScale = videoPanelScale,
+                isCurved = isSubtitleCurved,
+            )
         }
         movableComponent.value?.size = videoMoveAffordanceBounds(
             videoWidth,
@@ -2499,12 +2558,14 @@ fun SpatialPlayerScreen(
                     val rollbackPose = preMoveSnapshotPose ?: savedPlayerPose
                     val rollbackHeadPos = preMoveSnapshotHeadPos ?: lastAnchorHeadPos.value
                     lastAnchorHeadPos.value = rollbackHeadPos
-                    videoRootEntity.value?.let { root ->
-                        root.setPose(rollbackPose)
-                        root.setScale(videoPanelScale)
-                    }
-                    videoSurface.setPose(rollbackPose)
-                    videoSurface.setScale(videoPanelScale)
+                    VideoStageRig.applyPoseAndScale(
+                        videoEntity = videoSurface,
+                        videoRoot = videoRootEntity.value,
+                        subtitleController = subtitleSurfaceController,
+                        videoPose = rollbackPose,
+                        videoScale = videoPanelScale,
+                        isCurved = isSubtitleCurved,
+                    )
                     uiRootEntity.value?.let { uiRoot ->
                         subtitleRootEntity.value?.let { subRoot ->
                             syncViewerProjectedOverlayRoots(
@@ -2560,11 +2621,13 @@ fun SpatialPlayerScreen(
         if (XrLcrScreenLockPolicy.shouldSuppressStandaloneWallAnchor(theaterSnapshot)) {
             if (wallPinActive || wallAnchorSpace.value != null) {
                 val activitySpace = session.scene.activitySpace
-                runCatching {
-                    surface?.parent = activitySpace
-                    videoRoot?.parent = activitySpace
-                    subtitleRoot?.parent = activitySpace
-                }
+                VideoStageRig.applyParentAndPose(
+                    videoEntity = surface,
+                    videoRoot = videoRoot,
+                    subtitleController = subtitleSurfaceController,
+                    parent = activitySpace,
+                )
+                runCatching { subtitleRoot?.parent = activitySpace }
                 runCatching { wallAnchorSpace.value?.parent = null }
                 wallAnchorSpace.value = null
                 wallPinActive = false
@@ -2599,17 +2662,17 @@ fun SpatialPlayerScreen(
             )
             val panelPose = Pose(panelPos, rot)
             val subtitlePose = Pose(subtitlePos, rot)
+            VideoStageRig.applyParentAndPose(
+                videoEntity = surface,
+                videoRoot = videoRoot,
+                subtitleController = subtitleSurfaceController,
+                parent = anchor,
+                videoPose = panelPose,
+                videoScale = scale,
+                isCurved = false,
+                space = Space.ACTIVITY,
+            )
             runCatching {
-                surface?.apply {
-                    parent = anchor
-                    setPose(panelPose, androidx.xr.scenecore.Space.ACTIVITY)
-                    setScale(scale)
-                }
-                videoRoot?.apply {
-                    parent = anchor
-                    setPose(panelPose, androidx.xr.scenecore.Space.ACTIVITY)
-                    setScale(scale)
-                }
                 subtitleRoot?.apply {
                     parent = anchor
                     setPose(subtitlePose, androidx.xr.scenecore.Space.ACTIVITY)
@@ -2621,9 +2684,13 @@ fun SpatialPlayerScreen(
 
         fun detachFromWall() {
             val activitySpace = session.scene.activitySpace
+            VideoStageRig.applyParentAndPose(
+                videoEntity = surface,
+                videoRoot = videoRoot,
+                subtitleController = subtitleSurfaceController,
+                parent = activitySpace,
+            )
             runCatching {
-                surface?.parent = activitySpace
-                videoRoot?.parent = activitySpace
                 subtitleRoot?.parent = activitySpace
             }.onFailure { Timber.w(it, "WALL_ANCHOR: detach from wall failed") }
             runCatching { wallAnchorSpace.value?.parent = null }
@@ -2751,11 +2818,13 @@ fun SpatialPlayerScreen(
                 theaterOpticalState != XrLcrScreenLockPolicy.OpticalAnchorState.IDLE
             if (theaterAnchorSpace.value != null) {
                 val activitySpace = session.scene.activitySpace
-                runCatching {
-                    surface.parent = activitySpace
-                    videoRoot?.parent = activitySpace
-                    subtitleRoot?.parent = activitySpace
-                }
+                VideoStageRig.applyParentAndPose(
+                    videoEntity = surface,
+                    videoRoot = videoRoot,
+                    subtitleController = subtitleSurfaceController,
+                    parent = activitySpace,
+                )
+                runCatching { subtitleRoot?.parent = activitySpace }
                 runCatching { theaterAnchorSpace.value?.parent = null }
                 theaterAnchorSpace.value = null
             }
@@ -2782,12 +2851,14 @@ fun SpatialPlayerScreen(
             videoDepth = layout.depthMeters
             videoPanelScale = layout.scale
             lastReportedMovePose.value = frame0Pose
-            runCatching {
-                surface.setPose(frame0Pose)
-                surface.setScale(layout.scale)
-                videoRoot?.setPose(frame0Pose)
-                videoRoot?.setScale(layout.scale)
-            }
+            VideoStageRig.applyPoseAndScale(
+                videoEntity = surface,
+                videoRoot = videoRoot,
+                subtitleController = subtitleSurfaceController,
+                videoPose = frame0Pose,
+                videoScale = layout.scale,
+                isCurved = isSubtitleCurved,
+            )
         }
 
         if (theaterAnchorRestoreAttempted) return@LaunchedEffect
@@ -2823,15 +2894,17 @@ fun SpatialPlayerScreen(
                 theaterAnchorSpace.value = restored
                 videoPanelScale = layout.scale
                 lastReportedMovePose.value = panelPose
+                VideoStageRig.applyParentAndPose(
+                    videoEntity = surface,
+                    videoRoot = videoRoot,
+                    subtitleController = subtitleSurfaceController,
+                    parent = restored,
+                    videoPose = panelPose,
+                    videoScale = layout.scale,
+                    isCurved = isSubtitleCurved,
+                    space = Space.ACTIVITY,
+                )
                 runCatching {
-                    surface.parent = restored
-                    surface.setPose(panelPose, androidx.xr.scenecore.Space.ACTIVITY)
-                    surface.setScale(layout.scale)
-                    videoRoot?.apply {
-                        parent = restored
-                        setPose(panelPose, androidx.xr.scenecore.Space.ACTIVITY)
-                        setScale(layout.scale)
-                    }
                     subtitleRoot?.apply {
                         parent = restored
                         setPose(
@@ -2907,58 +2980,79 @@ fun SpatialPlayerScreen(
     // We are bringing it closer to 1.75 m (sweet spot).
     val uiAnchorZDp = 0f
 
-    LaunchedEffect(subtitlePanelWidthDp, subtitlePanelHeightDp, density.density, reportedVideoSize) {
-        // Preserve panel aspect ratio in the render buffer. Clamping each axis
-        // independently (coerceIn per-axis) silently distorts aspect for ultra-wide
-        // or ultra-tall panels — and any bitmap/panel aspect mismatch shifts every
-        // \pos/\an positioned subtitle because Image uses FillBounds downstream.
-        val targetW = (subtitlePanelWidthDp * density.density).coerceAtLeast(1f)
-        val targetH = (subtitlePanelHeightDp * density.density).coerceAtLeast(1f)
-        val maxScale = minOf(7680f / targetW, 4320f / targetH)
-        val minScale = maxOf(1280f / targetW, 720f / targetH)
-        val scale = when {
-            maxScale < 1f -> maxScale // oversize — shrink uniformly to stay under memory caps
-            minScale > 1f -> minScale // undersize — enlarge uniformly to hit min quality floor
-            else -> 1f
-        }
-        val renderWidth = (targetW * scale).toInt().coerceIn(1280, 7680)
-        val renderHeight = (targetH * scale).toInt().coerceIn(720, 4320)
-        val videoW = reportedVideoSize.width
-        val videoH = reportedVideoSize.height
-        Timber.d(
-            "subtitle: panel geometry mode=%s useLibass=%b panel=%.1fdp x %.1fdp density=%.3f render=%dx%d video=%dx%d finalTextSp=%.1f z=%.1fdp",
-            currentStereoMode,
-            libass.useLibass,
-            subtitlePanelWidthDp,
-            subtitlePanelHeightDp,
-            density.density,
-            renderWidth,
-            renderHeight,
-            videoW,
-            videoH,
-            finalSubtitleSize,
-            subtitlePanelZDp,
-        )
-        // Always resize so the frame buffer tracks the panel. When the video dimensions
-        // aren't reported yet (pre-first-frame), reuse the render size as a neutral
-        // storage size; nativeInit has already seeded this, and nativeResize will update
-        // it once videoW/H arrive. Passing 0 here would leave storage_size stale.
-        val storageW = if (videoW > 0) videoW else renderWidth
-        val storageH = if (videoH > 0) videoH else renderHeight
-        libassRenderer?.resize(renderWidth, renderHeight, storageW, storageH)
+    val virtualPixelsPerMeter = remember(session) {
+        runCatching { session.scene.virtualPixelDensity.pixelsPerMeter }.getOrDefault(0f)
     }
+    val fallbackSubtitleMetrics = remember(
+        videoWidth,
+        videoHeight,
+        videoPanelScale,
+        videoDepth,
+        virtualPixelsPerMeter,
+        density.density,
+        immersiveProjection,
+    ) {
+        computeFallbackPanelMetrics(
+            videoWidthMeters = videoWidth,
+            videoHeightMeters = videoHeight,
+            videoScale = videoPanelScale,
+            videoDepthMeters = videoDepth,
+            uiDepthMeters = UI_DEPTH_METERS,
+            pixelsPerMeter = virtualPixelsPerMeter,
+            density = density.density,
+            immersiveProjection = immersiveProjection,
+        )
+    }
+
+    XrSubtitleSurfaceHostEffects(
+        session = session,
+        controller = subtitleSurfaceController,
+        libassRenderer = libassRenderer,
+        libass = libass,
+        videoSize = reportedVideoSize,
+        currentStereoMode = currentStereoMode,
+        videoWidth = videoWidth,
+        videoHeight = videoHeight,
+        videoPoseProvider = {
+            lastReportedMovePose.value
+                ?: videoEntity.value?.let(::safeGetEntityPose)
+                ?: savedPlayerPose
+        },
+        videoScaleProvider = {
+            if (wallPinActive && !lcrScreenLockActive) {
+                WallAnchor.panelScale(DEFAULT_VIDEO_WIDTH_METERS)
+            } else {
+                videoPanelScale
+            }
+        },
+        activeParentProvider = {
+            when {
+                lcrScreenLockActive && theaterAnchorSpace.value != null -> theaterAnchorSpace.value
+                wallPinActive && wallAnchorSpace.value != null -> wallAnchorSpace.value
+                else -> runCatching { session.scene.activitySpace }.getOrNull()
+            }
+        },
+        immersiveOverlayPoseProvider = {
+            val headPose = computeHeadCenteredPose(session)
+            computeImmersiveViewerPoses(headPose, UI_DEPTH_METERS).second
+        },
+        curvedScreenEnabled = effectiveCurvedScreenEnabled,
+        wallPinActive = wallPinActive && !lcrScreenLockActive,
+        curveRadiusMeters = effectiveCurvePreset.radiusMeters,
+        immersiveProjection = immersiveProjection,
+        visualSubtitlesEnabled = uiState.visualSubtitlesEnabled,
+        xrSubtitleSize = xrSubtitleSize.toInt(),
+        captionStyle = captionStyle,
+    )
 
     // Controls at same depth as UI anchor.
     val controlsZDp = 0f
 
-    // Enable the subtitle root entity only when there is actual subtitle content.
-    // The SpatialPanel must stay alive in composition at all times (to prevent a flash on first
-    // appearance), but a disabled Entity does not participate in SceneCore raycast
-    // hit-testing.  When disabled, grab gestures pass straight through to the video entity's
-    // MovableComponent so the user can move the video even when subtitles are present.
+    // Emergency fallback SpatialPanel root is enabled ONLY when !useSurfaceBackend and there is
+    // active subtitle content so it never intercepts raycasts during primary SurfaceEntity mode.
     val hasSubtitleContent = uiState.visualSubtitlesEnabled && libass.hasSubtitleContent
-    LaunchedEffect(hasSubtitleContent, subtitleRootEntity.value) {
-        subtitleRootEntity.value?.setEnabled(hasSubtitleContent)
+    LaunchedEffect(hasSubtitleContent, useSurfaceBackend, subtitleRootEntity.value) {
+        subtitleRootEntity.value?.setEnabled(hasSubtitleContent && !useSurfaceBackend)
     }
 
     Subspace {
@@ -2982,62 +3076,14 @@ fun SpatialPlayerScreen(
         }
 
         val subtitleRoot = subtitleRootEntity.value
-        if (subtitleRoot != null) {
+        if (subtitleRoot != null && !useSurfaceBackend) {
             SceneCoreEntity(factory = { subtitleRoot }, modifier = SubspaceModifier) {
-                // Keep the subtitle panel entity alive even when there is no subtitle content.
-                // Recreating the SpatialPanel when a new line appears causes SceneCore to
-                // briefly render it at the subtitle root origin before the panel offset lands,
-                // which shows up as a flash below the screen.
-                if (libass.useLibass) {
-                    SpatialPanel(
-                        modifier = SubspaceModifier
-                            .width(subtitlePanelWidthDp.dp)
-                            .height(subtitlePanelHeightDp.dp)
-                            .offset(x = 0.dp, y = 0.dp, z = (subtitlePanelZDp + 50f).dp),
-                    ) {
-                        // Read libass.bitmap / libass.hasContent / libass.frameVersion
-                        // INSIDE the panel's content lambda, not at the SceneCoreEntity
-                        // scope above. The libass render loop bumps these on every
-                        // frame; reading at the outer scope used to recompose the
-                        // SpatialPanel's siblings (the Media3 fallback branch) too.
-                        val currentBitmap = libass.bitmap
-                        val showLibassContent = libass.hasContent && currentBitmap != null
-                        if (showLibassContent) {
-                            key(libass.overlayAttachmentVersion, libass.frameVersion) {
-                                Image(
-                                    painter = BitmapPainter(currentBitmap.asImageBitmap(), filterQuality = FilterQuality.High),
-                                    contentDescription = null,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.FillBounds,
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    SpatialPanel(
-                        modifier = SubspaceModifier
-                            .width(subtitlePanelWidthDp.dp)
-                            .height(subtitlePanelHeightDp.dp)
-                            .offset(x = 0.dp, y = 0.dp, z = subtitlePanelZDp.dp),
-                    ) {
-                        AndroidView(
-                            factory = { context ->
-                                SubtitleView(context).apply {
-                                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                    setBottomPaddingFraction(0.04f)
-                                    setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, finalSubtitleSize)
-                                    setStyle(captionStyle)
-                                }
-                            },
-                            update = { view ->
-                                view.setStyle(captionStyle)
-                                view.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, finalSubtitleSize)
-                                view.setCues(libass.currentCues)
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
+                XrSubtitleFallbackPanel(
+                    metrics = fallbackSubtitleMetrics,
+                    libass = libass,
+                    xrSubtitleSize = xrSubtitleSize.toInt(),
+                    captionStyle = captionStyle,
+                )
             }
         }
 
@@ -3229,22 +3275,24 @@ fun SpatialPlayerScreen(
                                         videoDepth = layout.depthMeters
                                         videoPanelScale = layout.scale
                                         lastReportedMovePose.value = snapPose
+                                        VideoStageRig.applyPoseAndScale(
+                                            videoEntity = videoEntity.value,
+                                            videoRoot = videoRootEntity.value,
+                                            subtitleController = subtitleSurfaceController,
+                                            videoPose = snapPose,
+                                            videoScale = layout.scale,
+                                            isCurved = isSubtitleCurved,
+                                        )
                                         runCatching {
-                                            videoEntity.value?.apply {
-                                                setPose(snapPose)
-                                                setScale(layout.scale)
-                                            }
-                                            videoRootEntity.value?.apply {
-                                                setPose(snapPose)
-                                                setScale(layout.scale)
-                                            }
                                             uiRootEntity.value?.apply {
                                                 setPose(overlayPose)
                                                 setScale(layout.scale)
                                             }
-                                            subtitleRootEntity.value?.apply {
-                                                setPose(overlayPose)
-                                                setScale(layout.scale)
+                                            if (!useSurfaceBackend) {
+                                                subtitleRootEntity.value?.apply {
+                                                    setPose(overlayPose)
+                                                    setScale(layout.scale)
+                                                }
                                             }
                                         }
                                         theaterOpticalState = XrLcrScreenLockPolicy.OpticalAnchorState.ANCHORED

@@ -119,24 +119,39 @@ internal fun XrFCastInboundPlayerScreen(
     session: Session,
     player: ExoPlayer,
     requestState: StateFlow<ExternalStreamRequest?>,
-    cuesState: StateFlow<List<androidx.media3.common.text.Cue>>,
-    libassBitmapState: StateFlow<Bitmap?>,
-    libassFrameVersionState: StateFlow<Int>,
-    libassEnabled: Boolean,
+    libassRenderer: LibassRenderer?,
     preferences: AppPreferences,
     onSurfaceAttached: () -> Unit,
     onExit: () -> Unit,
-    onSubtitleResize: (Int, Int, Int, Int) -> Unit,
     spatialAudioController: XrSpatialAudioController? = null,
     syncController: dev.jdtech.jellyfin.player.core.sync.AudioSubtitleSyncController? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val request by requestState.collectAsState()
-    val cues by cuesState.collectAsState()
-    val libassBitmap by libassBitmapState.collectAsState()
-    val libassFrameVersion by libassFrameVersionState.collectAsState()
     var videoEntity by remember { mutableStateOf<SurfaceEntity?>(null) }
+    val subtitleSurfaceController = remember { XrSubtitleSurfaceController() }
+    val useSurfaceBackend = !XrSubtitleDebugOverrides.forceSpatialPanelFallback &&
+        !subtitleSurfaceController.fallbackActive &&
+        subtitleSurfaceController.activeSurface != null
+    val libassUsagePref = remember(preferences) {
+        preferences.getValue(preferences.libassSubtitleUsage)
+    }
+    val xrSubtitleSize = remember(preferences) {
+        preferences.getValue(preferences.xrSubtitleSize)
+    }
+    val captionStyle = remember(preferences) {
+        val textColor = preferences.getValue(preferences.subtitleTextColor)
+        val bgColor = preferences.getValue(preferences.subtitleBackgroundColor)
+        androidx.media3.ui.CaptionStyleCompat(
+            textColor,
+            bgColor,
+            android.graphics.Color.TRANSPARENT,
+            androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+            android.graphics.Color.BLACK,
+            null,
+        )
+    }
     var activeVideoColorInfo by remember {
         mutableStateOf(XrSurfaceColorMetadata.extractActiveVideoColorInfo(player.currentTracks))
     }
@@ -168,6 +183,16 @@ internal fun XrFCastInboundPlayerScreen(
     } else {
         0L
     }
+    val libass = rememberLibassRenderer(
+        player = player,
+        currentStereoMode = "mono",
+        libassUsagePref = libassUsagePref,
+        libassRenderer = libassRenderer,
+        subtitleOffsetMs = subtitleOffsetMs,
+        visualSubtitlesEnabled = true,
+        surfaceOutputActive = useSurfaceBackend,
+        reportToMcp = false,
+    )
     fun updatePassthroughOpacity(opacity: Float) {
         val clamped = XrPassthroughController.clampOpacity(opacity)
         passthroughOverrideOpacity = clamped
@@ -257,18 +282,24 @@ internal fun XrFCastInboundPlayerScreen(
         lastAnchorHeadPos.value = headPose?.translation
         val targetPose = computeViewerCenteredPanelPose(headPose, videoDepth, manualPitch)
         val overlayPose = projectOverlayPoseTowardViewer(targetPose, lastAnchorHeadPos.value, UI_DEPTH_METERS)
+        VideoStageRig.applyPoseAndScale(
+            videoEntity = videoEntity,
+            videoRoot = null,
+            subtitleController = subtitleSurfaceController,
+            videoPose = targetPose,
+            videoScale = panelScale,
+            isCurved = curvedScreenEnabled,
+        )
         runCatching {
-            videoEntity?.let {
-                it.setPose(targetPose)
-                it.setScale(panelScale)
-            }
             uiRoot?.let {
                 it.setPose(overlayPose)
                 it.setScale(panelScale)
             }
-            subtitleRoot?.let {
-                it.setPose(overlayPose)
-                it.setScale(panelScale)
+            if (!useSurfaceBackend) {
+                subtitleRoot?.let {
+                    it.setPose(overlayPose)
+                    it.setScale(panelScale)
+                }
             }
         }
         lastPose = targetPose
@@ -304,11 +335,15 @@ internal fun XrFCastInboundPlayerScreen(
             val rollbackPose = preMoveSnapshotPose ?: lastPose
             val rollbackHeadPos = preMoveSnapshotHeadPos ?: lastAnchorHeadPos.value
             lastAnchorHeadPos.value = rollbackHeadPos
+            VideoStageRig.applyPoseAndScale(
+                videoEntity = videoEntity,
+                videoRoot = null,
+                subtitleController = subtitleSurfaceController,
+                videoPose = rollbackPose,
+                videoScale = panelScale,
+                isCurved = curvedScreenEnabled,
+            )
             runCatching {
-                videoEntity?.let { surface ->
-                    surface.setPose(rollbackPose)
-                    surface.setScale(panelScale)
-                }
                 val controlsRoot = uiRoot
                 val subRoot = subtitleRoot
                 if (controlsRoot != null && subRoot != null) {
@@ -457,10 +492,14 @@ internal fun XrFCastInboundPlayerScreen(
                         initialPose.translation,
                         viewerFacingRotation(initialPose.translation, headPos ?: Vector3.Zero, allowPitch = true),
                     )
-                    runCatching {
-                        entity.setPose(startPose)
-                        entity.setScale(panelScale)
-                    }
+                    VideoStageRig.applyPoseAndScale(
+                        videoEntity = entity,
+                        videoRoot = null,
+                        subtitleController = subtitleSurfaceController,
+                        videoPose = startPose,
+                        videoScale = panelScale,
+                        isCurved = curvedScreenEnabled,
+                    )
                     androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
                         lastPose = startPose
                         moveInProgress = true
@@ -490,10 +529,14 @@ internal fun XrFCastInboundPlayerScreen(
                         headPos = headPos,
                         grabDepthMeters = grabDepth,
                     )
-                    runCatching {
-                        entity.setPose(updated)
-                        entity.setScale(panelScale)
-                    }
+                    VideoStageRig.applyPoseAndScale(
+                        videoEntity = entity,
+                        videoRoot = null,
+                        subtitleController = subtitleSurfaceController,
+                        videoPose = updated,
+                        videoScale = panelScale,
+                        isCurved = curvedScreenEnabled,
+                    )
                     androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
                         lastPose = updated
                     }
@@ -527,10 +570,14 @@ internal fun XrFCastInboundPlayerScreen(
                         viewerFacingRotation(finalTranslation, headPos ?: Vector3.Zero, allowPitch = true),
                     )
                     val effectiveDepth = extractVideoDepth(savedPose, videoDepth, headPos)
-                    runCatching {
-                        entity.setPose(savedPose)
-                        entity.setScale(panelScale)
-                    }
+                    VideoStageRig.applyPoseAndScale(
+                        videoEntity = entity,
+                        videoRoot = null,
+                        subtitleController = subtitleSurfaceController,
+                        videoPose = savedPose,
+                        videoScale = panelScale,
+                        isCurved = curvedScreenEnabled,
+                    )
                     androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
                         lastPose = savedPose
                         videoDepth = effectiveDepth
@@ -579,21 +626,23 @@ internal fun XrFCastInboundPlayerScreen(
         }
     }
 
-    // Update video shape on video size or curved toggle change (same logic as native player)
+    // Update video shape on video size or curved toggle change (same PAR-aware logic as native player)
     LaunchedEffect(videoSize, videoEntity, curvedScreenEnabled) {
         val entity = videoEntity ?: return@LaunchedEffect
-        val ratio = if (videoSize.width > 0 && videoSize.height > 0) {
-            videoSize.width.toFloat() / videoSize.height.toFloat()
-        } else {
-            16f / 9f
-        }
-        videoWidth = DEFAULT_VIDEO_WIDTH_METERS
-        videoHeight = videoWidth / ratio
+        val ratio = computeDisplayAspectRatio(
+            videoWidthPx = videoSize.width,
+            videoHeightPx = videoSize.height,
+            pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
+            stereoMode = "mono",
+        )
+        val quad = computeVideoWorldSize(ratio, DEFAULT_VIDEO_WIDTH_METERS)
+        videoWidth = quad.width
+        videoHeight = quad.height
         applySurfaceShapeWithFallback(
             entity = entity,
             projection = "flat",
             radiusMeters = 25f,
-            quad = FloatSize2d(videoWidth, videoHeight),
+            quad = quad,
             curvedScreenEnabled = curvedScreenEnabled,
         )
         movableComponent?.size = inboundVideoMoveAffordanceBounds(videoWidth, videoHeight)
@@ -632,27 +681,46 @@ internal fun XrFCastInboundPlayerScreen(
         }
     }
 
-    // Sync scale across all entities and mirror pose continuously
-    LaunchedEffect(panelScale, videoEntity, uiRoot, subtitleRoot) {
+    // Sync scale across all entities and mirror pose continuously (skipping live drags).
+    LaunchedEffect(panelScale, videoEntity, uiRoot, subtitleRoot, curvedScreenEnabled, useSurfaceBackend) {
         val surface = videoEntity ?: return@LaunchedEffect
         val controlsRoot = uiRoot ?: return@LaunchedEffect
         val subtitleRootEntity = subtitleRoot ?: return@LaunchedEffect
-        
+
         while (true) {
-            val poseToMirror = lastPose
-            
-            runCatching {
-                surface.setPose(poseToMirror)
-                surface.setScale(panelScale)
+            if (moveInProgress) {
+                delay(100L)
+                continue
             }
-            syncViewerProjectedOverlayRoots(
+            val poseToMirror = lastPose
+            VideoStageRig.applyPoseAndScale(
+                videoEntity = surface,
+                videoRoot = null,
+                subtitleController = subtitleSurfaceController,
                 videoPose = poseToMirror,
                 videoScale = panelScale,
-                headPos = lastAnchorHeadPos.value,
-                uiRoot = controlsRoot,
-                subtitleRoot = subtitleRootEntity,
-                uiDepthMeters = UI_DEPTH_METERS,
+                isCurved = curvedScreenEnabled,
             )
+            if (useSurfaceBackend) {
+                val projectedPose = projectOverlayPoseTowardViewer(
+                    poseToMirror,
+                    lastAnchorHeadPos.value,
+                    UI_DEPTH_METERS,
+                )
+                runCatching {
+                    controlsRoot.setScale(panelScale)
+                    controlsRoot.setPose(projectedPose)
+                }
+            } else {
+                syncViewerProjectedOverlayRoots(
+                    videoPose = poseToMirror,
+                    videoScale = panelScale,
+                    headPos = lastAnchorHeadPos.value,
+                    uiRoot = controlsRoot,
+                    subtitleRoot = subtitleRootEntity,
+                    uiDepthMeters = UI_DEPTH_METERS,
+                )
+            }
             delay(100L)
         }
     }
@@ -678,8 +746,14 @@ internal fun XrFCastInboundPlayerScreen(
                     val rollbackPose = preMoveSnapshotPose ?: lastPose
                     val rollbackHeadPos = preMoveSnapshotHeadPos ?: lastAnchorHeadPos.value
                     lastAnchorHeadPos.value = rollbackHeadPos
-                    videoSurface.setPose(rollbackPose)
-                    videoSurface.setScale(panelScale)
+                    VideoStageRig.applyPoseAndScale(
+                        videoEntity = videoSurface,
+                        videoRoot = null,
+                        subtitleController = subtitleSurfaceController,
+                        videoPose = rollbackPose,
+                        videoScale = panelScale,
+                        isCurved = curvedScreenEnabled,
+                    )
                     uiRoot?.let { controlsRoot ->
                         subtitleRoot?.let { subRoot ->
                             syncViewerProjectedOverlayRoots(
@@ -708,104 +782,74 @@ internal fun XrFCastInboundPlayerScreen(
         }
     }
 
-    // --- Layout calculations matching native player exactly ---
+    // --- Layout calculations matching native player ---
     val uiScaleFactor = UI_DEPTH_METERS / videoDepth
-    val subtitleScaleFactor = UI_DEPTH_METERS / videoDepth
-    val scaledVideoWidthDp = videoWidth * subtitleScaleFactor * 1000f
-    val scaledVideoHeightDp = videoHeight * subtitleScaleFactor * 1000f
-    val subtitlePanelWidthDp = scaledVideoWidthDp
-    val subtitlePanelHeightDp = scaledVideoHeightDp
-    val subtitlePanelZDp = 0f
     val controlsReferenceHeightDp = videoHeight * uiScaleFactor * 1000f
     val controlsPanelY = -(controlsReferenceHeightDp / 2f + 800f)
     val controlsZDp = 0f
 
     val density = androidx.compose.ui.platform.LocalDensity.current
-    LaunchedEffect(subtitlePanelWidthDp, subtitlePanelHeightDp, density.density, videoSize) {
-        val targetW = (subtitlePanelWidthDp * density.density).coerceAtLeast(1f)
-        val targetH = (subtitlePanelHeightDp * density.density).coerceAtLeast(1f)
-        val maxScale = minOf(7680f / targetW, 4320f / targetH)
-        val minScale = maxOf(1280f / targetW, 720f / targetH)
-        val scale = when {
-            maxScale < 1f -> maxScale
-            minScale > 1f -> minScale
-            else -> 1f
-        }
-        val renderWidth = (targetW * scale).toInt().coerceIn(1280, 7680)
-        val renderHeight = (targetH * scale).toInt().coerceIn(720, 4320)
-        val videoW = videoSize.width
-        val videoH = videoSize.height
-        val storageW = if (videoW > 0) videoW else renderWidth
-        val storageH = if (videoH > 0) videoH else renderHeight
-        onSubtitleResize(renderWidth, renderHeight, storageW, storageH)
+    val virtualPixelsPerMeter = remember(session) {
+        runCatching { session.scene.virtualPixelDensity.pixelsPerMeter }.getOrDefault(0f)
+    }
+    val fallbackSubtitleMetrics = remember(
+        videoWidth,
+        videoHeight,
+        panelScale,
+        videoDepth,
+        virtualPixelsPerMeter,
+        density.density,
+    ) {
+        computeFallbackPanelMetrics(
+            videoWidthMeters = videoWidth,
+            videoHeightMeters = videoHeight,
+            videoScale = panelScale,
+            videoDepthMeters = videoDepth,
+            uiDepthMeters = UI_DEPTH_METERS,
+            pixelsPerMeter = virtualPixelsPerMeter,
+            density = density.density,
+            immersiveProjection = false,
+        )
+    }
+
+    XrSubtitleSurfaceHostEffects(
+        session = session,
+        controller = subtitleSurfaceController,
+        libassRenderer = libassRenderer,
+        libass = libass,
+        videoSize = videoSize,
+        currentStereoMode = "mono",
+        videoWidth = videoWidth,
+        videoHeight = videoHeight,
+        videoPoseProvider = { lastPose },
+        videoScaleProvider = { panelScale },
+        activeParentProvider = { runCatching { session.scene.activitySpace }.getOrNull() },
+        immersiveOverlayPoseProvider = { null },
+        curvedScreenEnabled = curvedScreenEnabled,
+        wallPinActive = false,
+        curveRadiusMeters = CurvedSurfaceMeshBuilder.DEFAULT_CURVE_RADIUS_METERS,
+        immersiveProjection = false,
+        visualSubtitlesEnabled = true,
+        xrSubtitleSize = xrSubtitleSize,
+        captionStyle = captionStyle,
+    )
+
+    LaunchedEffect(libass.hasSubtitleContent, useSurfaceBackend, subtitleRoot) {
+        subtitleRoot?.setEnabled(libass.hasSubtitleContent && !useSurfaceBackend)
     }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
         Subspace {
-            // --- Subtitle panel (on its own root, matching native player) ---
+            // --- Emergency fallback subtitle panel (composed ONLY when !useSurfaceBackend) ---
             val subRoot = subtitleRoot
-            if (subRoot != null) {
+            if (subRoot != null && !useSurfaceBackend) {
                 SceneCoreEntity(factory = { subRoot }, modifier = SubspaceModifier) {
-                    val hasAss = remember(player.currentTracks) {
-                        player.currentTracks.groups.any { group ->
-                            group.type == androidx.media3.common.C.TRACK_TYPE_TEXT &&
-                            group.isSelected &&
-                            group.mediaTrackGroup.length > 0 &&
-                            (group.mediaTrackGroup.getFormat(0).sampleMimeType == androidx.media3.common.MimeTypes.TEXT_SSA ||
-                             group.mediaTrackGroup.getFormat(0).sampleMimeType == androidx.media3.common.MimeTypes.TEXT_VTT)
-                        }
-                    }
-                    val useLibass = libassEnabled && hasAss
-
-                    if (useLibass) {
-                        SpatialPanel(
-                            modifier = SubspaceModifier
-                                .width(subtitlePanelWidthDp.dp)
-                                .height(subtitlePanelHeightDp.dp)
-                                .offset(x = 0.dp, y = 0.dp, z = (subtitlePanelZDp + 50f).dp),
-                        ) {
-                            libassBitmap?.let { bitmap ->
-                                key(libassFrameVersion) {
-                                    Image(
-                                        painter = androidx.compose.ui.graphics.painter.BitmapPainter(bitmap.asImageBitmap(), filterQuality = androidx.compose.ui.graphics.FilterQuality.High),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.FillBounds,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        SpatialPanel(
-                            modifier = SubspaceModifier
-                                .width(subtitlePanelWidthDp.dp)
-                                .height(subtitlePanelHeightDp.dp)
-                                .offset(x = 0.dp, y = 0.dp, z = subtitlePanelZDp.dp),
-                        ) {
-                            androidx.compose.ui.viewinterop.AndroidView(
-                                factory = { context ->
-                                    androidx.media3.ui.SubtitleView(context).apply {
-                                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                        setBottomPaddingFraction(0.04f)
-                                        setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 30f)
-                                        val style = androidx.media3.ui.CaptionStyleCompat(
-                                            android.graphics.Color.WHITE,
-                                            android.graphics.Color.TRANSPARENT,
-                                            android.graphics.Color.TRANSPARENT,
-                                            androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
-                                            android.graphics.Color.BLACK,
-                                            null,
-                                        )
-                                        setStyle(style)
-                                    }
-                                },
-                                update = { view ->
-                                    view.setCues(cues)
-                                },
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                    }
+                    XrSubtitleFallbackPanel(
+                        metrics = fallbackSubtitleMetrics,
+                        libass = libass,
+                        xrSubtitleSize = xrSubtitleSize,
+                        captionStyle = captionStyle,
+                    )
                 }
             }
 
