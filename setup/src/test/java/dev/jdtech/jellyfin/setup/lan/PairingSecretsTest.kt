@@ -30,12 +30,20 @@ class PairingSecretsTest {
         assertEquals("K7P9M2", PairingSecrets.normalizeManualCode(" K7P 9M2 "))
         assertEquals("ABCDEF", PairingSecrets.normalizeManualCode("abc-def"))
 
-        // Ambiguous characters (0, O, 1, I, L) must be rejected
+        // Ambiguous characters (0, O, 1, I, L) and Crockford-excluded U must be rejected
         assertNull(PairingSecrets.normalizeManualCode("K7P-0M2"))
         assertNull(PairingSecrets.normalizeManualCode("K7P-OM2"))
         assertNull(PairingSecrets.normalizeManualCode("K7P-1M2"))
         assertNull(PairingSecrets.normalizeManualCode("K7P-IM2"))
         assertNull(PairingSecrets.normalizeManualCode("K7P-LM2"))
+        assertNull(PairingSecrets.normalizeManualCode("K7P-UM2"))
+
+        // Generated manual codes must never include ambiguous glyphs or U
+        repeat(200) {
+            val code = PairingSecrets.generateManualCode()
+            assertFalse("Generated code $code should not contain U", 'U' in code)
+            assertFalse("Generated code $code should not contain 0/O/1/I/L", code.any { it in "0O1IL" })
+        }
 
         // Wrong lengths and blank values rejected
         assertNull(PairingSecrets.normalizeManualCode(""))

@@ -353,9 +353,11 @@ class MaSessionRepository(
         // hint up through that window (the age-based timeout is the safety net for
         // a play that never reaches PLAYING). For local playback targetPlayerId is
         // null, so we match on any player, not a single known target.
+        val players = _players.value
         val queues = _queues.value
-        val playing = _players.value.values.any {
-            it.state == PlayerState.PLAYING && it.playsUri(hint.uri, queues)
+        val playing = players.values.any {
+            !it.isExternalSourceActive(players, queues) &&
+                it.state == PlayerState.PLAYING && it.playsUri(hint.uri, queues)
         }
         if (playing) {
             _pendingPlay.value = null
@@ -365,17 +367,59 @@ class MaSessionRepository(
     private fun Map<String, ServerPlayer>.findById(id: String?): ServerPlayer? =
         if (id == null) null else this[id]
 
+    private fun ServerPlayer.resolvedActiveSourceId(): String? =
+        activeSource?.takeIf { it.isNotBlank() }
+            ?: currentMedia?.queueId?.takeIf { it.isNotBlank() }
+            ?: currentMedia?.sourceId?.takeIf { it.isNotBlank() }
+
+    /**
+     * True when this player is currently mirroring an external / passive source
+     * (e.g. Chromecast / Google TV running SpatialFin, YouTube, or Netflix, or a
+     * physical HDMI/TV/line-in input) rather than a Music Assistant queue or
+     * active MA plugin source (such as Party).
+     *
+     * Ignoring passive external sources prevents SpatialFin's Music Assistant
+     * mini-player and MediaSession from duplicating the native Jellyfin remote
+     * control or hijacking transport/arbitration for unrelated TV apps.
+     */
+    private fun ServerPlayer.isExternalSourceActive(
+        players: Map<String, ServerPlayer>,
+        queues: Map<String, ServerQueue>,
+    ): Boolean {
+        val sourceId = resolvedActiveSourceId() ?: return false
+        val matchingSource = sourceList.firstOrNull { it.id == sourceId }
+        if (matchingSource != null) {
+            return matchingSource.passive || matchingSource.isInput
+        }
+        val isOwnOrGroupSource =
+            sourceId == playerId ||
+                sourceId == syncedTo ||
+                sourceId == activeGroup ||
+                sourceId in players ||
+                sourceId in queues
+        if (isOwnOrGroupSource) return false
+
+        val hasQueueLink =
+            !currentMedia?.queueId.isNullOrBlank() ||
+                !currentMedia?.queueItemId.isNullOrBlank()
+        return !hasQueueLink
+    }
+
     /** True if this player's current media (or its active queue's item) is [uri]. */
     private fun ServerPlayer.playsUri(uri: String, queues: Map<String, ServerQueue>): Boolean {
         if (currentMedia?.uri == uri) return true
-        val queueId = activeSource ?: currentMedia?.queueId ?: playerId
+        val queueId = resolvedActiveSourceId() ?: playerId
         return queues[queueId]?.currentItem?.mediaItem?.uri == uri
     }
 
     /** True when MA still has a track loaded for this player, even if paused. */
-    private fun ServerPlayer.hasLoadedMedia(queues: Map<String, ServerQueue>): Boolean {
+    private fun ServerPlayer.hasLoadedMedia(
+        players: Map<String, ServerPlayer>,
+        queues: Map<String, ServerQueue>,
+    ): Boolean {
+        if (isExternalSourceActive(players, queues)) return false
         if (currentMedia != null) return true
-        val queueId = activeSource ?: currentMedia?.queueId ?: playerId
+        val queueId = resolvedActiveSourceId() ?: playerId
         return queues[queueId]?.currentItem?.mediaItem != null
     }
 
@@ -401,7 +445,7 @@ class MaSessionRepository(
             )
 
         val selected = players.findById(selectedId)
-            ?.takeIf { it.available && it.enabled }
+            ?.takeIf { it.available && it.enabled && !it.isExternalSourceActive(players, queues) }
             ?: players.findById(pending?.targetPlayerId)
             // Playing on THIS device casts to a Universal-Player wrapper whose id
             // we don't know at dispatch time (targetPlayerId is null), so follow
@@ -412,12 +456,12 @@ class MaSessionRepository(
             // surface for local playback.
             ?: pending?.uri?.let { uri -> 
                 playerSelectionOrder
-                    .firstOrNull { it.playsUri(uri, queues) } 
+                    .firstOrNull { !it.isExternalSourceActive(players, queues) && it.playsUri(uri, queues) } 
             }
             ?: playerSelectionOrder
                 .firstOrNull {
                     it.state == PlayerState.PLAYING && it.available && it.enabled &&
-                        it.hidden != true && it.hideInUi != true && it.hasLoadedMedia(queues)
+                        it.hidden != true && it.hideInUi != true && it.hasLoadedMedia(players, queues)
                 }
             // Pause is still an active remote-control session. Keep following
             // the paused player while it still has a loaded track/queue item so
@@ -425,12 +469,12 @@ class MaSessionRepository(
             ?: playerSelectionOrder
                 .firstOrNull {
                     it.state == PlayerState.PAUSED && it.available && it.enabled &&
-                        it.hidden != true && it.hideInUi != true && it.hasLoadedMedia(queues)
+                        it.hidden != true && it.hideInUi != true && it.hasLoadedMedia(players, queues)
                 }
             ?: playerSelectionOrder
                 .firstOrNull {
                     it.available && it.enabled &&
-                        it.hidden != true && it.hideInUi != true && it.hasLoadedMedia(queues)
+                        it.hidden != true && it.hideInUi != true && it.hasLoadedMedia(players, queues)
                 }
             // Last-resort before "first visible": follow ANY actively-playing
             // player even if it's hidden. When a player gets pulled into a sync
@@ -439,16 +483,21 @@ class MaSessionRepository(
             // transport for the song that's actually playing.
             ?: playerSelectionOrder
                 .firstOrNull {
-                    it.state == PlayerState.PLAYING && it.available && it.enabled && it.hasLoadedMedia(queues)
+                    it.state == PlayerState.PLAYING && it.available && it.enabled && it.hasLoadedMedia(players, queues)
                 }
             ?: playerSelectionOrder
                 .firstOrNull {
-                    it.state == PlayerState.PAUSED && it.available && it.enabled && it.hasLoadedMedia(queues)
+                    it.state == PlayerState.PAUSED && it.available && it.enabled && it.hasLoadedMedia(players, queues)
                 }
+            ?: visiblePlayers.firstOrNull { !it.isExternalSourceActive(players, queues) }
             ?: visiblePlayers.firstOrNull()
 
-        val activeQueueId = selected?.let { p ->
-            p.activeSource ?: p.currentMedia?.queueId ?: p.playerId
+        val selectedIsExternal = selected?.isExternalSourceActive(players, queues) == true
+
+        val activeQueueId = if (selectedIsExternal) {
+            null
+        } else {
+            selected?.let { p -> p.resolvedActiveSourceId() ?: p.playerId }
         }
         val activeQueue = activeQueueId?.let { queues[it] }
 
@@ -468,36 +517,48 @@ class MaSessionRepository(
                 defaultSourceId = fallback,
             )
         }
-        val nowPlayingFromServer = activeQueue?.currentItem?.mediaItem
-            ?.let { item ->
-                val image = item.image ?: item.metadata?.images?.firstOrNull()
-                NowPlayingTrack(
-                    uri = item.uri ?: "",
-                    title = item.name,
-                    artist = item.artists?.firstOrNull()?.name ?: activeQueue.currentItem.mediaItem.album?.name,
-                    artworkUrl = image?.let { serviceClient.resolveImageUrl(it.path, it.provider, it.remotelyAccessible) },
-                    durationMs = (item.duration ?: activeQueue.currentItem.duration)
-                        ?.let { (it * 1000.0).toLong() },
-                )
-            }
-            ?: selected?.currentMedia?.let { media ->
-                NowPlayingTrack(
-                    uri = media.uri ?: "",
-                    title = media.title,
-                    artist = media.artist ?: media.album,
-                    artworkUrl = media.imageUrl,
-                    durationMs = media.duration?.let { (it * 1000.0).toLong() },
-                )
-            }
+        val nowPlayingFromServer = if (selectedIsExternal) {
+            null
+        } else {
+            activeQueue?.currentItem?.mediaItem
+                ?.let { item ->
+                    val image = item.image ?: item.metadata?.images?.firstOrNull()
+                    NowPlayingTrack(
+                        uri = item.uri ?: "",
+                        title = item.name,
+                        artist = item.artists?.firstOrNull()?.name ?: activeQueue.currentItem.mediaItem.album?.name,
+                        artworkUrl = image?.let { serviceClient.resolveImageUrl(it.path, it.provider, it.remotelyAccessible) },
+                        durationMs = (item.duration ?: activeQueue.currentItem.duration)
+                            ?.let { (it * 1000.0).toLong() },
+                    )
+                }
+                ?: selected?.currentMedia?.let { media ->
+                    NowPlayingTrack(
+                        uri = media.uri ?: "",
+                        title = media.title,
+                        artist = media.artist ?: media.album,
+                        artworkUrl = media.imageUrl,
+                        durationMs = media.duration?.let { (it * 1000.0).toLong() },
+                    )
+                }
+        }
         val selectedPlayerId = selected?.playerId
-        if (selectedPlayerId != null && nowPlayingFromServer != null) {
-            lastNowPlayingByPlayer[selectedPlayerId] = nowPlayingFromServer
+        if (selectedPlayerId != null) {
+            if (selectedIsExternal) {
+                lastNowPlayingByPlayer.remove(selectedPlayerId)
+            } else if (nowPlayingFromServer != null) {
+                lastNowPlayingByPlayer[selectedPlayerId] = nowPlayingFromServer
+            }
         }
         val pausedFallbackNowPlaying =
-            selected
-                ?.takeIf { it.state == PlayerState.PAUSED }
-                ?.playerId
-                ?.let(lastNowPlayingByPlayer::get)
+            if (selectedIsExternal) {
+                null
+            } else {
+                selected
+                    ?.takeIf { it.state == PlayerState.PAUSED }
+                    ?.playerId
+                    ?.let(lastNowPlayingByPlayer::get)
+            }
 
         // If MA hasn't echoed yet, the optimistic hint stands in.
         val resolvedNowPlaying = nowPlayingFromServer
@@ -522,6 +583,7 @@ class MaSessionRepository(
         val playbackState = when {
             dismissed -> PlaybackPhase.Stopped
             pending != null && nowPlayingFromServer == null -> PlaybackPhase.Preparing
+            selectedIsExternal -> PlaybackPhase.Stopped
             selected?.state == PlayerState.PLAYING -> PlaybackPhase.Playing
             selected?.state == PlayerState.PAUSED -> PlaybackPhase.Paused
             selected?.announcementInProgress == true -> PlaybackPhase.Playing
@@ -530,8 +592,8 @@ class MaSessionRepository(
         }
 
         return MaSession(
-            visiblePlayers = visiblePlayers.map { it.summary() },
-            selectedPlayer = selected?.summary(),
+            visiblePlayers = visiblePlayers.map { it.summary(players, queues) },
+            selectedPlayer = selected?.summary(players, queues),
             nowPlaying = nowPlaying,
             elapsedMs = activeQueue?.elapsedTime?.let { (it * 1000.0).toLong() },
             elapsedAsOfEpochMs = activeQueue?.elapsedTimeLastUpdated?.let { (it * 1000.0).toLong() },
@@ -547,11 +609,14 @@ class MaSessionRepository(
         )
     }
 
-    private fun ServerPlayer.summary(): MaPlayerSummary = MaPlayerSummary(
+    private fun ServerPlayer.summary(
+        players: Map<String, ServerPlayer>,
+        queues: Map<String, ServerQueue>,
+    ): MaPlayerSummary = MaPlayerSummary(
         id = playerId,
         name = displayName.ifBlank { playerId },
         provider = provider,
-        isPlaying = state == PlayerState.PLAYING,
+        isPlaying = state == PlayerState.PLAYING && !isExternalSourceActive(players, queues),
         volumeLevel = volumeLevel?.toInt(),
         volumeMuted = volumeMuted == true,
         // MA reports "none" (or empty) when the endpoint exposes no volume knob

@@ -80,6 +80,7 @@ data class ServerPlayerMedia(
     @SerialName("duration") val duration: Double? = null,
     @SerialName("queue_id") val queueId: String? = null,
     @SerialName("queue_item_id") val queueItemId: String? = null,
+    @SerialName("source_id") val sourceId: String? = null,
 //    @SerialName("custom_data") val customData: JsonObject? = null,
 )
 
@@ -97,4 +98,5 @@ data class PlayerSource(
     @SerialName("can_play_pause") val canPlayPause: Boolean = false,
     @SerialName("can_seek") val canSeek: Boolean = false,
     @SerialName("can_next_previous") val canNextPrevious: Boolean = false,
+    @SerialName("is_input") val isInput: Boolean = false,
 )

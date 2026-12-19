@@ -1,0 +1,3 @@
+SpatialFin for Android TV 2.7.87:
+- Aligned 6-character Companion pairing codes with strict Crockford Base32 (excluding U) for reliable manual pairing with SpatialFin Companion.
+- Fixed duplicate Music Assistant mini-player bars when external apps or physical inputs are active on Cast/TV players.

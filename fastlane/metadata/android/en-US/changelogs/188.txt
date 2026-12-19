@@ -1,0 +1,4 @@
+SpatialFin 2.7.87:
+- Fixed duplicate remote control bars when playing video on a Chromecast or Google TV device connected to Music Assistant.
+- Fixed Music Assistant mini-player and notification controls falsely activating for external TV apps or physical inputs.
+- Aligned 6-character Companion pairing codes with strict Crockford Base32 (excluding U) for reliable manual pairing.

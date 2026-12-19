@@ -6,8 +6,8 @@ import java.security.SecureRandom
 /**
  * Per-session pairing credentials for `LanSetupServer`:
  * - `pairingToken`: 128-bit CSPRNG lowercase hex (32 chars), embedded in receiver QR codes.
- * - `manualCode`: 6-character Crockford Base32 (`23456789ABCDEFGHJKMNPQRSTUVWXYZ`, unambiguous
- *   alphabet omitting 0/O, 1/I/L), displayed to the user as `XXX-XXX` (`formattedManualCode`).
+ * - `manualCode`: 6-character Crockford Base32 (`23456789ABCDEFGHJKMNPQRSTVWXYZ`, unambiguous
+ *   alphabet omitting 0/O, 1/I/L, and U), displayed to the user as `XXX-XXX` (`formattedManualCode`).
  * - Monotonic `createdElapsedMs` governs actual expiration (`10 min` idle, `15 min` hard cap);
  *   `expiresAtEpochMs` is advisory for wire/display consumers.
  */
@@ -48,8 +48,8 @@ data class PairingSecrets(
         const val IDLE_TTL_MS: Long = 600_000L
         const val HARD_CAP_TTL_MS: Long = 900_000L
 
-        // Crockford Base32 excluding confusing glyphs (0/O, 1/I/L) — matches Companion tv-pairing.js
-        private const val CROCKFORD_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+        // Crockford Base32 excluding confusing glyphs (0/O, 1/I/L) and U — matches Companion tv-pairing.js
+        private const val CROCKFORD_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ"
         private val HEX_TOKEN_REGEX = Regex("^[0-9a-fA-F]{32}$")
         private val secureRandom = SecureRandom()
 
