@@ -25,7 +25,7 @@ import timber.log.Timber
  * `xrSubtitleSize` baseline (`72 px` at `1080p`).
  */
 @OptIn(UnstableApi::class)
-internal class XrSurfaceCueRenderer(
+class XrSurfaceCueRenderer(
     private val context: Context,
     private val presenter: SubtitleSurfacePresenter,
 ) {

@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import dev.jdtech.jellyfin.player.core.splitav.TheaterHudHelpers
+import dev.jdtech.jellyfin.player.local.presentation.GlassesPlaybackTelemetry
 import dev.jdtech.jellyfin.player.local.presentation.PlaybackStatsSnapshot
 import dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel
 import java.util.Locale
@@ -47,6 +48,7 @@ fun rememberPlaybackStatsSnapshot(
     displayRefreshRateHz: Float = 0f,
     audioModeSummaryOverride: String? = null,
     subtitleEngineSummaryOverride: String? = null,
+    glassesTelemetryProvider: (() -> GlassesPlaybackTelemetry?)? = null,
 ): PlaybackStatsSnapshot? {
     var snapshot by remember { mutableStateOf<PlaybackStatsSnapshot?>(null) }
 
@@ -57,6 +59,7 @@ fun rememberPlaybackStatsSnapshot(
         displayRefreshRateHz,
         audioModeSummaryOverride,
         subtitleEngineSummaryOverride,
+        glassesTelemetryProvider,
     ) {
         if (!enabled) {
             snapshot = null
@@ -69,6 +72,7 @@ fun rememberPlaybackStatsSnapshot(
                 displayRefreshRateHz = displayRefreshRateHz,
                 audioModeSummaryOverride = audioModeSummaryOverride,
                 subtitleEngineSummaryOverride = subtitleEngineSummaryOverride,
+                glassesTelemetryOverride = glassesTelemetryProvider?.invoke(),
             )
             delay(1_000L)
         }
@@ -85,10 +89,12 @@ fun PlaybackStatsOverlay(
     snapshot: PlaybackStatsSnapshot,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    showCloseButton: Boolean = true,
 ) {
+    val hasBothAuxSections = snapshot.theaterAudioTelemetry != null && snapshot.glassesTelemetry != null
     Column(
         modifier = modifier
-            .widthIn(min = 320.dp, max = 460.dp)
+            .widthIn(min = 320.dp, max = if (hasBothAuxSections) 680.dp else 460.dp)
             .background(Color(0xD90E131F), RoundedCornerShape(16.dp))
             .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -105,12 +111,14 @@ fun PlaybackStatsOverlay(
                 color = Color.White,
                 fontWeight = FontWeight.SemiBold,
             )
-            TextButton(onClick = onClose) {
-                Text(
-                    text = "Close",
-                    color = Color(0xFF90CAF9),
-                    fontSize = 12.sp,
-                )
+            if (showCloseButton) {
+                TextButton(onClick = onClose) {
+                    Text(
+                        text = "Close",
+                        color = Color(0xFF90CAF9),
+                        fontSize = 12.sp,
+                    )
+                }
             }
         }
 
@@ -178,92 +186,153 @@ fun PlaybackStatsOverlay(
             label = "A/V Sync",
             value = "Sub ${formatSignedMs(snapshot.subtitleOffsetMs)} · Audio ${formatSignedMs(snapshot.audioOffsetMs)}",
         )
-        snapshot.theaterAudioTelemetry?.let { theater ->
+        val theater = snapshot.theaterAudioTelemetry
+        val glasses = snapshot.glassesTelemetry
+        if (theater != null && glasses != null) {
             Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Theater Audio",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFF4FC3F7),
-                fontWeight = FontWeight.SemiBold,
-            )
-            StatsRow(
-                label = "Session",
-                value = "${theater.sessionId?.ifBlank { null } ?: "—"} · ${theater.activeDecodeChain?.ifBlank { null } ?: "—"}",
-            )
-            StatsRow(
-                label = "Renderer",
-                value = TheaterHudHelpers.formatAtmosBadge(theater)
-                    ?: theater.rendererMode?.ifBlank { null }
-                    ?: "—",
-            )
-            StatsRow(
-                label = "HDMI / Vol",
-                value = buildString {
-                    append(theater.volumeControl)
-                    theater.bitstreamCodec?.takeIf { it.isNotBlank() }?.let { append(" · BS $it") }
-                    theater.hdmiRouteReason?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
-                },
-            )
-            StatsRow(
-                label = "Sync",
-                value = String.format(
-                    Locale.US,
-                    "Drift %+d µs · %.1f ppm · Unc %d µs",
-                    theater.driftUs,
-                    theater.resamplerPpm,
-                    theater.clockUncertaintyUs,
-                ),
-            )
-            StatsRow(
-                label = "Launch",
-                value = String.format(
-                    Locale.US,
-                    "T_play err %+d µs · EQ %s",
-                    theater.tPlayLaunchErrorUs,
-                    if (theater.eqBypass) "Bypass" else "Active",
-                ),
-            )
-            if (theater.effectiveHwDelayUs != null || theater.totalLeadUs > 0L) {
-                val hwMs = (theater.effectiveHwDelayUs ?: 0L) / 1_000L
-                val src = theater.hwDelaySource?.ifBlank { null } ?: "default"
-                val prerollPart = if (theater.actualPrerollUs > 0L) " · Pre ${theater.actualPrerollUs / 1_000L}ms" else ""
-                val airPart = if (theater.maxAirFlightUs > 0L) " · Air ${theater.maxAirFlightUs / 1_000L}ms" else ""
-                val leadPart = if (theater.totalLeadUs > 0L) " · Lead ${theater.totalLeadUs / 1_000L}ms" else ""
-                StatsRow(
-                    label = "Delay",
-                    value = "HW ${hwMs}ms ($src)$prerollPart$airPart$leadPart",
-                )
-            }
-            theater.delayKey?.takeIf { it.isNotBlank() }?.let { key ->
-                StatsRow(
-                    label = "Delay Key",
-                    value = key,
-                )
-            }
-            val totalRecoveryEvents = theater.httpRetries + theater.decodeSkips + theater.alsaXruns + theater.alsaReopens
-            if (theater.pipelineHealth != "streaming" || theater.lastFaultCode != null || totalRecoveryEvents > 0L) {
-                val faultSuffix = theater.lastFaultCode?.let { code ->
-                    val stg = theater.lastFaultStage?.let { "$it:" } ?: ""
-                    " · $stg$code"
-                } ?: ""
-                val countersSuffix = if (totalRecoveryEvents > 0L) {
-                    " · R:${theater.httpRetries} S:${theater.decodeSkips} X:${theater.alsaXruns} O:${theater.alsaReopens}"
-                } else {
-                    ""
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    TheaterAudioStatsSection(theater = theater)
                 }
-                StatsRow(
-                    label = "Health",
-                    value = "${theater.pipelineHealth}$faultSuffix$countersSuffix",
-                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    GlassesStatsSection(glasses = glasses)
+                }
             }
-            theater.degradedSpeaker?.takeIf { it.isNotBlank() }?.let { degraded ->
-                StatsRow(
-                    label = "Degraded",
-                    value = degraded,
-                )
-            }
+        } else if (theater != null) {
+            Spacer(modifier = Modifier.height(4.dp))
+            TheaterAudioStatsSection(theater = theater)
+        } else if (glasses != null) {
+            Spacer(modifier = Modifier.height(4.dp))
+            GlassesStatsSection(glasses = glasses)
         }
         Spacer(modifier = Modifier.height(2.dp))
+    }
+}
+
+@Composable
+private fun GlassesStatsSection(
+    glasses: GlassesPlaybackTelemetry,
+) {
+    Text(
+        text = "Glasses",
+        style = MaterialTheme.typography.labelMedium,
+        color = Color(0xFF81C784),
+        fontWeight = FontWeight.SemiBold,
+    )
+    StatsRow(
+        label = "Display",
+        value = "${glasses.displaySummary} · ${glasses.renderTier}",
+    )
+    StatsRow(
+        label = "Color/HID",
+        value = buildString {
+            append(glasses.colorPipeline)
+            append(" · ")
+            append(glasses.hidStatus)
+            glasses.tintAndBrightness?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
+        },
+    )
+    StatsRow(
+        label = "Route Sync",
+        value = glasses.audioRouteSync,
+    )
+}
+
+@Composable
+private fun TheaterAudioStatsSection(
+    theater: dev.jdtech.jellyfin.player.core.splitav.TheaterAudioTelemetry,
+) {
+    Text(
+        text = "Theater Audio",
+        style = MaterialTheme.typography.labelMedium,
+        color = Color(0xFF4FC3F7),
+        fontWeight = FontWeight.SemiBold,
+    )
+    StatsRow(
+        label = "Session",
+        value = "${theater.sessionId?.ifBlank { null } ?: "—"} · ${theater.activeDecodeChain?.ifBlank { null } ?: "—"}",
+    )
+    StatsRow(
+        label = "Renderer",
+        value = TheaterHudHelpers.formatAtmosBadge(theater)
+            ?: theater.rendererMode?.ifBlank { null }
+            ?: "—",
+    )
+    StatsRow(
+        label = "HDMI / Vol",
+        value = buildString {
+            append(theater.volumeControl)
+            theater.bitstreamCodec?.takeIf { it.isNotBlank() }?.let { append(" · BS $it") }
+            theater.hdmiRouteReason?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
+        },
+    )
+    StatsRow(
+        label = "Sync",
+        value = String.format(
+            Locale.US,
+            "Drift %+d µs · %.1f ppm · Unc %d µs",
+            theater.driftUs,
+            theater.resamplerPpm,
+            theater.clockUncertaintyUs,
+        ),
+    )
+    StatsRow(
+        label = "Launch",
+        value = String.format(
+            Locale.US,
+            "T_play err %+d µs · EQ %s",
+            theater.tPlayLaunchErrorUs,
+            if (theater.eqBypass) "Bypass" else "Active",
+        ),
+    )
+    if (theater.effectiveHwDelayUs != null || theater.totalLeadUs > 0L) {
+        val hwMs = (theater.effectiveHwDelayUs ?: 0L) / 1_000L
+        val src = theater.hwDelaySource?.ifBlank { null } ?: "default"
+        val prerollPart = if (theater.actualPrerollUs > 0L) " · Pre ${theater.actualPrerollUs / 1_000L}ms" else ""
+        val airPart = if (theater.maxAirFlightUs > 0L) " · Air ${theater.maxAirFlightUs / 1_000L}ms" else ""
+        val leadPart = if (theater.totalLeadUs > 0L) " · Lead ${theater.totalLeadUs / 1_000L}ms" else ""
+        StatsRow(
+            label = "Delay",
+            value = "HW ${hwMs}ms ($src)$prerollPart$airPart$leadPart",
+        )
+    }
+    theater.delayKey?.takeIf { it.isNotBlank() }?.let { key ->
+        StatsRow(
+            label = "Delay Key",
+            value = key,
+        )
+    }
+    val totalRecoveryEvents = theater.httpRetries + theater.decodeSkips + theater.alsaXruns + theater.alsaReopens
+    if (theater.pipelineHealth != "streaming" || theater.lastFaultCode != null || totalRecoveryEvents > 0L) {
+        val faultSuffix = theater.lastFaultCode?.let { code ->
+            val stg = theater.lastFaultStage?.let { "$it:" } ?: ""
+            " · $stg$code"
+        } ?: ""
+        val countersSuffix = if (totalRecoveryEvents > 0L) {
+            " · R:${theater.httpRetries} S:${theater.decodeSkips} X:${theater.alsaXruns} O:${theater.alsaReopens}"
+        } else {
+            ""
+        }
+        StatsRow(
+            label = "Health",
+            value = "${theater.pipelineHealth}$faultSuffix$countersSuffix",
+        )
+    }
+    theater.degradedSpeaker?.takeIf { it.isNotBlank() }?.let { degraded ->
+        StatsRow(
+            label = "Degraded",
+            value = degraded,
+        )
     }
 }
 

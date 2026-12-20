@@ -14,17 +14,26 @@ object CrashContextSnapshot {
     private var deviceClass: String? = null
     private var xrSpaceMode: String? = null
     private var sessionMode: String? = null
+    private var glassesState: String? = null
+    private var glassesRenderTier: String? = null
+    private var glassesPidHex: String? = null
     private val recentRoutes = ArrayDeque<String>(MAX_RECENT_ROUTES)
 
     fun updateContext(
         deviceClass: String? = null,
         xrSpaceMode: String? = null,
         sessionMode: String? = null,
+        glassesState: String? = null,
+        glassesRenderTier: String? = null,
+        glassesPidHex: String? = null,
     ) {
         synchronized(lock) {
             if (deviceClass != null) this.deviceClass = sanitizeToken(deviceClass)
             if (xrSpaceMode != null) this.xrSpaceMode = sanitizeToken(xrSpaceMode)
             if (sessionMode != null) this.sessionMode = sanitizeToken(sessionMode)
+            if (glassesState != null) this.glassesState = sanitizeToken(glassesState)
+            if (glassesRenderTier != null) this.glassesRenderTier = sanitizeToken(glassesRenderTier)
+            if (glassesPidHex != null) this.glassesPidHex = sanitizePidHex(glassesPidHex)
         }
     }
 
@@ -45,6 +54,11 @@ object CrashContextSnapshot {
                 appendLine("  DeviceClass: ${deviceClass ?: "unknown"}")
                 appendLine("  XrSpaceMode: ${xrSpaceMode ?: "none"}")
                 appendLine("  SessionMode: ${sessionMode ?: "unknown"}")
+                if (glassesState != null || glassesRenderTier != null || glassesPidHex != null) {
+                    appendLine("  GlassesState: ${glassesState ?: "none"}")
+                    appendLine("  GlassesRenderTier: ${glassesRenderTier ?: "none"}")
+                    appendLine("  GlassesPidHex: ${glassesPidHex ?: "none"}")
+                }
                 appendLine(
                     "  RecentRoutes (${recentRoutes.size}): ${
                         if (recentRoutes.isEmpty()) "none" else recentRoutes.joinToString(" -> ")
@@ -61,6 +75,9 @@ object CrashContextSnapshot {
             deviceClass = null
             xrSpaceMode = null
             sessionMode = null
+            glassesState = null
+            glassesRenderTier = null
+            glassesPidHex = null
             recentRoutes.clear()
         }
     }
@@ -69,6 +86,16 @@ object CrashContextSnapshot {
         val trimmed = raw.trim()
         val safe = trimmed.takeWhile { it.isLetterOrDigit() || it == '_' || it == '-' }
         return safe.ifEmpty { "unknown" }
+    }
+
+    private fun sanitizePidHex(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.equals("none", ignoreCase = true)) return "none"
+        return if (trimmed.length == 4 && trimmed.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+            trimmed.lowercase()
+        } else {
+            "none"
+        }
     }
 
     private fun sanitizeRouteClassName(raw: String): String? {

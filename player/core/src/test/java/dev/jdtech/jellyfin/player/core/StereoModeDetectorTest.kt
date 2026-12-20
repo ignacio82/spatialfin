@@ -120,5 +120,49 @@ class StereoModeDetectorTest {
             ),
         )
     }
+
+    @Test
+    fun detectsHalfAndFullLayoutsIncluding4x3FsbsAnd239Fou() {
+        // Generic SBS defaults to HALF_SBS pre-decode
+        assertEquals(
+            StereoModeDetector.StereoLayout.HALF_SBS,
+            StereoModeDetector.detectLayout(
+                title = "Movie 3D SBS",
+                video3DFormat = null,
+                sourceNames = emptyList(),
+            ),
+        )
+        // 4:3 Full-SBS (2880x1080 -> aspect 2.67 >= 2.6) -> FULL_SBS
+        assertEquals(
+            StereoModeDetector.StereoLayout.FULL_SBS,
+            StereoModeDetector.detectLayout(
+                title = "Movie 3D SBS",
+                video3DFormat = null,
+                sourceNames = emptyList(),
+                frameWidth = 2880,
+                frameHeight = 1080,
+            ),
+        )
+        // 2.39:1 Full-OU (1920x1600 -> aspect 1.20 <= 1.35) -> FULL_OU
+        assertEquals(
+            StereoModeDetector.StereoLayout.FULL_OU,
+            StereoModeDetector.detectLayout(
+                title = "Movie 3D OU",
+                video3DFormat = null,
+                sourceNames = emptyList(),
+                frameWidth = 1920,
+                frameHeight = 1600,
+            ),
+        )
+        // Explicit Half-OU stays HALF_OU even if narrow
+        assertEquals(
+            StereoModeDetector.StereoLayout.HALF_OU,
+            StereoModeDetector.detectLayout(
+                title = "Movie HOU",
+                video3DFormat = "HalfTopAndBottom",
+                sourceNames = emptyList(),
+            ),
+        )
+    }
 }
 

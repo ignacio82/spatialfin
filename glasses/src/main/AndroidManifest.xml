@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Opt-in USB Host access for XREAL Air-family HID control & IMU; required=false preserves
+         Play Store compatibility on non-USB and Android TV devices. Zero USB_DEVICE_ATTACHED
+         intent-filters are declared here. -->
+    <uses-feature
+        android:name="android.hardware.usb.host"
+        android:required="false" />
+</manifest>

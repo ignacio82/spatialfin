@@ -56,6 +56,7 @@ class PlayerSessionController(
     },
     private val onStopFCastCasting: suspend () -> String = { "Not casting" },
     private val onTheaterAudioAction: ((XrPlayerAction) -> String?)? = null,
+    private val onGlassesAction: (suspend (XrPlayerAction) -> String?)? = null,
 ) {
     private var pendingSelection: PendingSelection? = null
 
@@ -265,18 +266,22 @@ class PlayerSessionController(
             is XrPlayerAction.ReportEndTime -> endTimeFeedback()
             is XrPlayerAction.ReportCurrentMedia -> currentMediaFeedback()
             is XrPlayerAction.ReportPassthroughStatus -> {
+                onGlassesAction?.invoke(action)?.let { return it }
                 if (getPassthroughEnabled()) "Passthrough is on" else "Passthrough is off"
             }
             is XrPlayerAction.SetPassthrough -> {
+                onGlassesAction?.invoke(action)?.let { return it }
                 setPassthroughEnabled(action.enabled)
                 if (action.enabled) "Passthrough on" else "Passthrough off"
             }
             is XrPlayerAction.TogglePassthrough -> {
+                onGlassesAction?.invoke(action)?.let { return it }
                 val enabled = !getPassthroughEnabled()
                 setPassthroughEnabled(enabled)
                 if (enabled) "Passthrough on" else "Passthrough off"
             }
             is XrPlayerAction.SetPassthroughOpacity -> {
+                onGlassesAction?.invoke(action)?.let { return it }
                 val clamped = action.opacity.coerceIn(0f, 1f)
                 setPassthroughOpacity(clamped)
                 val pct = (clamped * 100f).toInt()
@@ -324,8 +329,12 @@ class PlayerSessionController(
             }
             is XrPlayerAction.ResetSyncOffsets -> {
                 viewModel.setSubtitleOffsetMs(0L)
-                viewModel.setAudioOffsetMs(0L)
-                "Audio and subtitle sync reset"
+                if (!viewModel.splitAvAudioDisabled) {
+                    viewModel.setAudioOffsetMs(0L)
+                    "Audio and subtitle sync reset"
+                } else {
+                    "Subtitle sync reset; Theater Audio timing is managed in the Theater Room"
+                }
             }
             is XrPlayerAction.AdjustSubtitleOffset -> {
                 if (action.reset) {
@@ -341,7 +350,9 @@ class PlayerSessionController(
                 }
             }
             is XrPlayerAction.AdjustAudioOffset -> {
-                if (action.reset) {
+                if (viewModel.splitAvAudioDisabled) {
+                    "Audio sync is managed by your Split-A/V Theater Room"
+                } else if (action.reset) {
                     viewModel.setAudioOffsetMs(0L)
                     "Audio sync reset to 0ms"
                 } else if (action.deltaMs != null) {
@@ -388,6 +399,10 @@ class PlayerSessionController(
             is XrPlayerAction.SetTheaterEqBypass,
             is XrPlayerAction.SetTheaterUpmixMode,
             -> onTheaterAudioAction?.invoke(action) ?: "Theater audio is not active"
+            is XrPlayerAction.SetGlassesBrightness,
+            is XrPlayerAction.AdjustGlassesBrightness,
+            is XrPlayerAction.SetGlassesTint,
+            -> onGlassesAction?.invoke(action) ?: "Glasses controls are not active"
             is XrPlayerAction.Unrecognized -> {
                 "Sorry, I didn't understand: ${action.transcript}"
             }

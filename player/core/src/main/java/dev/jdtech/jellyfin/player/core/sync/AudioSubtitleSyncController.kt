@@ -22,6 +22,9 @@ class AudioSubtitleSyncController {
     @Volatile
     private var currentAudioOffsetMsValue: Long = 0L
 
+    @Volatile
+    var retainAudioOffsetAcrossItems: Boolean = false
+
     private val _subtitleOffsetMs = MutableStateFlow(0L)
     val subtitleOffsetMs: StateFlow<Long> = _subtitleOffsetMs.asStateFlow()
 
@@ -60,6 +63,21 @@ class AudioSubtitleSyncController {
         currentAudioOffsetMsValue = 0L
         _subtitleOffsetMs.value = 0L
         _audioOffsetMs.value = 0L
+    }
+
+    /**
+     * Resets sync offsets when loading a new media item or transitioning episodes.
+     * Always clears [subtitleOffsetMs] to `0L`. Retains [audioOffsetMs] only when
+     * [retainAudioOffsetAcrossItems] is enabled (active Beam audio-route profile session),
+     * preserving existing full-reset behavior on XR and Android TV.
+     */
+    fun resetForNewItem() {
+        currentSubtitleOffsetMsValue = 0L
+        _subtitleOffsetMs.value = 0L
+        if (!retainAudioOffsetAcrossItems) {
+            currentAudioOffsetMsValue = 0L
+            _audioOffsetMs.value = 0L
+        }
     }
 
     companion object {

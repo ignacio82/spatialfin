@@ -145,9 +145,9 @@ class BeamCommandCoordinator(
             Convert this media-player voice transcript into a single JSON action.
             Return only minified JSON.
             Supported actions:
-            play,pause,toggle_play_pause,seek_forward,seek_backward,seek_to,skip_intro,skip_outro,next_episode,previous_episode,set_speed,set_quality,select_audio,select_subtitles,disable_subtitles,adjust_subtitle_offset,adjust_audio_offset,set_stats_for_nerds,toggle_stats_for_nerds,search,open_syncplay,create_syncplay,join_syncplay,leave_syncplay,refresh_syncplay,adjust_volume,go_home,close_app,go_back,show_controls,hide_controls,report_current_time,report_remaining_time,report_end_time,report_current_media,chat,unrecognized
+            play,pause,toggle_play_pause,seek_forward,seek_backward,seek_to,skip_intro,skip_outro,next_episode,previous_episode,set_speed,set_quality,select_audio,select_subtitles,disable_subtitles,adjust_subtitle_offset,adjust_audio_offset,set_stats_for_nerds,toggle_stats_for_nerds,set_glasses_brightness,adjust_glasses_brightness,set_glasses_tint,search,open_syncplay,create_syncplay,join_syncplay,leave_syncplay,refresh_syncplay,adjust_volume,go_home,close_app,go_back,show_controls,hide_controls,report_current_time,report_remaining_time,report_end_time,report_current_media,chat,unrecognized
             JSON schema:
-            {"action":"play","query":"...","seconds":15,"position_seconds":120,"speed":1.25,"max_bitrate":10000000,"language":"english","index":0,"percentage":0.5,"delta":0.1,"delta_ms":200,"reset":false,"enabled":true,"group_name":"friends"}
+            {"action":"play","query":"...","seconds":15,"position_seconds":120,"speed":1.25,"max_bitrate":10000000,"language":"english","index":0,"percentage":0.5,"delta":0.1,"delta_ms":200,"reset":false,"enabled":true,"level":"medium","group_name":"friends"}
             Title=${playerState.currentItemTitle}
             Series=${playerState.currentSeriesName.orEmpty()}
             Overview=${playerState.currentOverview.take(500)}
@@ -182,6 +182,7 @@ class BeamCommandCoordinator(
         extractSubtitleOffsetCommand(text)?.let { return it }
         extractAudioOffsetCommand(text)?.let { return it }
         extractStatsForNerdsCommand(text)?.let { return it }
+        extractGlassesCommand(text)?.let { return it }
         extractVolumeAdjustment(text)?.let { return it }
         extractQualityAdjustment(text)?.let { return it }
         extractSeekToPosition(text)?.let { return XrPlayerAction.SeekTo(it) }
@@ -309,6 +310,57 @@ class BeamCommandCoordinator(
         }
     }
 
+    internal fun extractGlassesCommand(text: String): XrPlayerAction? {
+        // Electrochromic lens tint (kept distinct from OLED brightness)
+        if (Regex("\\b(lens|lenses|tint|electrochromic|dimming|shade)\\b").containsMatchIn(text) ||
+            text.contains("dim glasses") || text.contains("clear glasses")
+        ) {
+            return when {
+                Regex("\\b(clear|off|transparent)\\b").containsMatchIn(text) -> XrPlayerAction.SetGlassesTint("clear")
+                Regex("\\b(low|light)\\b").containsMatchIn(text) -> XrPlayerAction.SetGlassesTint("low")
+                Regex("\\b(medium|mid|half)\\b").containsMatchIn(text) -> XrPlayerAction.SetGlassesTint("medium")
+                Regex("\\b(dark|max|maximum|full|cinema|dim)\\b").containsMatchIn(text) -> XrPlayerAction.SetGlassesTint("dark")
+                text.contains("auto") -> XrPlayerAction.SetGlassesTint("auto")
+                else -> null
+            }
+        }
+        // Passthrough voice family routed to Beam tint inverter
+        if (text.contains("passthrough")) {
+            Regex("(\\d+)\\s*(?:percent)?").find(text)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { pct ->
+                return XrPlayerAction.SetPassthroughOpacity((pct / 100f).coerceIn(0f, 1f))
+            }
+            return when {
+                text.contains("status") || text.contains("is passthrough") -> XrPlayerAction.ReportPassthroughStatus
+                listOf("off", "disable").any(text::contains) -> XrPlayerAction.SetPassthrough(false)
+                listOf("on", "enable").any(text::contains) -> XrPlayerAction.SetPassthrough(true)
+                else -> XrPlayerAction.TogglePassthrough
+            }
+        }
+        // Glasses OLED brightness — accepts bare integers or optional "percent" since parse() strips '%'
+        if (text.contains("brightness")) {
+            Regex("\\bbrightness\\s*(?:to|at)?\\s*(\\d{1,3})\\s*(?:percent)?\\b").find(text)
+                ?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { pct ->
+                    return XrPlayerAction.SetGlassesBrightness((pct / 100f).coerceIn(0f, 1f))
+                }
+            Regex("\\b(\\d{1,3})\\s*(?:percent)?\\s*brightness\\b").find(text)
+                ?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { pct ->
+                    return XrPlayerAction.SetGlassesBrightness((pct / 100f).coerceIn(0f, 1f))
+                }
+            return when {
+                listOf("up", "increase", "brighter", "higher", "raise").any(text::contains) ->
+                    XrPlayerAction.AdjustGlassesBrightness(0.15f)
+                listOf("down", "decrease", "dimmer", "lower", "darker").any(text::contains) ->
+                    XrPlayerAction.AdjustGlassesBrightness(-0.15f)
+                listOf("max", "maximum", "full").any(text::contains) ->
+                    XrPlayerAction.SetGlassesBrightness(1.0f)
+                listOf("min", "minimum", "lowest").any(text::contains) ->
+                    XrPlayerAction.SetGlassesBrightness(0.0f)
+                else -> null
+            }
+        }
+        return null
+    }
+
     private fun extractJson(raw: String): String? {
         val start = raw.indexOf('{')
         val end = raw.lastIndexOf('}')
@@ -342,6 +394,15 @@ class BeamCommandCoordinator(
             )
             "set_stats_for_nerds" -> XrPlayerAction.SetStatsForNerds(payload.optBoolean("enabled", true))
             "toggle_stats_for_nerds" -> XrPlayerAction.ToggleStatsForNerds
+            "set_glasses_brightness" -> XrPlayerAction.SetGlassesBrightness(
+                payload.optDouble("percentage", 0.5).toFloat().coerceIn(0f, 1f),
+            )
+            "adjust_glasses_brightness" -> XrPlayerAction.AdjustGlassesBrightness(
+                payload.optDouble("delta", 0.15).toFloat(),
+            )
+            "set_glasses_tint" -> XrPlayerAction.SetGlassesTint(
+                payload.optString("level", "auto").ifBlank { "auto" },
+            )
             "search" -> XrPlayerAction.Search(payload.optString("query").ifBlank { transcript }, payload.optBoolean("auto_play", false))
             "open_syncplay" -> XrPlayerAction.OpenSyncPlay
             "create_syncplay" -> XrPlayerAction.CreateSyncPlayGroup

@@ -1,8 +1,8 @@
 import org.gradle.api.JavaVersion
 
 object Versions {
-    const val APP_CODE = 188
-    const val APP_NAME = "2.7.87"
+    const val APP_CODE = 189
+    const val APP_NAME = "2.7.88"
 
     const val COMPILE_SDK = 37
     const val COMPILE_SDK_MINOR = 1

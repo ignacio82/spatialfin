@@ -31,6 +31,7 @@ dependencies {
     // player:beam api-exposes :player:xr (single dex-merge path) — that's how the
     // Beam nav root reaches the moved HomeVoiceController + player.xr.voice types.
     implementation(projects.player.beam)
+    implementation(projects.glasses)
     implementation(libs.timber)
 
     implementation(libs.androidx.core)

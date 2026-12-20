@@ -39,6 +39,7 @@ dependencies {
     // libass JNI and subtitle renderers live in player:core.
     api(projects.player.xr)
     implementation(projects.fcast)
+    implementation(projects.glasses)
 
     implementation(libs.jellyfin.core)
     implementation(projects.core)
@@ -63,6 +64,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime)
     implementation(libs.mlkit.genai.prompt)
     implementation(libs.androidx.media3.ui)
+    implementation(libs.androidx.media3.effect)
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.exoplayer.hls)
@@ -75,4 +77,6 @@ dependencies {
 
     testImplementation(libs.junit4)
     testImplementation(libs.robolectric)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.mockk)
 }

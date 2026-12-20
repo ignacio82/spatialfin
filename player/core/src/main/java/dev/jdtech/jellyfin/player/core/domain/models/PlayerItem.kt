@@ -56,4 +56,5 @@ data class PlayerItem(
      */
     val audioStreamIndex: Int? = null,
     val subtitleStreamIndex: Int? = null,
+    val video3DFormat: String? = null,
 ) : Parcelable

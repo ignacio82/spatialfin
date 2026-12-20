@@ -1,7 +1,10 @@
 package dev.jdtech.jellyfin.session
 
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
+import dev.jdtech.jellyfin.settings.domain.isSyncableCompanionPreferenceKey
 import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -158,6 +161,8 @@ class ArchitectureGuardsTest {
             "data",
             "fcast",
             "fcast/session-ui",
+            "glasses",
+            "glasses/render",
             "modes/audio",
             "modes/film",
             "modes/music",
@@ -204,5 +209,62 @@ class ArchitectureGuardsTest {
             "Found unauthorized JellyfinApi active session mutations outside SessionActivationCoordinator:\n${violations.joinToString("\n")}",
             violations.isEmpty(),
         )
+    }
+
+    @Test
+    fun `tv and xr library modules never import glasses modules`() {
+        val root = findRepoRoot()
+        val isolatedModules = listOf("player/tv", "shell/tv", "player/xr")
+        val violations = mutableListOf<String>()
+        val forbiddenImport = Regex("""^\s*import\s+dev\.spatialfin\.glasses\b""")
+
+        for (mod in isolatedModules) {
+            val srcDir = File(root, "$mod/src/main/java")
+            if (!srcDir.isDirectory) continue
+            srcDir.walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .forEach { file ->
+                    val relPath = file.relativeTo(root).path
+                    file.readLines().forEachIndexed { idx, line ->
+                        if (forbiddenImport.containsMatchIn(line)) {
+                            violations.add("$relPath:${idx + 1} -> ${line.trim()}")
+                        }
+                    }
+                }
+        }
+
+        assertTrue(
+            "Found forbidden dev.spatialfin.glasses imports in TV/XR modules:\n${violations.joinToString("\n")}",
+            violations.isEmpty(),
+        )
+    }
+
+    @Test
+    fun `glasses and audio route preferences stay excluded from XR allowlist and Companion sync`() {
+        val root = findRepoRoot()
+        val propMap = loadAppPreferencePropertyMap(root)
+        assertEquals(
+            "AppPreferences.XR_PLAYER_PREF_KEYS must remain the exact 15-key allowlist",
+            15,
+            AppPreferences.XR_PLAYER_PREF_KEYS.size,
+        )
+        val deviceLocalGlassesKeys = propMap.values.filter { key ->
+            key.startsWith("pref_glasses_") || key == "pref_audio_route_sync_profiles_json"
+        }
+        assertEquals(
+            "Expected all 10 device-local glasses/route preference keys",
+            10,
+            deviceLocalGlassesKeys.size,
+        )
+        for (key in deviceLocalGlassesKeys) {
+            assertFalse(
+                "Device-local key '$key' must not be in XR_PLAYER_PREF_KEYS",
+                key in AppPreferences.XR_PLAYER_PREF_KEYS,
+            )
+            assertFalse(
+                "Device-local key '$key' must not be Companion-syncable",
+                isSyncableCompanionPreferenceKey(key),
+            )
+        }
     }
 }

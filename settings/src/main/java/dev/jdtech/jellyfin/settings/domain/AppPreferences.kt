@@ -318,6 +318,18 @@ class AppPreferences(
     val usbEncryptedStorageEnabled = Preference("pref_usb_encrypted_storage_enabled", true)
     val usbAutoOpenDownloadsOnAttach = Preference("pref_usb_auto_open_downloads_on_attach", false)
 
+    // External DisplayPort glasses & per-route audio lip-sync (device-local, main process only)
+    val glassesLockLandscapeMirroring = Preference("pref_glasses_lock_landscape_mirroring", false)
+    val glassesVirtualScale = Preference("pref_glasses_virtual_scale", 1.0f)
+    val audioRouteSyncProfilesJson = Preference<String?>("pref_audio_route_sync_profiles_json", null)
+    val glassesHidEnabled = Preference("pref_glasses_hid_enabled", false)
+    val glassesAutoDim = Preference("pref_glasses_auto_dim", true)
+    val glassesWearAutoPause = Preference("pref_glasses_wear_auto_pause", false)
+    val glassesForceSdrTonemap = Preference("pref_glasses_force_sdr_tonemap", "auto")
+    val glassesHpdModeSwitchEnabled = Preference("pref_glasses_hpd_mode_switch_enabled", false)
+    val glassesPreferredRefreshHz = Preference("pref_glasses_preferred_refresh_hz", 60)
+    val glassesVerifiedModesJson = Preference<String?>("pref_glasses_verified_modes_json", null)
+
     // Logging
     val loggingEnabled = Preference("pref_logging_enabled", false)
 

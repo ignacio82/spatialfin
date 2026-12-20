@@ -76,6 +76,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -200,12 +202,14 @@ class BeamPlayerActivity : AppCompatActivity() {
         const val EXTRA_SUBTITLES_DISABLED = "subtitlesDisabled"
         const val EXTRA_MEDIA_URI = "dev.spatialfin.extra.MEDIA_URI"
         const val EXTRA_MEDIA_TITLE = "dev.spatialfin.extra.MEDIA_TITLE"
+        const val EXTRA_VIDEO_3D_FORMAT = "video3DFormat"
 
         fun createIntentForUri(
             context: Context,
             uri: Uri,
             title: String? = null,
             startFromBeginning: Boolean = false,
+            video3DFormat: String? = null,
         ): Intent =
             Intent(context, BeamPlayerActivity::class.java).apply {
                 data = uri
@@ -213,6 +217,7 @@ class BeamPlayerActivity : AppCompatActivity() {
                 putExtra(EXTRA_MEDIA_URI, uri.toString())
                 title?.let { putExtra(EXTRA_MEDIA_TITLE, it) }
                 putExtra(EXTRA_START_FROM_BEGINNING, startFromBeginning)
+                video3DFormat?.let { putExtra(EXTRA_VIDEO_3D_FORMAT, it) }
             }
 
         /**
@@ -237,6 +242,7 @@ class BeamPlayerActivity : AppCompatActivity() {
             audioStreamIndex: Int? = null,
             subtitleStreamIndex: Int? = null,
             subtitlesDisabled: Boolean = false,
+            video3DFormat: String? = null,
         ): Intent =
             Intent(context, BeamPlayerActivity::class.java).apply {
                 putExtra(EXTRA_ITEM_ID, itemId.toString())
@@ -251,26 +257,31 @@ class BeamPlayerActivity : AppCompatActivity() {
                 audioStreamIndex?.let { putExtra(EXTRA_AUDIO_STREAM_INDEX, it) }
                 subtitleStreamIndex?.let { putExtra(EXTRA_SUBTITLE_STREAM_INDEX, it) }
                 if (subtitlesDisabled) putExtra(EXTRA_SUBTITLES_DISABLED, true)
+                video3DFormat?.let { putExtra(EXTRA_VIDEO_3D_FORMAT, it) }
             }
 
         fun createIntentForLocalMedia(
             context: Context,
             mediaStoreId: Long,
             startFromBeginning: Boolean = false,
+            video3DFormat: String? = null,
         ): Intent =
             Intent(context, BeamPlayerActivity::class.java).apply {
                 putExtra(EXTRA_LOCAL_MEDIA_ID, mediaStoreId)
                 putExtra(EXTRA_START_FROM_BEGINNING, startFromBeginning)
+                video3DFormat?.let { putExtra(EXTRA_VIDEO_3D_FORMAT, it) }
             }
 
         fun createIntentForNetworkMedia(
             context: Context,
             networkVideoId: String,
             startFromBeginning: Boolean = false,
+            video3DFormat: String? = null,
         ): Intent =
             Intent(context, BeamPlayerActivity::class.java).apply {
                 putExtra(EXTRA_NETWORK_VIDEO_ID, networkVideoId)
                 putExtra(EXTRA_START_FROM_BEGINNING, startFromBeginning)
+                video3DFormat?.let { putExtra(EXTRA_VIDEO_3D_FORMAT, it) }
             }
 
         fun createIntentForUniversalMedia(
@@ -279,12 +290,14 @@ class BeamPlayerActivity : AppCompatActivity() {
             itemId: String,
             videoUrl: String,
             title: String,
+            video3DFormat: String? = null,
         ): Intent =
             Intent(context, BeamPlayerActivity::class.java).apply {
                 putExtra("universalPluginId", pluginId)
                 putExtra("universalItemId", itemId)
                 putExtra("universalVideoUrl", videoUrl)
                 putExtra("universalTitle", title)
+                video3DFormat?.let { putExtra(EXTRA_VIDEO_3D_FORMAT, it) }
             }
 
         fun createIntentForSpatialItem(
@@ -297,8 +310,10 @@ class BeamPlayerActivity : AppCompatActivity() {
             holdAtStart: Boolean = false,
             mediaSourceIndex: Int? = null,
             audioStreamIndex: Int? = null,
-        ): Intent? =
-            when (item) {
+            video3DFormat: String? = null,
+        ): Intent? {
+            val resolved3D = video3DFormat ?: (item as? SpatialFinMovie)?.video3DFormat
+            return when (item) {
                 is SpatialFinMovie ->
                     createIntent(
                         context = context,
@@ -311,6 +326,7 @@ class BeamPlayerActivity : AppCompatActivity() {
                         splitAvVideoRole = splitAvVideoRole,
                         holdAtStart = holdAtStart,
                         audioStreamIndex = audioStreamIndex,
+                        video3DFormat = resolved3D,
                     )
                 is SpatialFinEpisode ->
                     createIntent(
@@ -324,6 +340,7 @@ class BeamPlayerActivity : AppCompatActivity() {
                         splitAvVideoRole = splitAvVideoRole,
                         holdAtStart = holdAtStart,
                         audioStreamIndex = audioStreamIndex,
+                        video3DFormat = resolved3D,
                     )
                 is dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem ->
                     createIntentForUniversalMedia(
@@ -332,9 +349,11 @@ class BeamPlayerActivity : AppCompatActivity() {
                         itemId = item.universalMediaItem.id,
                         videoUrl = item.universalMediaItem.videoUrl,
                         title = item.name,
+                        video3DFormat = resolved3D,
                     )
                 else -> null
             }
+        }
 
         /**
          * Resolves a Show / Season / BoxSet to a playable next-up episode and
@@ -399,8 +418,17 @@ class BeamPlayerActivity : AppCompatActivity() {
     @Inject lateinit var usbObjectReader: dev.jdtech.jellyfin.usb.UsbObjectReader
     @Inject lateinit var fcastController: dev.jdtech.jellyfin.fcast.sender.FCastCastingController
     @Inject lateinit var appLockObserver: dev.spatialfin.unified.applock.AppLockObserver
+    @Inject lateinit var glassesBridgeManager: dev.spatialfin.glasses.GlassesBridgeManager
+    @Inject lateinit var glassesUsbPermissionCoordinator: dev.spatialfin.glasses.usb.GlassesUsbPermissionCoordinator
+    @Inject lateinit var glassesDisplayStateMachine: dev.jdtech.jellyfin.player.beam.glasses.GlassesDisplayStateMachine
 
     private val viewModel: PlayerViewModel by viewModels()
+    private lateinit var glassesSessionBinder: BeamGlassesSessionBinder
+    private var intentVideo3DFormat by mutableStateOf<String?>(null)
+    private var sdrTransferRejectedTransfer by mutableIntStateOf(androidx.media3.common.Format.NO_VALUE)
+    private var keepPresentationWhileStopped by mutableStateOf(false)
+    private var keptExternalPlaybackInStop: Boolean = false
+    private var screenOffWakeLock: android.os.PowerManager.WakeLock? = null
     private var mediaSession: MediaSession? = null
     private var libassRenderer by mutableStateOf<LibassRenderer?>(null)
     private var fontCoordinator: AssFontCoordinator? = null
@@ -413,6 +441,54 @@ class BeamPlayerActivity : AppCompatActivity() {
             pendingAudioPermissionResult = null
         }
 
+    private fun isAppLocked(): Boolean =
+        appLockObserver.lockState.value == dev.spatialfin.unified.applock.AppLockManager.LockState.LOCKED
+
+    private fun isDeviceScreenLockedOrOff(): Boolean {
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        return (pm != null && !pm.isInteractive) || (km != null && km.isKeyguardLocked)
+    }
+
+    private fun acquireScreenOffWakeLock() {
+        val existing = screenOffWakeLock
+        if (existing?.isHeld == true) return
+        val pm = getSystemService(android.os.PowerManager::class.java) ?: return
+        val lock = pm.newWakeLock(
+            android.os.PowerManager.PARTIAL_WAKE_LOCK,
+            "SpatialFin:GlassesScreenOffFallback",
+        ).apply {
+            setReferenceCounted(false)
+        }
+        runCatching {
+            lock.acquire(6L * 60L * 60L * 1000L)
+            screenOffWakeLock = lock
+        }.onFailure { err ->
+            Timber.w(err, "GLASSES_DISPLAY failed to acquire fallback screen-off wake lock")
+        }
+    }
+
+    private fun releaseScreenOffWakeLock() {
+        val lock = screenOffWakeLock ?: return
+        screenOffWakeLock = null
+        if (lock.isHeld) {
+            runCatching { lock.release() }
+        }
+    }
+
+    private fun applyTouchpadBrightness(dim: Boolean) {
+        val target = if (dim) {
+            0.01f
+        } else {
+            android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
+        val attrs = window.attributes
+        if (attrs.screenBrightness != target) {
+            attrs.screenBrightness = target
+            window.attributes = attrs
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (appLockObserver.lockState.value == dev.spatialfin.unified.applock.AppLockManager.LockState.LOCKED) {
@@ -424,9 +500,17 @@ class BeamPlayerActivity : AppCompatActivity() {
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyImmersiveSystemBars()
 
+        glassesSessionBinder = BeamGlassesSessionBinder(
+            appPreferences = viewModel.appPreferences,
+            routeSyncCoordinator = dev.jdtech.jellyfin.player.core.sync.AudioRouteSyncProfileCoordinator(
+                applicationContext,
+            ),
+        )
+        glassesSessionBinder.attachAudioRouteSync(lifecycleScope, viewModel.syncController)
+
         applyIntent(intent)
 
-        updatePipParams()
+        updatePipParams(allowAutoEnter = false)
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
@@ -449,6 +533,15 @@ class BeamPlayerActivity : AppCompatActivity() {
                     isPipMode = isPipMode,
                     fcastController = fcastController,
                     splitAvVideoRole = splitAvActive,
+                    glassesDisplayStateMachine = glassesDisplayStateMachine,
+                    glassesSessionBinder = glassesSessionBinder,
+                    glassesBridgeManager = glassesBridgeManager,
+                    intentVideo3DFormat = intentVideo3DFormat,
+                    sdrTransferRejectedTransfer = sdrTransferRejectedTransfer,
+                    keepPresentationWhileStopped = keepPresentationWhileStopped,
+                    onResetSdrTransferRejection = { sdrTransferRejectedTransfer = androidx.media3.common.Format.NO_VALUE },
+                    onUpdateTouchpadBrightness = ::applyTouchpadBrightness,
+                    onUpdatePipAutoEnter = { allowAutoEnter -> updatePipParams(allowAutoEnter) },
                     onEndSplitAvFromMaster = {
                         SplitAvTheaterBridge.emitClientEvent(TheaterClientEvent.FoldBackRequested)
                         splitAvAdapter?.foldBackToLocal()
@@ -487,6 +580,8 @@ class BeamPlayerActivity : AppCompatActivity() {
     }
 
     private fun applyIntent(intent: Intent) {
+        intentVideo3DFormat = intent.getStringExtra(EXTRA_VIDEO_3D_FORMAT)
+        sdrTransferRejectedTransfer = androidx.media3.common.Format.NO_VALUE
         val startFromBeginning = intent.getBooleanExtra(EXTRA_START_FROM_BEGINNING, false)
         val itemIdString = intent.getStringExtra(EXTRA_ITEM_ID)
         val itemKind = intent.getStringExtra(EXTRA_ITEM_KIND)
@@ -624,21 +719,30 @@ class BeamPlayerActivity : AppCompatActivity() {
      * Aspect ratio is fixed at 16:9 — common enough that a PiP landing on a 4:3 or
      * ultra-wide file is still usable, and Android clamps to the allowed range.
      */
-    private fun updatePipParams() {
+    private fun updatePipParams(allowAutoEnter: Boolean = !glassesDisplayStateMachine.isProjectingExternally() && viewModel.player.isPlaying) {
         val params = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
-            .setAutoEnterEnabled(true)
+            .setAutoEnterEnabled(allowAutoEnter)
             .build()
         setPictureInPictureParams(params)
     }
 
     override fun onStart() {
         super.onStart()
-        mediaSession?.release()
-        mediaSession =
-            MediaSession.Builder(this, viewModel.player)
-                .setId("beam-${System.identityHashCode(this)}")
-                .build()
+        keepPresentationWhileStopped = false
+        releaseScreenOffWakeLock()
+        val resumingFromExternalKeepAlive = keptExternalPlaybackInStop
+        keptExternalPlaybackInStop = false
+        if (!resumingFromExternalKeepAlive) {
+            glassesUsbPermissionCoordinator.acquireReceiver()
+        }
+        glassesBridgeManager.scanAttachedDevices(requestPermissionIfMissing = false)
+        if (mediaSession == null) {
+            mediaSession =
+                MediaSession.Builder(this, viewModel.player)
+                    .setId("beam-${System.identityHashCode(this)}")
+                    .build()
+        }
     }
 
     @Volatile
@@ -702,11 +806,23 @@ class BeamPlayerActivity : AppCompatActivity() {
         super.onResume()
         // Never release a Spec 0 T_play hold barrier on activity resume.
         if (splitAvAdapter?.isHoldActive == true) return
-        // If the first frame hasn't rendered, we may be held back by the audio gate.
-        // We restore playWhenReady from the ViewModel; if the gate is active, the
-        // DisposableEffect inside BeamPlayerScreen will re-intercept this and
-        // re-arm gateWantsPlay.
-        viewModel.player.playWhenReady = viewModel.playWhenReady
+        // If playback continued seamlessly on the external glasses display while the phone screen
+        // was locked or another phone app was in front, preserve its live play/pause state and
+        // restore BeamGlassesDisplayActivity if the OS pushed it behind the desktop launcher.
+        if (BeamGlassesExternalSession.isActive() && glassesDisplayStateMachine.isProjectingExternally()) {
+            if (!BeamGlassesExternalSession.isDisplayActivityVisible()) {
+                Timber.i("GLASSES_DISPLAY BeamPlayerActivity.onResume restoring hidden BeamGlassesDisplayActivity")
+                BeamGlassesExternalSession.bringDisplayActivityToFront(this)
+            }
+            return
+        }
+        // Route resume through PauseOwner arbiter so wear-sensor and HPD pauses stay latched.
+        val shouldPlay = if (::glassesSessionBinder.isInitialized) {
+            glassesSessionBinder.shouldRestorePlayWhenReadyOnResume(viewModel.playWhenReady)
+        } else {
+            viewModel.playWhenReady
+        }
+        viewModel.player.playWhenReady = shouldPlay
     }
 
     /**
@@ -731,6 +847,7 @@ class BeamPlayerActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        applyTouchpadBrightness(false)
         // In PiP the user hasn't actually left the session — the video keeps
         // playing and will hit this pause lifecycle every time. Don't treat it
         // as a stop for progress-reporting purposes.
@@ -750,10 +867,59 @@ class BeamPlayerActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        val projectingExternal = glassesDisplayStateMachine.isProjectingExternally()
+        val hasMultiDisplaySession = BeamGlassesExternalSession.isActive()
+        val keepExternalPlayback =
+            !isFinishing &&
+                !isChangingConfigurations &&
+                !isInPictureInPictureMode &&
+                !isAppLocked() &&
+                projectingExternal &&
+                (hasMultiDisplaySession || isDeviceScreenLockedOrOff())
+
+        if (keepExternalPlayback && !hasMultiDisplaySession) {
+            // Fallback Presentation path (devices where external displays cannot host tasks):
+            // keep Presentation + ExoPlayer alive across phone screen lock.
+            keepPresentationWhileStopped = true
+            acquireScreenOffWakeLock()
+        }
+
         super.onStop()
+        applyTouchpadBrightness(false)
         // Keep playback running while the user has us docked as a PiP window.
-        if (isInPictureInPictureMode) return
-        viewModel.playWhenReady = viewModel.player.playWhenReady
+        if (isInPictureInPictureMode) {
+            glassesUsbPermissionCoordinator.releaseReceiver()
+            return
+        }
+        if (keepExternalPlayback) {
+            keptExternalPlaybackInStop = true
+            Timber.i(
+                "GLASSES_DISPLAY keeping external glasses playback alive across onStop (multiDisplay=%s screenLocked=%s)",
+                hasMultiDisplaySession,
+                isDeviceScreenLockedOrOff(),
+            )
+            return
+        }
+
+        keptExternalPlaybackInStop = false
+        keepPresentationWhileStopped = false
+        releaseScreenOffWakeLock()
+        BeamGlassesExternalSession.clearSession(closeDisplayActivity = true)
+        BeamGlassesPlaybackService.stop(this)
+        glassesUsbPermissionCoordinator.releaseReceiver()
+        if (glassesBridgeManager.capabilities.value.supportsElectrochromicTint) {
+            lifecycleScope.launch {
+                glassesBridgeManager.setTint(dev.spatialfin.glasses.GlassesTintLevel.CLEAR)
+            }
+        }
+        val shouldRecordPlayWhenReady = if (::glassesSessionBinder.isInitialized) {
+            glassesSessionBinder.onActivityStopShouldRecordPlayWhenReady()
+        } else {
+            true
+        }
+        if (shouldRecordPlayWhenReady) {
+            viewModel.playWhenReady = viewModel.player.playWhenReady
+        }
         viewModel.player.playWhenReady = false
         mediaSession?.release()
         mediaSession = null
@@ -761,6 +927,25 @@ class BeamPlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (keptExternalPlaybackInStop) {
+            keptExternalPlaybackInStop = false
+            glassesUsbPermissionCoordinator.releaseReceiver()
+        }
+        keepPresentationWhileStopped = false
+        releaseScreenOffWakeLock()
+        BeamGlassesExternalSession.clearSession(closeDisplayActivity = true)
+        BeamGlassesPlaybackService.stop(this)
+        mediaSession?.release()
+        mediaSession = null
+        applyTouchpadBrightness(false)
+        if (::glassesSessionBinder.isInitialized) {
+            glassesSessionBinder.detachAudioRouteSync()
+            glassesSessionBinder.updateCrashContext(
+                displayState = dev.jdtech.jellyfin.player.beam.glasses.GlassesDisplayState.PhoneOnly,
+                renderTier = dev.jdtech.jellyfin.player.beam.glasses.GlassesRenderTier.TIER_0_SURFACE_VIEW,
+                connectedPid = null,
+            )
+        }
         super.onDestroy()
         Timber.d(
             "BeamPlayerActivity onDestroy mediaId=%s posMs=%d error=%s",
@@ -830,6 +1015,41 @@ class BeamPlayerActivity : AppCompatActivity() {
 
         val renderersFactory =
             object : DefaultRenderersFactory(this) {
+                override fun buildVideoRenderers(
+                    context: Context,
+                    extensionRendererMode: Int,
+                    mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+                    enableDecoderFallback: Boolean,
+                    eventHandler: android.os.Handler,
+                    eventListener: androidx.media3.exoplayer.video.VideoRendererEventListener,
+                    allowedVideoJoiningTimeMs: Long,
+                    out: ArrayList<Renderer>,
+                ) {
+                    val sdrRenderer =
+                        dev.jdtech.jellyfin.player.beam.video.SdrTargetMediaCodecVideoRenderer(
+                            context = context,
+                            mediaCodecSelector = mediaCodecSelector,
+                            allowedJoiningTimeMs = allowedVideoJoiningTimeMs,
+                            eventHandler = eventHandler,
+                            eventListener = eventListener,
+                            maxDroppedFramesToNotify = MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY,
+                            shouldRequestSdrTransfer = {
+                                val ext = (glassesDisplayStateMachine.state.value as?
+                                    dev.jdtech.jellyfin.player.beam.glasses.GlassesDisplayState.ExternalActive)?.display
+                                val prefMode = viewModel.appPreferences.getValue(
+                                    viewModel.appPreferences.glassesForceSdrTonemap,
+                                )
+                                ext != null && dev.spatialfin.unified.ExternalDisplaySelector.shouldForceSdrToneMap(ext, prefMode)
+                            },
+                            onSdrTransferRejected = { _, inputTransfer ->
+                                runOnUiThread {
+                                    sdrTransferRejectedTransfer = inputTransfer
+                                }
+                            },
+                        )
+                    out.add(sdrRenderer)
+                }
+
                 // Honour the audio-passthrough preference for every source, not just
                 // Jellyfin streams: local, SMB/NFS and downloaded files run through the
                 // same sink. AUTO returns null and keeps Media3's own route-derived sink.
@@ -1060,34 +1280,7 @@ class BeamPlayerActivity : AppCompatActivity() {
     }
 }
 
-/**
- * Beam Pro (X4000) and similar Xreal-manufactured devices have no phone screen — the XReal
- * glasses are the only display and the OS routes the primary display to them natively. Using
- * the Presentation API on such a device would incorrectly try to move the player to a secondary
- * display that is already the native output path, causing crashes and wrong behavior. Generic
- * phones (e.g. Pixel 10 Pro) where the glasses are connected as an external USB-C DP sink need
- * the Presentation path to project the player onto the glasses.
- */
-private fun isNativeGlassesDevice(): Boolean =
-    Build.MANUFACTURER.equals("xreal", ignoreCase = true)
-
-/**
- * Pick a connected external display to project the player onto (e.g. Rokid glasses over USB-C
- * DisplayPort). Prefers displays the platform flags as presentation-capable, then falls back to
- * any valid non-default display so a mirrored sink without FLAG_PRESENTATION still works.
- */
-private fun pickExternalPresentationDisplay(
-    displayManager: android.hardware.display.DisplayManager,
-): android.view.Display? {
-    displayManager
-        .getDisplays(android.hardware.display.DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
-        .firstOrNull { it.isValid && it.displayId != android.view.Display.DEFAULT_DISPLAY }
-        ?.let { return it }
-    return displayManager.displays.firstOrNull {
-        it.isValid && it.displayId != android.view.Display.DEFAULT_DISPLAY
-    }
-}
-
+@OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 @TraceRecomposition(tag = "beam-player", threshold = 3)
 private fun BeamPlayerScreen(
@@ -1096,6 +1289,15 @@ private fun BeamPlayerScreen(
     isPipMode: Boolean,
     fcastController: dev.jdtech.jellyfin.fcast.sender.FCastCastingController,
     splitAvVideoRole: Boolean,
+    glassesDisplayStateMachine: dev.jdtech.jellyfin.player.beam.glasses.GlassesDisplayStateMachine,
+    glassesSessionBinder: BeamGlassesSessionBinder,
+    glassesBridgeManager: dev.spatialfin.glasses.GlassesBridgeManager,
+    intentVideo3DFormat: String?,
+    sdrTransferRejectedTransfer: Int,
+    keepPresentationWhileStopped: Boolean,
+    onResetSdrTransferRejection: () -> Unit,
+    onUpdateTouchpadBrightness: (Boolean) -> Unit,
+    onUpdatePipAutoEnter: (Boolean) -> Unit,
     onEndSplitAvFromMaster: () -> Unit,
     onBackClick: () -> Unit,
     onSelectQuality: (Long) -> Unit,
@@ -1116,6 +1318,114 @@ private fun BeamPlayerScreen(
     val subtitleBackgroundColor = remember(viewModel.appPreferences) { viewModel.appPreferences.getValue(viewModel.appPreferences.subtitleBackgroundColor) }
     val subtitleSizeSp = remember(viewModel.appPreferences) { viewModel.appPreferences.getValue(viewModel.appPreferences.xrSubtitleSize).coerceIn(28, 96).toFloat() }
     var controlsVisible by remember { mutableStateOf(true) }
+    var autoHideTrigger by remember { mutableIntStateOf(0) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubToastText by remember { mutableStateOf<String?>(null) }
+    var transientGlassesNotice by remember { mutableStateOf<String?>(null) }
+    var phoneSurfaceMode by remember {
+        mutableStateOf(dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.ACTIVE_CONTROLS)
+    }
+    var virtualScale by remember {
+        mutableFloatStateOf(
+            viewModel.appPreferences.getValue(viewModel.appPreferences.glassesVirtualScale).coerceIn(0.75f, 1.0f),
+        )
+    }
+    val glassesDisplayState by glassesDisplayStateMachine.state.collectAsStateWithLifecycle()
+    val glassesOutputTarget by glassesDisplayStateMachine.outputTarget.collectAsStateWithLifecycle()
+    val attachedExternalProfile by glassesDisplayStateMachine.attachedDisplay.collectAsStateWithLifecycle()
+    val audioRouteState by glassesSessionBinder.audioRouteState.collectAsStateWithLifecycle()
+    val glassesHwState by glassesBridgeManager.state.collectAsStateWithLifecycle()
+    val glassesCapabilities by glassesBridgeManager.capabilities.collectAsStateWithLifecycle()
+    val glassesWearState by glassesBridgeManager.wearState.collectAsStateWithLifecycle()
+    val glassesBrightness by glassesBridgeManager.currentBrightness.collectAsStateWithLifecycle()
+    val glassesTint by glassesBridgeManager.currentTint.collectAsStateWithLifecycle()
+    val manualTintOverride by glassesSessionBinder.manualSessionTintOverride.collectAsStateWithLifecycle()
+    val autoDimEnabled by viewModel.appPreferences
+        .observe(viewModel.appPreferences.glassesAutoDim)
+        .collectAsStateWithLifecycle(initialValue = viewModel.appPreferences.getValue(viewModel.appPreferences.glassesAutoDim))
+    val wearAutoPauseEnabled by viewModel.appPreferences
+        .observe(viewModel.appPreferences.glassesWearAutoPause)
+        .collectAsStateWithLifecycle(initialValue = viewModel.appPreferences.getValue(viewModel.appPreferences.glassesWearAutoPause))
+    val forceSdrTonemapPref by viewModel.appPreferences
+        .observe(viewModel.appPreferences.glassesForceSdrTonemap)
+        .collectAsStateWithLifecycle(initialValue = viewModel.appPreferences.getValue(viewModel.appPreferences.glassesForceSdrTonemap))
+    val hpdModeSwitchEnabled by viewModel.appPreferences
+        .observe(viewModel.appPreferences.glassesHpdModeSwitchEnabled)
+        .collectAsStateWithLifecycle(initialValue = viewModel.appPreferences.getValue(viewModel.appPreferences.glassesHpdModeSwitchEnabled))
+    val connectedUsbPid = glassesCapabilities.productId.takeIf { it != 0 }
+    val isProjectingExternal =
+        glassesDisplayState is dev.jdtech.jellyfin.player.beam.glasses.GlassesDisplayState.ExternalActive
+    val activeExternalDisplayProfile =
+        (glassesDisplayState as? dev.jdtech.jellyfin.player.beam.glasses.GlassesDisplayState.ExternalActive)?.display
+    val isHpdSwitching = glassesDisplayStateMachine.isHpdTransitionActive()
+
+    // Phase 3: Stereo 3D layout detection + session-ephemeral manual override + depth slider (0..5)
+    var manualStereoLayoutOverride by remember(uiState.currentItemId) {
+        mutableStateOf<dev.jdtech.jellyfin.player.core.StereoModeDetector.StereoLayout?>(null)
+    }
+    var stereoSubtitleDepthStep by remember {
+        mutableIntStateOf(dev.jdtech.jellyfin.player.xr.StereoSubtitleDepthPolicy.DEFAULT_STEP)
+    }
+    val currentPlayerItem by viewModel.currentPlayerItemFlow.collectAsStateWithLifecycle()
+    val videoSize = player.videoSize
+    val detectedStereoLayout = remember(
+        uiState.currentItemTitle,
+        currentPlayerItem?.video3DFormat,
+        intentVideo3DFormat,
+        videoSize.width,
+        videoSize.height,
+        videoSize.pixelWidthHeightRatio,
+    ) {
+        dev.jdtech.jellyfin.player.core.StereoModeDetector.detectLayout(
+            title = uiState.currentItemTitle,
+            video3DFormat = currentPlayerItem?.video3DFormat ?: intentVideo3DFormat,
+            sourceNames = listOfNotNull(currentPlayerItem?.mediaSourceUri, uiState.currentItemTitle),
+            frameWidth = videoSize.width,
+            frameHeight = videoSize.height,
+            pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
+        )
+    }
+    val effectiveStereoLayout = manualStereoLayoutOverride ?: detectedStereoLayout
+    val supportsHwMvHevc = remember {
+        dev.jdtech.jellyfin.player.core.video.MultiviewDecoderProbe.supportsHardwareMultiviewHevc()
+    }
+    val activeVideoFormat = (player as? ExoPlayer)?.videoFormat
+    val hasDrmProtection = activeVideoFormat?.drmInitData != null
+    val inputColorTransfer = activeVideoFormat?.colorInfo?.colorTransfer ?: androidx.media3.common.Format.NO_VALUE
+    val shouldForceSdr = activeExternalDisplayProfile != null &&
+        dev.spatialfin.unified.ExternalDisplaySelector.shouldForceSdrToneMap(
+            activeExternalDisplayProfile,
+            forceSdrTonemapPref,
+        )
+    val needsTier1SdrTonemap =
+        isProjectingExternal &&
+            !hasDrmProtection &&
+            shouldForceSdr &&
+            dev.jdtech.jellyfin.player.beam.video.SdrTargetMediaCodecVideoRenderer.isHdrTransfer(inputColorTransfer) &&
+            (
+                sdrTransferRejectedTransfer == inputColorTransfer ||
+                    dev.jdtech.jellyfin.player.beam.video.SdrTargetMediaCodecVideoRenderer.isInputTransferKnownRejected(inputColorTransfer)
+                )
+    val displayIsFullSbsCapable = (activeExternalDisplayProfile?.width ?: 0) >= 3840
+    val isFullSbs =
+        isProjectingExternal &&
+            displayIsFullSbsCapable &&
+            effectiveStereoLayout.isPacked3D
+    val needsTier1StereoRepack =
+        isFullSbs &&
+            !hasDrmProtection &&
+            dev.jdtech.jellyfin.player.beam.video.StereoRepackGlEffect.requiresTier1Repack(
+                layout = effectiveStereoLayout,
+                videoWidth = videoSize.width,
+                videoHeight = videoSize.height,
+                pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
+            )
+    val renderTier = when {
+        hasDrmProtection -> dev.jdtech.jellyfin.player.beam.glasses.GlassesRenderTier.TIER_0_SURFACE_VIEW
+        needsTier1StereoRepack || needsTier1SdrTonemap ->
+            dev.jdtech.jellyfin.player.beam.glasses.GlassesRenderTier.TIER_1_MEDIA3_EFFECT
+        else -> dev.jdtech.jellyfin.player.beam.glasses.GlassesRenderTier.TIER_0_SURFACE_VIEW
+    }
     val openSyncPlayOnStart = remember {
         (context as? BeamPlayerActivity)?.intent
             ?.getBooleanExtra(BeamPlayerActivity.EXTRA_OPEN_SYNC_PLAY, false) ?: false
@@ -1249,6 +1559,13 @@ private fun BeamPlayerScreen(
                             onSuccess = { "Casting stopped" },
                             onFailure = { "Stop failed: ${it.message ?: "unknown error"}" },
                         )
+                },
+                onGlassesAction = { action ->
+                    glassesSessionBinder.handleGlassesVoiceAction(
+                        action = action,
+                        bridge = glassesBridgeManager,
+                        isProjectingExternal = glassesDisplayStateMachine.isProjectingExternally(),
+                    )
                 },
             )
         }
@@ -1467,19 +1784,272 @@ private fun BeamPlayerScreen(
         }
     }
 
+    var isBuffering by remember { mutableStateOf(player.playbackState == Player.STATE_BUFFERING) }
     LaunchedEffect(player) {
         while (true) {
             currentPosition = player.currentPosition
             duration = player.duration.coerceAtLeast(0L)
+            isBuffering = player.playbackState == Player.STATE_BUFFERING
             viewModel.updateCurrentSegment()
             delay(500L)
         }
     }
 
-    LaunchedEffect(controlsVisible, isPlaying) {
-        if (controlsVisible && isPlaying) {
+    LaunchedEffect(transientGlassesNotice) {
+        if (!transientGlassesNotice.isNullOrBlank()) {
+            delay(2_500L)
+            transientGlassesNotice = null
+        }
+    }
+
+    val voiceSearchDialogActive =
+        voiceSearchQuery != null || voiceSearchError != null || voiceResults.isNotEmpty()
+    var showBeamAutoSyncRationale by remember { mutableStateOf(false) }
+    val hasPhoneModalOpen = BeamGlassesSessionBinder.computeHasPhoneModalOpen(
+        activeDialogNonNull = activeDialog != null,
+        playbackErrorNonNull = uiState.playbackError != null,
+        transcodeInProgress = transcodeState is OnDeviceTranscodeState.InProgress,
+        showBeamAutoSyncRationale = showBeamAutoSyncRationale,
+        voiceSearchDialogActive = voiceSearchDialogActive,
+    )
+
+    LaunchedEffect(hasPhoneModalOpen, isProjectingExternal) {
+        if (!isProjectingExternal) {
+            phoneSurfaceMode = dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.ACTIVE_CONTROLS
+        } else if (hasPhoneModalOpen) {
+            phoneSurfaceMode = dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.ACTIVE_CONTROLS
+            controlsVisible = true
+        }
+    }
+
+    LaunchedEffect(isProjectingExternal, phoneSurfaceMode, hasPhoneModalOpen) {
+        val shouldDim =
+            isProjectingExternal &&
+                phoneSurfaceMode != dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.ACTIVE_CONTROLS &&
+                !hasPhoneModalOpen
+        onUpdateTouchpadBrightness(shouldDim)
+    }
+
+    LaunchedEffect(isProjectingExternal, isPlaying) {
+        onUpdatePipAutoEnter(!isProjectingExternal && isPlaying)
+    }
+
+    DisposableEffect(player, glassesSessionBinder) {
+        val userPlayListener = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                    if (playWhenReady) {
+                        BeamGlassesExternalSession.setPausedByOcclusion(false)
+                        glassesSessionBinder.onExplicitUserPlay()
+                        viewModel.playWhenReady = true
+                    } else if (!BeamGlassesExternalSession.isActive() || BeamGlassesExternalSession.isDisplayActivityVisible()) {
+                        BeamGlassesExternalSession.setPausedByOcclusion(false)
+                        glassesSessionBinder.onExplicitUserPause()
+                    }
+                }
+            }
+        }
+        player.addListener(userPlayListener)
+        onDispose { player.removeListener(userPlayListener) }
+    }
+
+    // Phase 3: Reset SDR rejection state on item change and resume after HPD transition completes
+    LaunchedEffect(uiState.currentItemId) {
+        onResetSdrTransferRejection()
+    }
+    LaunchedEffect(glassesDisplayState) {
+        if (!glassesDisplayStateMachine.isHpdTransitionActive() &&
+            glassesSessionBinder.hasPauseOwner(PauseOwner.HPD_SWITCH)
+        ) {
+            if (glassesSessionBinder.endHpdPauseShouldResume()) {
+                player.play()
+            }
+        }
+        val notice = glassesDisplayStateMachine.lastNotice.value
+        if (!notice.isNullOrBlank()) {
+            transientGlassesNotice = notice
+            glassesDisplayStateMachine.clearNotice()
+        }
+    }
+
+    // Phase 3: Explicit 2D fallback HUD notices
+    LaunchedEffect(
+        effectiveStereoLayout,
+        isProjectingExternal,
+        displayIsFullSbsCapable,
+        supportsHwMvHevc,
+    ) {
+        if (!isProjectingExternal) return@LaunchedEffect
+        when {
+            effectiveStereoLayout == dev.jdtech.jellyfin.player.core.StereoModeDetector.StereoLayout.MULTIVIEW && !supportsHwMvHevc -> {
+                transientGlassesNotice = "MV-HEVC · 2D Fallback"
+            }
+            effectiveStereoLayout.isPacked3D && !displayIsFullSbsCapable -> {
+                transientGlassesNotice = "3D display mode unavailable — playing 2D"
+            }
+        }
+    }
+
+    // Phase 3: Stateless attach-time recovery when Air 2 / Air 2 Pro attaches stuck in 1280x720@60
+    LaunchedEffect(activeExternalDisplayProfile, glassesCapabilities.supportsDisplayModeSwitch) {
+        val profile = activeExternalDisplayProfile ?: return@LaunchedEffect
+        if (dev.jdtech.jellyfin.player.beam.glasses.GlassesDisplayStateMachine.isStuckIn720pFallback(profile)) {
+            if (glassesCapabilities.supportsDisplayModeSwitch && glassesBridgeManager.isConnectionHealthy()) {
+                glassesDisplayStateMachine.triggerStatelessRecoveryTo1080p60(glassesBridgeManager)
+            } else {
+                transientGlassesNotice = "Glasses in 720p fallback — reconnect USB-C for 1080p"
+            }
+        }
+    }
+
+    // Phase 3: Tier 0 <-> Tier 1 Media3 GlEffect boundary handoff (StereoRepackGlEffect + SDR tone-map).
+    // Start at "t0" so we NEVER call exo.setVideoEffects(emptyList()) on plain Tier 0 / Tier 2 playback:
+    // in Media3 1.11.1, even an empty setVideoEffects() call installs PlaybackVideoGraphWrapper, which
+    // rejects SurfaceTexture outputs (w=-1, h=-1) with ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED.
+    var appliedTier1Key by remember(player) { mutableStateOf("t0") }
+    LaunchedEffect(
+        player,
+        renderTier,
+        needsTier1StereoRepack,
+        needsTier1SdrTonemap,
+        effectiveStereoLayout,
+        videoSize.width,
+        videoSize.height,
+        videoSize.pixelWidthHeightRatio,
+    ) {
+        val exo = player as? ExoPlayer ?: return@LaunchedEffect
+        val isTier1 = renderTier == dev.jdtech.jellyfin.player.beam.glasses.GlassesRenderTier.TIER_1_MEDIA3_EFFECT
+        val targetKey = if (isTier1) {
+            "t1:$needsTier1StereoRepack:$needsTier1SdrTonemap:${effectiveStereoLayout.extraKey}:${videoSize.width}x${videoSize.height}"
+        } else {
+            "t0"
+        }
+        if (targetKey == appliedTier1Key) return@LaunchedEffect
+        val effects: List<androidx.media3.common.Effect> = if (!isTier1) {
+            emptyList()
+        } else {
+            buildList {
+                if (needsTier1StereoRepack) {
+                    val perEyeAspect = dev.jdtech.jellyfin.player.beam.video.StereoRepackGlEffect.computePerEyeAspect(
+                        layout = effectiveStereoLayout,
+                        videoWidth = videoSize.width,
+                        videoHeight = videoSize.height,
+                        pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
+                    )
+                    add(
+                        dev.jdtech.jellyfin.player.beam.video.StereoRepackGlEffect(
+                            layout = effectiveStereoLayout,
+                            perEyeAspect = perEyeAspect,
+                        ),
+                    )
+                } else if (needsTier1SdrTonemap) {
+                    // Identity ScaleAndRotateTransformation engages Media3's DefaultVideoFrameProcessor,
+                    // which tone-maps HDR10 PQ to SDR when the output display is SDR.
+                    add(
+                        androidx.media3.effect.ScaleAndRotateTransformation.Builder().build(),
+                    )
+                }
+            }
+        }
+        val crossingEffectBoundary = (appliedTier1Key.startsWith("t1") != targetKey.startsWith("t1"))
+        appliedTier1Key = targetKey
+        if (crossingEffectBoundary && exo.isCurrentMediaItemSeekable && exo.playbackState != Player.STATE_IDLE) {
+            val savedPos = exo.currentPosition.coerceAtLeast(0L)
+            val wasPlaying = exo.playWhenReady
+            glassesSessionBinder.beginHpdPause(wasPlaying)
+            exo.stop()
+            exo.setVideoEffects(effects)
+            exo.prepare()
+            exo.seekTo(savedPos)
+            val resume = glassesSessionBinder.endHpdPauseShouldResume()
+            exo.playWhenReady = resume
+        } else {
+            exo.setVideoEffects(effects)
+        }
+    }
+
+    LaunchedEffect(glassesDisplayState, renderTier, connectedUsbPid) {
+        glassesSessionBinder.updateCrashContext(
+            displayState = glassesDisplayState,
+            renderTier = renderTier,
+            connectedPid = connectedUsbPid,
+        )
+    }
+
+    // Air 2 Pro automatic electrochromic cinema dimming (800 ms pause-clear debounce, suppressed
+    // during seeks, buffering, and TheaterSessionPhase.RECOVERING; temporarily clears when any
+    // phone modal opens; always yields to session manual override).
+    var debouncedPlayWhenReady by remember { mutableStateOf(player.playWhenReady) }
+    val rawPlayWhenReady = player.playWhenReady
+    val isTheaterRecovering =
+        theaterSnapshot?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING
+    LaunchedEffect(rawPlayWhenReady, isBuffering, isScrubbing, isTheaterRecovering) {
+        if (rawPlayWhenReady || isBuffering || isScrubbing || isTheaterRecovering) {
+            debouncedPlayWhenReady = true
+        } else {
+            delay(800L)
+            debouncedPlayWhenReady = false
+        }
+    }
+    LaunchedEffect(
+        glassesCapabilities.supportsElectrochromicTint,
+        isProjectingExternal,
+        hasPhoneModalOpen,
+        autoDimEnabled,
+        debouncedPlayWhenReady,
+        manualTintOverride,
+    ) {
+        if (!glassesCapabilities.supportsElectrochromicTint) return@LaunchedEffect
+        val targetTint = glassesSessionBinder.resolveTargetTint(
+            isProjectingExternal = isProjectingExternal,
+            isStoppingOrLocked = false,
+            hasPhoneModalOpen = hasPhoneModalOpen,
+            autoDimEnabled = autoDimEnabled,
+            debouncedPlayWhenReady = debouncedPlayWhenReady,
+        )
+        glassesBridgeManager.setTint(targetTint)
+    }
+
+    // Opt-in wear-sensor auto-pause (OFF by default, pause-only, >= 1,500 ms debounce,
+    // disabled during SyncPlay, Split-A/V, or Phone output, latched under PauseOwner.WEAR_SENSOR).
+    LaunchedEffect(
+        glassesWearState,
+        wearAutoPauseEnabled,
+        isProjectingExternal,
+        isPlaying,
+        syncPlayState.activeGroup,
+        splitAvVideoRole,
+    ) {
+        if (glassesWearState == dev.spatialfin.glasses.WearState.REMOVED &&
+            glassesSessionBinder.canTriggerWearAutoPause(
+                wearAutoPauseEnabled = wearAutoPauseEnabled,
+                isProjectingExternal = isProjectingExternal,
+                isPlaying = isPlaying,
+                syncPlayActive = syncPlayState.activeGroup != null,
+                splitAvActive = splitAvVideoRole,
+            )
+        ) {
+            delay(1_500L)
+            if (glassesBridgeManager.wearState.value == dev.spatialfin.glasses.WearState.REMOVED &&
+                player.isPlaying
+            ) {
+                glassesSessionBinder.addPauseOwner(PauseOwner.WEAR_SENSOR)
+                viewModel.playWhenReady = false
+                player.pause()
+                transientGlassesNotice = "Paused (glasses removed)"
+            }
+        }
+    }
+
+    LaunchedEffect(controlsVisible, isPlaying, hasPhoneModalOpen, isScrubbing, autoHideTrigger, isProjectingExternal) {
+        if (controlsVisible && isPlaying && !hasPhoneModalOpen && !isScrubbing) {
             delay(5000L)
             controlsVisible = false
+            if (isProjectingExternal &&
+                phoneSurfaceMode == dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.ACTIVE_CONTROLS
+            ) {
+                phoneSurfaceMode = dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.OLED_BLACKOUT_TOUCHPAD
+            }
         }
     }
 
@@ -1503,7 +2073,6 @@ private fun BeamPlayerScreen(
             onStopTts = { speechSynthesizer.stop() },
         )
     }
-    var showBeamAutoSyncRationale by remember { mutableStateOf(false) }
     val beamAutoSyncPermissionLauncher =
         androidx.activity.compose.rememberLauncherForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
@@ -1542,45 +2111,22 @@ private fun BeamPlayerScreen(
                 .fillMaxSize()
                 .background(Color.Black)
     ) {
-        // Detect a connected external display (e.g. Rokid glasses over USB-C DisplayPort).
-        // When present, the player is projected there via the Presentation API below and the
-        // phone keeps only the controls; otherwise everything stays on the phone surface.
-        // Xreal-manufactured devices (Beam Pro) have no phone screen — the glasses are the
-        // native primary display, so always skip the Presentation path there.
-        val nativeGlassesDevice = remember { isNativeGlassesDevice() }
-        val displayManager =
-            remember { context.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager }
-        var externalDisplay by remember {
-            mutableStateOf(if (nativeGlassesDevice) null else pickExternalPresentationDisplay(displayManager))
-        }
-        DisposableEffect(displayManager) {
-            val listener = object : android.hardware.display.DisplayManager.DisplayListener {
-                override fun onDisplayAdded(displayId: Int) {
-                    if (!nativeGlassesDevice) externalDisplay = pickExternalPresentationDisplay(displayManager)
-                }
-                override fun onDisplayRemoved(displayId: Int) {
-                    if (!nativeGlassesDevice) externalDisplay = pickExternalPresentationDisplay(displayManager)
-                }
-                override fun onDisplayChanged(displayId: Int) {
-                    if (!nativeGlassesDevice) externalDisplay = pickExternalPresentationDisplay(displayManager)
-                }
-            }
-            displayManager.registerDisplayListener(
-                listener,
-                android.os.Handler(Looper.getMainLooper()),
-            )
-            onDispose { displayManager.unregisterDisplayListener(listener) }
-        }
+        var externalDisplay by remember { mutableStateOf<android.view.Display?>(null) }
 
-        // Render libass at the resolution of wherever the video actually lands: the external
-        // display's native size when projecting, otherwise the phone surface size. Without this
-        // the ASS overlay would be laid out for the phone's aspect ratio and misalign on glasses.
-        val targetDisplay = externalDisplay
+        // Render libass at the single-eye resolution of wherever the video actually lands: the
+        // external display's native single-eye size (<= 1920x1080) when projecting, otherwise
+        // the phone surface size.
+        val targetDisplay = if (isProjectingExternal) externalDisplay else null
         val renderWidth: Int
         val renderHeight: Int
         if (targetDisplay != null) {
-            renderWidth = targetDisplay.mode.physicalWidth.coerceAtLeast(1280)
-            renderHeight = targetDisplay.mode.physicalHeight.coerceAtLeast(720)
+            val (eyeW, eyeH) = computeSingleEyeSubtitleSize(
+                displayWidth = targetDisplay.mode.physicalWidth,
+                displayHeight = targetDisplay.mode.physicalHeight,
+                isFullSbs = isFullSbs,
+            )
+            renderWidth = eyeW
+            renderHeight = eyeH
         } else {
             renderWidth = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1280)
             renderHeight = with(density) { maxHeight.roundToPx() }.coerceAtLeast(720)
@@ -1595,16 +2141,21 @@ private fun BeamPlayerScreen(
             )
         }
 
-        // Subtitles are visible only when libass is the active renderer AND the user hasn't
-        // turned captions off ("None" in the CC dialog → visualSubtitlesEnabled=false). libass
-        // retains the parsed track in native memory, so deselecting the ExoPlayer text track does
-        // NOT stop it drawing — we must gate the overlay (and the render loop) on this flag, the
-        // same way SpatialPlayerScreen does on XR. Without it, captions can never be turned off.
+        // Multi-display Activity hosting (Android canHostTasks=true): launches BeamGlassesDisplayActivity
+        // directly on the external glasses display + BeamGlassesPlaybackService so video, audio, and
+        // subtitles keep playing when switching to other apps on the phone or locking the phone screen.
+        val activeExternalDisplayId = activeExternalDisplayProfile?.displayId
+        var externalActivityLaunchFailed by remember(activeExternalDisplayId) { mutableStateOf(false) }
+        val useExternalDisplayActivity = remember(activeExternalDisplayId, externalActivityLaunchFailed, context) {
+            activeExternalDisplayId != null &&
+                !externalActivityLaunchFailed &&
+                BeamGlassesExternalSession.canHostExternalDisplayActivity(context, activeExternalDisplayId)
+        }
+
         val subtitlesVisible = useLibass && uiState.visualSubtitlesEnabled
-        LaunchedEffect(subtitlesVisible, libassRenderer) {
+        LaunchedEffect(subtitlesVisible, libassRenderer, isProjectingExternal, useExternalDisplayActivity) {
             val renderer = libassRenderer ?: return@LaunchedEffect
-            if (!subtitlesVisible) {
-                // Captions off: drop any lingering frame so the retained track stops showing.
+            if (!subtitlesVisible || (isProjectingExternal && useExternalDisplayActivity)) {
                 libassBitmap = null
                 return@LaunchedEffect
             }
@@ -1626,6 +2177,39 @@ private fun BeamPlayerScreen(
             }
         }
 
+        val statsSnapshot = dev.jdtech.jellyfin.player.xr.rememberPlaybackStatsSnapshot(
+            enabled = statsForNerdsEnabled && !isPipMode,
+            player = player,
+            viewModel = viewModel,
+            displayRefreshRateHz = targetDisplay?.refreshRate ?: 0f,
+            subtitleEngineSummaryOverride = when {
+                !uiState.visualSubtitlesEnabled -> "Off"
+                useLibass -> libassRenderer?.runtimeSummary(sinkLabel = "60fps") ?: "libass JNI (60fps)"
+                else -> "Media3 Cue Overlay"
+            },
+            glassesTelemetryProvider = {
+                val tintBrightness = buildList {
+                    glassesBrightness?.let { b ->
+                        val maxStep = glassesCapabilities.maxBrightnessSteps.coerceAtLeast(1)
+                        add("OLED ${(b * 100) / maxStep}%")
+                    }
+                    glassesTint?.let { t -> add("Tint ${t.label}") }
+                }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+                glassesSessionBinder.buildTelemetry(
+                    displayState = glassesDisplayState,
+                    renderTier = renderTier,
+                    colorPipeline = when {
+                        needsTier1SdrTonemap -> "Tier 1 PQ→SDR"
+                        shouldForceSdr && dev.jdtech.jellyfin.player.beam.video.SdrTargetMediaCodecVideoRenderer.isHdrTransfer(inputColorTransfer) ->
+                            "Tier 0 HW SDR"
+                        else -> "Tier 0 Direct"
+                    },
+                    hidStatus = glassesHwState.label,
+                    tintAndBrightness = tintBrightness,
+                )
+            },
+        )
+
         Box(
             modifier = Modifier.fillMaxSize()
         ) {
@@ -1634,126 +2218,150 @@ private fun BeamPlayerScreen(
             var externalPresentationWindow by remember { mutableStateOf<android.view.Window?>(null) }
             var localPlayerView by remember { mutableStateOf<PlayerView?>(null) }
 
-            // Project the player onto the external display via the Presentation API. Keyed only
-            // on the display, the player, and the host Activity so the Presentation window is
-            // built once per connection. The libass subtitle bitmap changes ~60x/sec; reading
-            // useLibass / libassBitmap *inside* the Presentation's own composition lets just the
-            // subtitle Image recompose without ever tearing the window down. The ViewTree owners
-            // are required or ComposeView.setContent throws on a non-Activity window.
-            val lifecycleOwner = context as? AppCompatActivity
-            DisposableEffect(externalDisplay, player, lifecycleOwner) {
-                val display = externalDisplay
-                if (display == null || lifecycleOwner == null) {
-                    externalPlayerView = null
-                    externalPresentationWindow = null
+            val activeProfileForExternal = activeExternalDisplayProfile
+            if (isProjectingExternal && useExternalDisplayActivity && activeProfileForExternal != null) {
+                androidx.compose.runtime.SideEffect {
+                    BeamGlassesExternalSession.updateProjectionState(
+                        BeamGlassesProjectionState(
+                            displayProfile = activeProfileForExternal,
+                            renderTier = renderTier,
+                            virtualScale = virtualScale,
+                            isFullSbs = isFullSbs,
+                            stereoLayout = effectiveStereoLayout,
+                            stereoSubtitleDepthStep = stereoSubtitleDepthStep,
+                            videoWidth = videoSize.width,
+                            videoHeight = videoSize.height,
+                            pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
+                            currentFrameRate = currentFrameRate,
+                            subtitleTextColor = subtitleTextColor,
+                            subtitleBackgroundColor = subtitleBackgroundColor,
+                            subtitleSizeSp = subtitleSizeSp,
+                            xrSubtitleSizePx = viewModel.appPreferences.getValue(viewModel.appPreferences.xrSubtitleSize),
+                            useLibass = useLibass,
+                            visualSubtitlesEnabled = uiState.visualSubtitlesEnabled,
+                            subtitleOffsetMs = subtitleOffsetMs,
+                            firstFrameRendered = firstFrameRendered,
+                            isPlaying = isPlaying,
+                            isBuffering = isBuffering,
+                            hasPhoneModalOpen = hasPhoneModalOpen,
+                            title = uiState.currentSeriesName?.takeIf { it.isNotBlank() } ?: uiState.currentItemTitle,
+                            subtitle = if (!uiState.currentSeriesName.isNullOrBlank()) uiState.currentItemTitle else null,
+                            logoUri = uiState.currentItemLogoUri,
+                            positionMs = currentPosition,
+                            durationMs = duration,
+                            playbackErrorMessage = uiState.playbackError?.message,
+                            scrubToastText = scrubToastText,
+                            transientNoticeText = transientGlassesNotice,
+                            voiceState = voiceState,
+                            partialTranscript = partialTranscript,
+                            voiceFeedback = voiceFeedback,
+                            voiceMicLevel = voiceMicLevel,
+                            statsSnapshot = statsSnapshot,
+                            theaterSnapshot = theaterSnapshot,
+                        ),
+                    )
+                }
+            }
+
+            DisposableEffect(
+                isProjectingExternal,
+                useExternalDisplayActivity,
+                activeExternalDisplayId,
+                player,
+                libassRenderer,
+            ) {
+                if (!isProjectingExternal || !useExternalDisplayActivity || activeExternalDisplayId == null) {
                     onDispose {}
                 } else {
-                    val presentation = android.app.Presentation(context, display)
-                    externalPresentationWindow = presentation.window
-                    val composeView = ComposeView(presentation.context).apply {
-                        setViewTreeLifecycleOwner(lifecycleOwner)
-                        setViewTreeSavedStateRegistryOwner(lifecycleOwner)
-                        setContent {
-                            Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-                                AndroidView(
-                                    factory = { factoryContext ->
-                                        PlayerView(factoryContext).apply {
-                                            useController = false
-                                            setBackgroundColor(android.graphics.Color.BLACK)
-                                            this.player = player
-                                            subtitleView?.setStyle(
-                                                CaptionStyleCompat(
-                                                    subtitleTextColor,
-                                                    subtitleBackgroundColor,
-                                                    android.graphics.Color.TRANSPARENT,
-                                                    CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-                                                    android.graphics.Color.BLACK,
-                                                    null,
-                                                ),
-                                            )
-                                            subtitleView?.setFixedTextSize(
-                                                android.util.TypedValue.COMPLEX_UNIT_SP,
-                                                subtitleSizeSp,
-                                            )
-                                        }.also { createdView ->
-                                            externalPlayerView = createdView
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                                // Inline read (not the captured `subtitlesVisible` val) so this
-                                // separate Presentation composition reacts to the flag changing.
-                                if (useLibass && uiState.visualSubtitlesEnabled) {
-                                    libassBitmap?.let { bitmap ->
-                                        Image(
-                                            bitmap = bitmap.asImageBitmap(),
-                                            contentDescription = "Subtitles",
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    }
-                                }
-                                val extTheaterSnapshot = theaterSnapshot
-                                if (extTheaterSnapshot != null && (
-                                        extTheaterSnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING ||
-                                        extTheaterSnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERY_PROMPT
-                                    )
-                                ) {
-                                    val extRoomName = extTheaterSnapshot.availableRooms.firstOrNull { it.isCurrent }?.roomName
-                                        ?: extTheaterSnapshot.serverName?.takeIf { it.isNotBlank() }
-                                        ?: "Theater"
-                                    val extText = if (extTheaterSnapshot.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING) {
-                                        "Reconnecting to $extRoomName audio\u2026"
-                                    } else {
-                                        "$extRoomName audio disconnected — check phone/tablet"
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = Color(0xCC1E293B),
-                                        modifier = Modifier
-                                            .align(Alignment.TopCenter)
-                                            .padding(top = 24.dp),
-                                    ) {
-                                        Text(
-                                            text = extText,
-                                            color = Color.White,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    presentation.setContentView(composeView)
-                    // Keep the external panel awake. A "connected displays" sink that hosts its
-                    // own task stack (e.g. Rokid glasses in Pixel desktop mode) dozes when nothing
-                    // actively targets it, which leaves the Presentation surface blank — this flag
-                    // holds it ON for the duration of playback.
-                    presentation.window?.addFlags(
-                        android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                    val session = BeamGlassesExternalSession.startOrUpdateSession(
+                        targetDisplayId = activeExternalDisplayId,
+                        player = player,
+                        libassRenderer = libassRenderer,
+                        syncController = viewModel.syncController,
+                        onRequestStopFromService = {
+                            onBackClick()
+                        },
+                        onExternalDisplayDetached = {
+                            glassesDisplayStateMachine.onExternalDisplayObserved(null)
+                        },
                     )
-                    val shown = try {
-                        presentation.show()
+                    BeamGlassesPlaybackService.start(context)
+                    val launchOk = runCatching {
+                        val launchIntent = BeamGlassesDisplayActivity.createLaunchIntent(context)
+                        val options = android.app.ActivityOptions.makeBasic()
+                            .setLaunchDisplayId(activeExternalDisplayId)
+                        context.startActivity(launchIntent, options.toBundle())
                         true
-                    } catch (e: Exception) {
-                        // The display can disappear between detection and show(); fall back to phone.
-                        Timber.w(e, "External display projection failed; keeping playback on phone")
-                        false
+                    }.onFailure { err ->
+                        Timber.w(
+                            err,
+                            "GLASSES_DISPLAY failed to launch BeamGlassesDisplayActivity on displayId=%d; falling back to Presentation",
+                            activeExternalDisplayId,
+                        )
+                    }.getOrDefault(false)
+                    if (!launchOk) {
+                        BeamGlassesExternalSession.clearSession(session.sessionId, closeDisplayActivity = true)
+                        BeamGlassesPlaybackService.stop(context)
+                        externalActivityLaunchFailed = true
                     }
                     onDispose {
-                        val surface = (externalPlayerView?.videoSurfaceView as? android.view.SurfaceView)?.holder?.surface
-                        dev.jdtech.jellyfin.player.core.video.SurfaceFrameRateController.clearFrameRate(
-                            surface = surface,
-                            window = presentation.window,
-                        )
-                        externalPlayerView = null
-                        externalPresentationWindow = null
-                        if (shown) presentation.dismiss()
+                        BeamGlassesExternalSession.clearSession(session.sessionId, closeDisplayActivity = true)
+                        BeamGlassesPlaybackService.stop(context)
                     }
                 }
             }
 
-            if (externalDisplay == null) {
+            BeamPresentationHost(
+                player = player,
+                libassRenderer = libassRenderer,
+                stateMachine = glassesDisplayStateMachine,
+                renderTier = renderTier,
+                connectedUsbPid = connectedUsbPid,
+                virtualScale = virtualScale,
+                isFullSbs = isFullSbs,
+                stereoLayout = effectiveStereoLayout,
+                stereoSubtitleDepthStep = stereoSubtitleDepthStep,
+                videoWidth = videoSize.width,
+                videoHeight = videoSize.height,
+                pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
+                subtitleTextColor = subtitleTextColor,
+                subtitleBackgroundColor = subtitleBackgroundColor,
+                subtitleSizeSp = subtitleSizeSp,
+                xrSubtitleSizePx = viewModel.appPreferences.getValue(viewModel.appPreferences.xrSubtitleSize),
+                useLibass = useLibass,
+                visualSubtitlesEnabled = uiState.visualSubtitlesEnabled,
+                libassBitmapProvider = { libassBitmap },
+                onExternalPlayerViewChanged = { externalPlayerView = it },
+                onExternalWindowChanged = { externalPresentationWindow = it },
+                onActiveDisplayChanged = { disp, _ -> externalDisplay = disp },
+                useExternalDisplayActivity = useExternalDisplayActivity,
+                keepAliveWhenStopped = keepPresentationWhileStopped,
+                hudContent = {
+                    BeamGlassesHud(
+                        isFullSbs = isFullSbs,
+                        firstFrameRendered = firstFrameRendered,
+                        isPlaying = isPlaying,
+                        isBuffering = isBuffering,
+                        hasPhoneModalOpen = hasPhoneModalOpen,
+                        title = uiState.currentSeriesName?.takeIf { it.isNotBlank() } ?: uiState.currentItemTitle,
+                        subtitle = if (!uiState.currentSeriesName.isNullOrBlank()) uiState.currentItemTitle else null,
+                        logoUri = uiState.currentItemLogoUri,
+                        positionMs = currentPosition,
+                        durationMs = duration,
+                        playbackErrorMessage = uiState.playbackError?.message,
+                        scrubToastText = scrubToastText,
+                        transientNoticeText = transientGlassesNotice,
+                        voiceState = voiceState,
+                        partialTranscript = partialTranscript,
+                        voiceFeedback = voiceFeedback,
+                        voiceMicLevel = voiceMicLevel,
+                        statsSnapshot = statsSnapshot,
+                        theaterSnapshot = theaterSnapshot,
+                    )
+                },
+            )
+
+            if (!isProjectingExternal && !isHpdSwitching) {
                 val playerView =
                     remember {
                         PlayerView(context).apply {
@@ -1801,24 +2409,32 @@ private fun BeamPlayerScreen(
                         )
                     }
                 }
-            } else {
+            } else if (isHpdSwitching) {
+                // Static holding banner during HPD reconnect without mounting local PlayerView.
                 Box(
                     modifier = Modifier.fillMaxSize().background(Color.Black),
-                    contentAlignment = Alignment.Center
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text("Playing on External Display", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = "Switching glasses display mode\u2026",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                 }
+            } else {
+                // Pure OLED black backdrop on phone while projecting externally.
+                Box(modifier = Modifier.fillMaxSize().background(Color.Black))
             }
 
             LaunchedEffect(
                 currentFrameRate,
                 firstFrameRendered,
-                externalDisplay,
+                isProjectingExternal,
                 externalPlayerView,
                 localPlayerView,
             ) {
-                val activeView = if (externalDisplay != null) externalPlayerView else localPlayerView
-                val activeWindow = if (externalDisplay != null) {
+                val activeView = if (isProjectingExternal) externalPlayerView else localPlayerView
+                val activeWindow = if (isProjectingExternal) {
                     externalPresentationWindow
                 } else {
                     (context as? android.app.Activity)?.window
@@ -1832,41 +2448,57 @@ private fun BeamPlayerScreen(
                 )
             }
 
-            // Touch interceptor overlay: sits above the player/subtitles but below controls
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(uiState.currentItemKind) {
-                        if (uiState.currentItemKind == "Universal") {
-                            var totalDrag = 0f
-                            var triggered = false
-                            detectDragGestures(
-                                onDragStart = { _ -> 
-                                    totalDrag = 0f 
-                                    triggered = false
-                                },
-                                onDragEnd = { }
-                            ) { change, dragAmount ->
-                                change.consume()
-                                totalDrag += dragAmount.y
-                                if (!triggered) {
-                                    if (totalDrag < -50f) {
-                                        viewModel.skipToNextItem()
-                                        triggered = true
-                                    } else if (totalDrag > 50f) {
-                                        viewModel.skipToPreviousItem()
-                                        triggered = true
+            // Touch interceptor overlay: sits above the local player/subtitles but below controls.
+            // Disabled during Universal vertical-swipe conflict while projecting onto glasses.
+            if (!isProjectingExternal || phoneSurfaceMode == dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.ACTIVE_CONTROLS) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(uiState.currentItemKind, isProjectingExternal) {
+                            if (!isProjectingExternal && uiState.currentItemKind == "Universal") {
+                                var totalDrag = 0f
+                                var triggered = false
+                                detectDragGestures(
+                                    onDragStart = { _ ->
+                                        totalDrag = 0f
+                                        triggered = false
+                                    },
+                                    onDragEnd = { },
+                                ) { change, dragAmount ->
+                                    change.consume()
+                                    totalDrag += dragAmount.y
+                                    if (!triggered) {
+                                        if (totalDrag < -50f) {
+                                            viewModel.skipToNextItem()
+                                            triggered = true
+                                        } else if (totalDrag > 50f) {
+                                            viewModel.skipToPreviousItem()
+                                            triggered = true
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { controlsVisible = !controlsVisible },
-                    )
-            )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                if (isProjectingExternal) {
+                                    controlsVisible = !controlsVisible
+                                    if (controlsVisible) {
+                                        autoHideTrigger++
+                                    } else {
+                                        phoneSurfaceMode =
+                                            dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.OLED_BLACKOUT_TOUCHPAD
+                                    }
+                                } else {
+                                    controlsVisible = !controlsVisible
+                                    if (controlsVisible) autoHideTrigger++
+                                }
+                            },
+                        )
+                )
+            }
 
             // While the first video frame is still pending (initial buffering /
             // surface attach) show a spinner instead of the misleading Play
@@ -2107,7 +2739,8 @@ private fun BeamPlayerScreen(
             }
 
             AnimatedVisibility(
-                visible = firstFrameRendered && controlsVisible && !isPipMode,
+                visible = firstFrameRendered && controlsVisible && !isPipMode &&
+                    (!isProjectingExternal || phoneSurfaceMode == dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.ACTIVE_CONTROLS),
                 enter = fadeIn(),
                 exit = fadeOut(),
             ) {
@@ -2124,6 +2757,19 @@ private fun BeamPlayerScreen(
                     voiceState = voiceState,
                     splitAvVideoRole = splitAvVideoRole,
                     theaterSnapshot = theaterSnapshot,
+                    hasExternalDisplay = attachedExternalProfile != null,
+                    isProjectingExternal = isProjectingExternal,
+                    onEnterTouchpadBlackout = {
+                        controlsVisible = false
+                        phoneSurfaceMode =
+                            dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.OLED_BLACKOUT_TOUCHPAD
+                    },
+                    onEnterPocketLock = {
+                        controlsVisible = false
+                        phoneSurfaceMode =
+                            dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.POCKET_LOCK
+                    },
+                    onResetAutoHide = { autoHideTrigger++ },
                     onEndSplitAvFromMaster = onEndSplitAvFromMaster,
                     onTriggerAutoSync = triggerBeamAutoSync,
                     onBackClick = onBackClick,
@@ -2204,7 +2850,7 @@ private fun BeamPlayerScreen(
             // collide with the top action row (Mic / SyncPlay / Quality). The controls auto-hide,
             // at which point the pause overlay takes over.
             dev.jdtech.jellyfin.core.presentation.components.PlayerPauseOverlay(
-                visible = firstFrameRendered && !isPlaying && !isPipMode && !controlsVisible,
+                visible = !isProjectingExternal && firstFrameRendered && !isPlaying && !isPipMode && !controlsVisible,
                 title = uiState.currentSeriesName?.takeIf { it.isNotBlank() } ?: uiState.currentItemTitle,
                 subtitle = if (!uiState.currentSeriesName.isNullOrBlank()) uiState.currentItemTitle else null,
                 positionMs = currentPosition,
@@ -2221,18 +2867,9 @@ private fun BeamPlayerScreen(
                 },
             )
 
-            val statsSnapshot = dev.jdtech.jellyfin.player.xr.rememberPlaybackStatsSnapshot(
-                enabled = statsForNerdsEnabled && !isPipMode,
-                player = player,
-                viewModel = viewModel,
-                displayRefreshRateHz = targetDisplay?.refreshRate ?: 0f,
-                subtitleEngineSummaryOverride = when {
-                    !uiState.visualSubtitlesEnabled -> "Off"
-                    useLibass -> libassRenderer?.runtimeSummary(sinkLabel = "60fps") ?: "libass JNI (60fps)"
-                    else -> "Media3 Cue Overlay"
-                },
-            )
-            if (statsSnapshot != null && !isPipMode) {
+            if (statsSnapshot != null && !isPipMode &&
+                (!isProjectingExternal || phoneSurfaceMode == dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.ACTIVE_CONTROLS)
+            ) {
                 dev.jdtech.jellyfin.player.xr.PlaybackStatsOverlay(
                     snapshot = statsSnapshot,
                     onClose = { statsForNerdsEnabled = false },
@@ -2247,7 +2884,9 @@ private fun BeamPlayerScreen(
                 )
             }
 
-            if (!isPipMode) {
+            if (!isPipMode &&
+                (!isProjectingExternal || phoneSurfaceMode == dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.ACTIVE_CONTROLS)
+            ) {
                 VoiceOrbOverlay(
                     state = when (voiceState) {
                         BeamVoiceState.IDLE -> XrVoiceState.IDLE
@@ -2266,6 +2905,58 @@ private fun BeamPlayerScreen(
                             )
                         )
                         .padding(top = 72.dp),
+                )
+            }
+
+            // OLED blackout touchpad and Pocket Lock overlay while projecting to glasses.
+            if (isProjectingExternal && !isPipMode && !hasPhoneModalOpen &&
+                phoneSurfaceMode != dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.ACTIVE_CONTROLS
+            ) {
+                BeamTouchpadOverlay(
+                    mode = phoneSurfaceMode,
+                    seekBackIncrementMs = viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekBackInc),
+                    seekForwardIncrementMs = viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekForwardInc),
+                    currentPositionMs = currentPosition,
+                    durationMs = duration,
+                    theaterSnapshot = theaterSnapshot,
+                    onWakeControls = {
+                        phoneSurfaceMode =
+                            dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.ACTIVE_CONTROLS
+                        controlsVisible = true
+                        autoHideTrigger++
+                    },
+                    onUnlockPocketLock = {
+                        phoneSurfaceMode =
+                            dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.ACTIVE_CONTROLS
+                        controlsVisible = true
+                        autoHideTrigger++
+                    },
+                    onSeekPreviewChanged = { scrubbing, previewMs ->
+                        isScrubbing = scrubbing
+                        scrubToastText = if (scrubbing && previewMs != null) {
+                            formatBeamScrubTimestamp(previewMs, duration)
+                        } else {
+                            null
+                        }
+                    },
+                    onSeekCommit = { targetMs ->
+                        player.seekTo(targetMs)
+                        currentPosition = targetMs
+                        scrubToastText = null
+                    },
+                    onSkipByDelta = { deltaMs ->
+                        val maxDur = duration.coerceAtLeast(0L)
+                        val target = if (maxDur > 0L) {
+                            (player.currentPosition + deltaMs).coerceIn(0L, maxDur)
+                        } else {
+                            (player.currentPosition + deltaMs).coerceAtLeast(0L)
+                        }
+                        player.seekTo(target)
+                        currentPosition = target
+                        val sign = if (deltaMs >= 0L) "+" else ""
+                        transientGlassesNotice = "Seek ${sign}${deltaMs / 1000L}s · ${formatBeamScrubTimestamp(target, duration)}"
+                    },
+                    onTransientGlassesNotice = { msg -> transientGlassesNotice = msg },
                 )
             }
         }
@@ -2424,6 +3115,96 @@ private fun BeamPlayerScreen(
                 onDismiss = { activeDialog = null },
             )
         }
+        BeamPlayerDialog.GlassesControl -> {
+            BeamGlassesControlSheet(
+                attachedDisplay = attachedExternalProfile,
+                outputTarget = glassesOutputTarget,
+                virtualScale = virtualScale,
+                isFullSbsActive = isFullSbs,
+                audioRouteState = audioRouteState,
+                onSetOutputTarget = { target ->
+                    glassesDisplayStateMachine.setVideoOutputTarget(target)
+                    if (target == dev.jdtech.jellyfin.player.beam.glasses.GlassesVideoOutputTarget.PHONE) {
+                        phoneSurfaceMode =
+                            dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.ACTIVE_CONTROLS
+                        onUpdateTouchpadBrightness(false)
+                    }
+                },
+                onSetVirtualScale = { newScale ->
+                    val clamped = newScale.coerceIn(0.75f, 1.0f)
+                    virtualScale = clamped
+                    viewModel.appPreferences.setValue(viewModel.appPreferences.glassesVirtualScale, clamped)
+                },
+                onEnterTouchpadBlackout = {
+                    controlsVisible = false
+                    phoneSurfaceMode =
+                        dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.OLED_BLACKOUT_TOUCHPAD
+                },
+                onEnterPocketLock = {
+                    controlsVisible = false
+                    phoneSurfaceMode =
+                        dev.jdtech.jellyfin.player.beam.glasses.PhoneSurfaceMode.POCKET_LOCK
+                },
+                onOpenSyncDialog = { activeDialog = BeamPlayerDialog.Sync },
+                onDismiss = { activeDialog = null },
+                extraControls = {
+                    BeamXrealHidControlsSection(
+                        hwState = glassesHwState,
+                        capabilities = glassesCapabilities,
+                        currentBrightness = glassesBrightness,
+                        currentTint = glassesTint,
+                        manualTintOverride = manualTintOverride,
+                        wearAutoPauseEnabled = wearAutoPauseEnabled,
+                        onSetBrightness = { step ->
+                            coroutineScope.launch { glassesBridgeManager.setBrightness(step) }
+                        },
+                        onSelectTint = { level ->
+                            glassesSessionBinder.setManualSessionTintOverride(level)
+                            if (level != null) {
+                                coroutineScope.launch { glassesBridgeManager.setTint(level) }
+                            }
+                        },
+                        onToggleWearAutoPause = { enabled ->
+                            viewModel.appPreferences.setValue(viewModel.appPreferences.glassesWearAutoPause, enabled)
+                        },
+                        onRetryPermission = { glassesBridgeManager.requestOrRetryPermission() },
+                    )
+                    androidx.compose.material3.HorizontalDivider()
+                    val verifiedModes = remember(glassesCapabilities.productId, glassesCapabilities.firmwareVersion) {
+                        glassesDisplayStateMachine.verifiedModesForCurrentHost(
+                            productId = glassesCapabilities.productId,
+                            firmwareVersion = glassesCapabilities.firmwareVersion.orEmpty(),
+                        )
+                    }
+                    BeamGlassesStereoAndModeSection(
+                        detectedLayout = detectedStereoLayout,
+                        manualLayoutOverride = manualStereoLayoutOverride,
+                        isFullSbsActive = isFullSbs,
+                        stereoSubtitleDepthStep = stereoSubtitleDepthStep,
+                        hpdModeSwitchEnabled = hpdModeSwitchEnabled,
+                        verifiedModeKeys = verifiedModes,
+                        isSplitAvActive = splitAvVideoRole,
+                        onSelectLayoutOverride = { manualStereoLayoutOverride = it },
+                        onSetStereoSubtitleDepthStep = { stereoSubtitleDepthStep = it },
+                        onRequestVerifiedMode = { targetMode ->
+                            val wasPlaying = player.playWhenReady
+                            glassesSessionBinder.beginHpdPause(wasPlaying)
+                            player.pause()
+                            (player as? ExoPlayer)?.setVideoSurface(null)
+                            val started = glassesDisplayStateMachine.beginModeSwitch(
+                                targetMode = targetMode,
+                                bridge = glassesBridgeManager,
+                                requiresUserConfirmation = false,
+                            )
+                            if (!started && glassesSessionBinder.endHpdPauseShouldResume()) {
+                                player.play()
+                            }
+                            activeDialog = null
+                        },
+                    )
+                },
+            )
+        }
         null -> Unit
     }
 
@@ -2451,7 +3232,7 @@ private fun BeamPlayerScreen(
     }
 }
 
-private enum class BeamPlayerDialog {
+internal enum class BeamPlayerDialog {
     Audio,
     Subtitle,
     SearchSubtitles,
@@ -2462,6 +3243,22 @@ private enum class BeamPlayerDialog {
     SyncPlay,
     Cast,
     TheaterRoom,
+    GlassesControl,
+}
+
+private fun formatBeamScrubTimestamp(positionMs: Long, durationMs: Long): String {
+    fun fmt(ms: Long): String {
+        val totalSec = (ms.coerceAtLeast(0L) / 1_000L)
+        val hours = totalSec / 3600L
+        val minutes = (totalSec % 3600L) / 60L
+        val seconds = totalSec % 60L
+        return if (hours > 0L) {
+            String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(java.util.Locale.US, "%d:%02d", minutes, seconds)
+        }
+    }
+    return if (durationMs > 0L) "${fmt(positionMs)} / ${fmt(durationMs)}" else fmt(positionMs)
 }
 
 @Composable
@@ -2555,6 +3352,11 @@ private fun BeamControllerOverlay(
     voiceState: BeamVoiceState,
     splitAvVideoRole: Boolean,
     theaterSnapshot: TheaterSessionSnapshot?,
+    hasExternalDisplay: Boolean,
+    isProjectingExternal: Boolean,
+    onEnterTouchpadBlackout: () -> Unit,
+    onEnterPocketLock: () -> Unit,
+    onResetAutoHide: () -> Unit,
     onEndSplitAvFromMaster: () -> Unit,
     onTriggerAutoSync: (() -> Unit)? = null,
     onBackClick: () -> Unit,
@@ -2635,6 +3437,25 @@ private fun BeamControllerOverlay(
                             maxLines = 1,
                         )
                     }
+                }
+            }
+            if (hasExternalDisplay) {
+                TextButton(onClick = {
+                    onResetAutoHide()
+                    onOpenDialog(BeamPlayerDialog.GlassesControl)
+                }) {
+                    Text(
+                        if (isProjectingExternal) "Glasses" else "Video: Phone",
+                        color = Color(0xFF81C784),
+                    )
+                }
+            }
+            if (isProjectingExternal) {
+                TextButton(onClick = onEnterTouchpadBlackout) {
+                    Text("Touchpad", color = Color.White)
+                }
+                TextButton(onClick = onEnterPocketLock) {
+                    Text("Lock", color = Color.White)
                 }
             }
             IconButton(onClick = { onOpenDialog(BeamPlayerDialog.Cast) }) {
@@ -2993,7 +3814,7 @@ private fun BeamControllerOverlay(
                 player = player,
                 currentPosition = currentPosition,
                 duration = duration,
-                resetAutoHide = {},
+                resetAutoHide = onResetAutoHide,
             )
             if (!uiState.currentItemId.isNullOrBlank() && !uiState.currentItemKind.isNullOrBlank()) {
                 Row(

@@ -104,8 +104,8 @@ class PlayerSplitAvAdapter(
     private val mainHandler = Handler(Looper.getMainLooper())
 
     /**
-     * Delays signaling [firstFrameReady] (`playback.ready`) while an Android TV HDMI display
-     * refresh-rate switch is settling, capped at [maxWaitMs] (Spec default `2500 ms`).
+     * Delays signaling [firstFrameReady] (`playback.ready`) while an Android TV HDMI or external
+     * DisplayPort glasses mode switch is settling, capped at [maxWaitMs] (up to `6000 ms`).
      */
     fun beginDisplayModeSwitch(maxWaitMs: Long = 2_500L) {
         displayModeSwitchPending = true
@@ -114,7 +114,7 @@ class PlayerSplitAvAdapter(
             completeDisplayModeSwitch()
         }
         displayModeTimeoutRunnable = timeout
-        mainHandler.postDelayed(timeout, maxWaitMs.coerceIn(200L, 2_500L))
+        mainHandler.postDelayed(timeout, maxWaitMs.coerceIn(200L, MAX_DISPLAY_MODE_SWITCH_WAIT_MS))
     }
 
     /** Marks any in-flight HDMI display mode switch complete and flushes buffered readiness. */
@@ -238,6 +238,10 @@ class PlayerSplitAvAdapter(
     /** Detach listeners and cancel scheduled `T_play` or stall timers. Call after `unbind`. */
     fun release() {
         mainHandler.removeCallbacks(positionPoll)
+        displayModeTimeoutRunnable?.let(mainHandler::removeCallbacks)
+        displayModeTimeoutRunnable = null
+        displayModeSwitchPending = false
+        deferredFirstFrameReady = null
         cancelPendingStart()
         cancelReadyFallback()
         cancelBufferingStallTimer()
@@ -377,7 +381,12 @@ class PlayerSplitAvAdapter(
                 pendingFirstFrameEmitted = true
                 val ptsUs = (player.currentPosition.coerceAtLeast(0L) * 1_000L +
                     mediaStartOffsetUsProvider()).coerceAtLeast(0L)
-                _firstFrameReady.tryEmit(SplitAvFirstFrameReady(barrierSeq, ptsUs))
+                val ready = SplitAvFirstFrameReady(barrierSeq, ptsUs)
+                if (displayModeSwitchPending) {
+                    deferredFirstFrameReady = ready
+                } else {
+                    _firstFrameReady.tryEmit(ready)
+                }
             }
         }
         pendingReadyFallbackRunnable = fallback
@@ -422,5 +431,6 @@ class PlayerSplitAvAdapter(
         const val BUFFERING_STALL_DEBOUNCE_MS: Long = 105L
         const val READY_FRAME_FALLBACK_MS: Long = 32L
         const val SAME_POSITION_TOLERANCE_MS: Long = 16L
+        const val MAX_DISPLAY_MODE_SWITCH_WAIT_MS: Long = 6_000L
     }
 }

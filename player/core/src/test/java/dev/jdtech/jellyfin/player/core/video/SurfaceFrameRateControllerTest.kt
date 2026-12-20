@@ -1,6 +1,10 @@
 package dev.jdtech.jellyfin.player.core.video
 
 import android.view.Surface
+import android.view.Window
+import android.view.WindowManager
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -37,5 +41,27 @@ class SurfaceFrameRateControllerTest {
             Surface.CHANGE_FRAME_RATE_ALWAYS,
             SurfaceFrameRateController.resolveChangeStrategy(allowNonSeamlessSwitch = true),
         )
+    }
+
+    @Test
+    fun `applyFrameRate and clearFrameRate preserve pinned preferredDisplayModeId`() {
+        val attrs = WindowManager.LayoutParams().apply {
+            preferredDisplayModeId = 23
+            preferredRefreshRate = 0f
+        }
+        val window = mockk<Window>(relaxed = true)
+        every { window.attributes } returns attrs
+
+        SurfaceFrameRateController.applyFrameRate(
+            surface = null,
+            window = window,
+            frameRate = 23.976f,
+            allowNonSeamlessSwitch = true,
+        )
+        assertEquals(23, attrs.preferredDisplayModeId)
+
+        SurfaceFrameRateController.clearFrameRate(surface = null, window = window)
+        assertEquals(23, attrs.preferredDisplayModeId)
+        assertEquals(0f, attrs.preferredRefreshRate, 1e-4f)
     }
 }

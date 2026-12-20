@@ -35,7 +35,7 @@ composeCompiler {
 dependencies {
     implementation(libs.jellyfin.core)
     implementation(projects.core)
-    implementation(projects.player.beam)
+    implementation(projects.player.xr)
     implementation(projects.data)
     implementation(projects.player.core)
     implementation(projects.player.local)

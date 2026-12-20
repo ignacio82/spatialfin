@@ -71,6 +71,17 @@ object ViewVideoPolicy {
     }
 
     /**
+     * Resolves the stereo layout token ("mono", "hsbs", "fsbs", "hou", "fou", "multiview")
+     * for an external ACTION_VIEW video with [displayName].
+     */
+    fun resolveStereoLayout(displayName: String): String =
+        StereoModeDetector.detectLayout(
+            title = displayName,
+            video3DFormat = null,
+            sourceNames = listOf(displayName),
+        ).extraKey
+
+    /**
      * Resolves the projection string ("flat", "180", "360", etc.)
      * for a video with [displayName].
      */

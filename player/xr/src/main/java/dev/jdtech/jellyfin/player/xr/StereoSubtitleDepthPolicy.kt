@@ -1,6 +1,7 @@
 package dev.jdtech.jellyfin.player.xr
 
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -12,7 +13,7 @@ import kotlin.math.sqrt
  *   keep constant apparent angular size as they move forward in stereo depth.
  * @param step clamped slider step in `[MIN_STEP, MAX_STEP]`.
  */
-internal data class StereoDepthPlacement(
+data class StereoDepthPlacement(
     val forwardMeters: Float,
     val scaleMultiplier: Float,
     val step: Int,
@@ -26,7 +27,7 @@ internal data class StereoDepthPlacement(
  * subtitles progressively closer to the viewer to prevent binocular depth rivalry against
  * negative-parallax 3D pop-out scenes, while preserving apparent angular size.
  */
-internal object StereoSubtitleDepthPolicy {
+object StereoSubtitleDepthPolicy {
     const val MIN_STEP = 0
     const val MAX_STEP = 5
     const val DEFAULT_STEP = 2
@@ -103,5 +104,17 @@ internal object StereoSubtitleDepthPolicy {
             scaleMultiplier = scaleMultiplier,
             step = clampedStep,
         )
+    }
+
+    /**
+     * Computes per-eye horizontal convergence pixel shift for passive Full-SBS (`3840x1080`)
+     * negative-parallax subtitles (left eye shifted `+offsetPx`, right eye shifted `-offsetPx`),
+     * capped to `0..32 px` at `1920 px` eye width.
+     */
+    fun computeFullSbsConvergenceOffsetPx(step: Int, eyeWidthPx: Int): Int {
+        if (eyeWidthPx <= 0) return 0
+        return ((step.coerceIn(MIN_STEP, MAX_STEP) * 6f) * (eyeWidthPx / 1920f))
+            .roundToInt()
+            .coerceIn(0, 32)
     }
 }

@@ -178,5 +178,12 @@ sealed interface XrPlayerAction {
         val mode: String,
     ) : XrPlayerAction
 
+    // --- External DisplayPort / XREAL Air Glasses controls ------------------
+    data class SetGlassesBrightness(val levelFraction: Float) : XrPlayerAction
+
+    data class AdjustGlassesBrightness(val delta: Float) : XrPlayerAction
+
+    data class SetGlassesTint(val level: String) : XrPlayerAction
+
     data class Unrecognized(val transcript: String) : XrPlayerAction
 }

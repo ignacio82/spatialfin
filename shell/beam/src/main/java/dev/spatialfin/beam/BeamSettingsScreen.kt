@@ -144,6 +144,12 @@ internal val BEAM_SETTINGS_CATEGORIES = listOf(
         "quality bitrate seek chapter trickplay skip segment libass rendering",
     ),
     BeamSettingsCategoryDef(
+        "external_glasses",
+        "External display & glasses",
+        "DisplayPort glasses, virtual scale, lip-sync & XREAL controls",
+        "glasses external displayport xreal air rokid viture scale portrait mirroring lip sync tint brightness 3dof",
+    ),
+    BeamSettingsCategoryDef(
         "subtitles",
         "Subtitles",
         "Size, color, and background",
@@ -510,9 +516,18 @@ fun BeamSettingsScreen(
     // A category renders if (a) it's the selected drill-down, or (b) search is
     // active and the query hits this category's title/subtitle/keywords. The
     // hub (no selection, no search) shows the grid of cards instead.
+    val isNativeGlassesDevice = remember(context) { context.deviceCapabilities().isNativeGlassesDevice }
+    val visibleCategories = remember(isNativeGlassesDevice) {
+        if (isNativeGlassesDevice) {
+            BEAM_SETTINGS_CATEGORIES.filterNot { it.key == "external_glasses" }
+        } else {
+            BEAM_SETTINGS_CATEGORIES
+        }
+    }
     val showHubGrid = selectedCategory == null && searchQuery.isBlank()
-    val matchingCategories = if (searchQuery.isBlank()) emptyList() else BEAM_SETTINGS_CATEGORIES.filter { matchesSearch(it, searchQuery) }
+    val matchingCategories = if (searchQuery.isBlank()) emptyList() else visibleCategories.filter { matchesSearch(it, searchQuery) }
     fun shouldShow(key: String): Boolean {
+        if (key == "external_glasses" && isNativeGlassesDevice) return false
         if (searchQuery.isNotBlank()) return matchingCategories.any { it.key == key }
         return selectedCategory == key
     }
@@ -545,8 +560,8 @@ fun BeamSettingsScreen(
             }
         }
         if (showHubGrid) {
-            items(BEAM_SETTINGS_CATEGORIES.size) { index ->
-                val cat = BEAM_SETTINGS_CATEGORIES[index]
+            items(visibleCategories.size) { index ->
+                val cat = visibleCategories[index]
                 BeamSettingsCategoryCard(
                     title = cat.title,
                     subtitle = cat.subtitle,
@@ -565,6 +580,15 @@ fun BeamSettingsScreen(
                     "No settings match \"$searchQuery\".",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (shouldShow("external_glasses")) {
+            item {
+                BeamExternalGlassesSettingsSection(
+                    appPreferences = appPreferences,
+                    prefsRevision = prefsRevision,
                 )
             }
         }
@@ -1714,7 +1738,7 @@ private fun BeamSmartSpokenLanguagesDialog(
 }
 
 @Composable
-private fun BeamSettingsSection(
+internal fun BeamSettingsSection(
     title: String,
     content: @Composable ColumnScope.() -> Unit,
 ) {

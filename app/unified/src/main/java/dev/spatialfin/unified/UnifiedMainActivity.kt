@@ -505,6 +505,7 @@ class UnifiedMainActivity : AppCompatActivity(), EmbeddedHostMode.EmbeddedHostSt
                         context = this,
                         uri = uri,
                         title = displayName,
+                        video3DFormat = ViewVideoPolicy.resolveStereoLayout(displayName),
                     )
             }
 
@@ -598,10 +599,15 @@ class UnifiedMainActivity : AppCompatActivity(), EmbeddedHostMode.EmbeddedHostSt
                         object : DisplayManager.DisplayListener {
                             override fun onDisplayAdded(displayId: Int) = applyPhoneOrientation()
                             override fun onDisplayRemoved(displayId: Int) = applyPhoneOrientation()
-                            override fun onDisplayChanged(displayId: Int) = Unit
+                            override fun onDisplayChanged(displayId: Int) = applyPhoneOrientation()
                         }
                     dm.registerDisplayListener(listener, null)
                     displayListener = listener
+                }
+                lifecycleScope.launch {
+                    appPreferences.observe(appPreferences.glassesLockLandscapeMirroring).collect {
+                        applyPhoneOrientation()
+                    }
                 }
             }
             DeviceClass.XR -> Unit
@@ -1191,9 +1197,10 @@ class UnifiedMainActivity : AppCompatActivity(), EmbeddedHostMode.EmbeddedHostSt
     private fun applyPhoneOrientation() {
         if (!capabilities.isPhone) return
         val dm = getSystemService(DisplayManager::class.java)
-        val hasExternal = dm?.displays?.any { it.displayId != Display.DEFAULT_DISPLAY } == true
+        val hasExternal = dm?.let { ExternalDisplaySelector.selectExternalPresentationDisplay(it) != null } == true
+        val lockLandscapeMirroring = appPreferences.getValue(appPreferences.glassesLockLandscapeMirroring)
         requestedOrientation =
-            if (hasExternal) {
+            if (hasExternal && lockLandscapeMirroring) {
                 ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             } else {
                 ActivityInfo.SCREEN_ORIENTATION_USER

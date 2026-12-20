@@ -1149,7 +1149,7 @@ constructor(
             playWhenReady = false
         }
         if (activeMediaIdForSyncReset != itemId.toString()) {
-            syncController.reset()
+            syncController.resetForNewItem()
             statsCollector.reset()
             activeMediaIdForSyncReset = itemId.toString()
         }
@@ -1305,7 +1305,7 @@ constructor(
         autoPlay: Boolean = true,
     ) {
         if (isMainProcessLocked() || _forceClosed.value) return
-        syncController.reset()
+        syncController.resetForNewItem()
         statsCollector.reset()
         activeMediaIdForSyncReset = itemId
         currentUniversalPluginId = pluginId
@@ -1534,7 +1534,7 @@ constructor(
 
     fun initializeLocalPlayer(localMediaId: Long, startFromBeginning: Boolean) {
         if (isMainProcessLocked() || _forceClosed.value) return
-        syncController.reset()
+        syncController.resetForNewItem()
         statsCollector.reset()
         activeMediaIdForSyncReset = "local-$localMediaId"
         player.removeListener(this)
@@ -1609,7 +1609,7 @@ constructor(
         startFromBeginning: Boolean = false,
     ) {
         if (isMainProcessLocked() || _forceClosed.value) return
-        syncController.reset()
+        syncController.resetForNewItem()
         statsCollector.reset()
         activeMediaIdForSyncReset = uri.toString()
         player.removeListener(this)
@@ -1705,7 +1705,7 @@ constructor(
         title: String? = null,
     ) {
         if (isMainProcessLocked() || _forceClosed.value) return
-        syncController.reset()
+        syncController.resetForNewItem()
         statsCollector.reset()
         activeMediaIdForSyncReset = "fcast-external"
         player.removeListener(this)
@@ -1742,7 +1742,7 @@ constructor(
 
     fun initializeNetworkPlayer(networkVideoId: String, startFromBeginning: Boolean) {
         if (isMainProcessLocked() || _forceClosed.value) return
-        syncController.reset()
+        syncController.resetForNewItem()
         statsCollector.reset()
         activeMediaIdForSyncReset = networkVideoId
         player.removeListener(this)
@@ -2067,7 +2067,7 @@ constructor(
             }
         }
         if (newMediaId != null && newMediaId != activeMediaIdForSyncReset) {
-            syncController.reset()
+            syncController.resetForNewItem()
             statsCollector.reset()
             activeMediaIdForSyncReset = newMediaId
         }

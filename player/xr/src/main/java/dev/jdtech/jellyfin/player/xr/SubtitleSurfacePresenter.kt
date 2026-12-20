@@ -17,7 +17,7 @@ import timber.log.Timber
  * Abstracted so JVM unit tests can verify single-writer ordering and circuit-breaker behavior
  * without a hardware compositor.
  */
-internal interface SubtitleSurfaceCanvasWriter {
+interface SubtitleSurfaceCanvasWriter {
     fun isSurfaceValid(surface: Surface): Boolean
     fun blitBitmap(surface: Surface, bitmap: Bitmap)
     fun clear(surface: Surface)
@@ -28,7 +28,7 @@ internal interface SubtitleSurfaceCanvasWriter {
  * on a single owner thread, avoiding cross-thread HWUI EGL context hazards and in-place
  * `lockHardwareCanvas() -> lockCanvas(null)` producer clashes.
  */
-internal object CpuSubtitleSurfaceCanvasWriter : SubtitleSurfaceCanvasWriter {
+object CpuSubtitleSurfaceCanvasWriter : SubtitleSurfaceCanvasWriter {
     private val blitPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
     override fun isSurfaceValid(surface: Surface): Boolean = surface.isValid
@@ -65,7 +65,7 @@ internal object CpuSubtitleSurfaceCanvasWriter : SubtitleSurfaceCanvasWriter {
  * surface detach, so [detachSurface] completes deterministically without waiting behind slow
  * `libass` native rendering.
  */
-internal class SubtitleSurfacePresenter(
+class SubtitleSurfacePresenter(
     private val postToWorker: (() -> Unit) -> Boolean,
     private val ownsWorkerThread: Boolean = false,
     private val quitWorkerThread: () -> Unit = {},
@@ -83,11 +83,15 @@ internal class SubtitleSurfacePresenter(
     companion object {
         const val DEFAULT_MAX_CONSECUTIVE_FAILURES = 3
 
-        fun create(sharedWorkerHandler: Handler? = null): SubtitleSurfacePresenter {
+        fun create(
+            sharedWorkerHandler: Handler? = null,
+            canvasWriter: SubtitleSurfaceCanvasWriter = CpuSubtitleSurfaceCanvasWriter,
+        ): SubtitleSurfacePresenter {
             if (sharedWorkerHandler != null) {
                 return SubtitleSurfacePresenter(
                     postToWorker = { block -> sharedWorkerHandler.post(block) },
                     ownsWorkerThread = false,
+                    canvasWriter = canvasWriter,
                 )
             }
             val thread = HandlerThread("xr-subtitle-presenter").also { it.start() }
@@ -96,6 +100,7 @@ internal class SubtitleSurfacePresenter(
                 postToWorker = { block -> handler.post(block) },
                 ownsWorkerThread = true,
                 quitWorkerThread = { thread.quitSafely() },
+                canvasWriter = canvasWriter,
             )
         }
     }

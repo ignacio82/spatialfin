@@ -15,6 +15,19 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 
 /**
+ * Compact external-glasses telemetry appended to [PlaybackStatsSnapshot] only while external
+ * DisplayPort glasses playback is active.
+ */
+data class GlassesPlaybackTelemetry(
+    val displaySummary: String,
+    val renderTier: String,
+    val colorPipeline: String,
+    val hidStatus: String,
+    val tintAndBrightness: String? = null,
+    val audioRouteSync: String,
+)
+
+/**
  * Immutable snapshot of real-time playback diagnostics ("Stats for Nerds") across XR, Beam, and TV.
  */
 data class PlaybackStatsSnapshot(
@@ -40,6 +53,7 @@ data class PlaybackStatsSnapshot(
     val subtitleOffsetMs: Long,
     val audioOffsetMs: Long,
     val theaterAudioTelemetry: TheaterAudioTelemetry? = null,
+    val glassesTelemetry: GlassesPlaybackTelemetry? = null,
 )
 
 /**
@@ -174,6 +188,7 @@ class PlaybackStatsCollector : AnalyticsListener {
         displayRefreshRateHz: Float = 0f,
         audioModeSummaryOverride: String? = null,
         subtitleEngineSummaryOverride: String? = null,
+        glassesTelemetryOverride: GlassesPlaybackTelemetry? = null,
     ): PlaybackStatsSnapshot {
         val exoPlayer = player as? ExoPlayer
         val videoFormat = exoPlayer?.videoFormat ?: latestVideoFormat ?: findSelectedTrackFormat(player, C.TRACK_TYPE_VIDEO)
@@ -224,6 +239,7 @@ class PlaybackStatsCollector : AnalyticsListener {
             exoRenderedFrames = exoRendered,
             exoDroppedFrames = exoDropped,
             theaterAudioTelemetry = resolveTheaterTelemetry(),
+            glassesTelemetry = glassesTelemetryOverride,
         )
     }
 
@@ -255,6 +271,7 @@ class PlaybackStatsCollector : AnalyticsListener {
         exoRenderedFrames: Long = 0L,
         exoDroppedFrames: Long = 0L,
         theaterAudioTelemetry: TheaterAudioTelemetry? = null,
+        glassesTelemetry: GlassesPlaybackTelemetry? = null,
     ): PlaybackStatsSnapshot {
         val videoCodecLabel = formatVideoCodec(videoFormat)
         val resolutionLabel = if (videoFormat != null && videoFormat.width > 0 && videoFormat.height > 0) {
@@ -294,6 +311,7 @@ class PlaybackStatsCollector : AnalyticsListener {
             subtitleOffsetMs = subtitleOffsetMs,
             audioOffsetMs = audioOffsetMs,
             theaterAudioTelemetry = theaterAudioTelemetry,
+            glassesTelemetry = glassesTelemetry,
         )
     }
 

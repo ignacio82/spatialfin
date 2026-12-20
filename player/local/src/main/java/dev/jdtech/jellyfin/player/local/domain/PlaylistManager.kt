@@ -760,6 +760,7 @@ class PlaylistManager @Inject internal constructor(
             // container's own default because every track is being delivered.
             audioStreamIndex = effectiveAudioStreamIndex ?: mediaSource.defaultAudioStreamIndex,
             subtitleStreamIndex = subtitleStreamIndex ?: mediaSource.defaultSubtitleStreamIndex,
+            video3DFormat = (this as? SpatialFinMovie)?.video3DFormat,
         )
     }
 

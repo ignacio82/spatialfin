@@ -1,0 +1,4 @@
+SpatialFin 2.7.88:
+- Added universal USB-C DisplayPort glasses support (XREAL, Rokid, VITURE, RayNeo & generic DP) with fullscreen multi-display playback so you can use other phone apps or lock your phone while watching.
+- Added OLED touchpad, 1-tap Pocket Lock, 2D scaling, per-route audio lip-sync, HDR-to-SDR tone-mapping, and 3D stereo subtitles.
+- Added opt-in XREAL Air / Air 2 / Air 2 Pro USB HID controls (brightness, lens tint, wear pause, verified 72/120 Hz & 3D modes).

@@ -173,6 +173,19 @@ components:
     backgroundColor: "#00000000"
     textColor: "#FFFFFF"
     typography: "{typography.headline}"
+  beamTouchpadOverlay:
+    backgroundColor: "#000000"
+    textColor: "#B3FFFFFF"
+    edgeDeadZone: "32dp"
+  beamGlassesHud:
+    backgroundColor: "#00000000"
+    textColor: "#FFFFFF"
+    safeInsetHorizontal: "6%"
+    safeInsetVertical: "5%"
+  beamGlassesControlSheet:
+    backgroundColor: "{colors.darkSurface}"
+    textColor: "{colors.darkOnSurface}"
+    rounded: "{rounded.large}"
 ---
 
 ## Overview
@@ -275,6 +288,7 @@ ad-hoc dimensions between tiers — drop to the next token down.
 - Recommendation results render in a **bottom sheet** that routes taps through
   `BeamPlayerActivity.createIntentForSpatialItem`. Do not fall back to
   transcript→Search.
+- **External DisplayPort glasses projection (non-Beam Pro phones):** `BeamPlayerActivity` separates the phone screen (`ACTIVE_CONTROLS` / pure-black `#000000` `OLED_BLACKOUT_TOUCHPAD` at `0.01f` brightness with `32 dp` edge dead zones / `POCKET_LOCK` localized unlock target) from the glasses `Presentation` window (`StereoAwareHudContainer` with `6%` horizontal / `5%` vertical optical safe margins and dual-eye mirroring in `3840×1080` Full-SBS). All glasses hardware, stereo, and verified HPD mode controls live in a single phone-side `BeamGlassesControlSheet` modal (`BeamPlayerDialog.GlassesControl`). <!-- updated 2026-12-20: external DisplayPort glasses surface tokens -->
 
 ### TV (10-foot)
 
@@ -338,6 +352,9 @@ Beam mic FAB.
 | `beamVoiceFab` | Phone | Primary assistant affordance. Tapping while busy cancels listening / processing / TTS. |
 | `beamVoiceFeedbackOverlay` | Phone | Voice feedback state indicator. Anchored top-center. |
 | `subtitlePanel` | XR | Transparent overlay, libass-rendered. Remove from composition when empty. |
+| `beamTouchpadOverlay` | Phone (Glasses) | Pure `#000000` OLED touchpad & Pocket Lock (`0.01f` brightness, `32dp` edge dead zones, `200dp` gesture exclusion). |
+| `beamGlassesHud` | Phone (Glasses) | Non-interactive `StereoAwareHudContainer` HUD inside external `Presentation` (duplicates side-by-side in `3840×1080` Full-SBS). |
+| `beamGlassesControlSheet` | Phone (Glasses) | Capability-gated phone modal for video output, `75%–100%` 2D scale, XREAL Air brightness/tint/wear, 3D layout/depth, and verified modes. |
 
 Extend the system by adding entries to the `components:` frontmatter block
 above *and* a row here — the frontmatter is what AI agents parse.
