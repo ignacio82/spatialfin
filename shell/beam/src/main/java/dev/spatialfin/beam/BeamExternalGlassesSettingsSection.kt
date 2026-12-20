@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +22,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -53,7 +55,7 @@ import kotlin.math.roundToInt
  * Phase 3: HDR->SDR tone-mapping policy, opt-in HPD mode switching, out-of-band mode probing
  *          (`GlassesModeProbePresentation` + 10 s phone confirmation dialog), and verified modes management.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun BeamExternalGlassesSettingsSection(
     appPreferences: AppPreferences,
@@ -246,15 +248,22 @@ internal fun BeamExternalGlassesSettingsSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Slider(
+            val scaleSliderState = rememberSliderState(
                 value = virtualScale,
+                steps = 4,
+                trackRange = 0.75f..1.0f,
+            )
+            if (!scaleSliderState.isDragging) {
+                scaleSliderState.value = virtualScale
+            }
+            Slider(
+                state = scaleSliderState,
                 onValueChange = { value ->
                     val clamped = value.coerceIn(0.75f, 1.0f)
+                    scaleSliderState.value = clamped
                     virtualScale = clamped
                     appPreferences.setValue(appPreferences.glassesVirtualScale, clamped)
                 },
-                valueRange = 0.75f..1.0f,
-                steps = 4,
             )
         }
 

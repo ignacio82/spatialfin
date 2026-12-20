@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -21,7 +22,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +46,7 @@ import kotlin.math.roundToInt
  * Capability-gated phone-side control dialog for external DisplayPort glasses playback
  * (`BeamPlayerDialog.GlassesControl`).
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BeamGlassesControlSheet(
     attachedDisplay: SelectedExternalDisplay?,
@@ -132,11 +136,22 @@ fun BeamGlassesControlSheet(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
-                        Slider(
-                            value = virtualScale.coerceIn(0.75f, 1.0f),
-                            onValueChange = { onSetVirtualScale(it.coerceIn(0.75f, 1.0f)) },
-                            valueRange = 0.75f..1.0f,
+                        val clampedScale = virtualScale.coerceIn(0.75f, 1.0f)
+                        val scaleSliderState = rememberSliderState(
+                            value = clampedScale,
                             steps = 4, // 75%, 80%, 85%, 90%, 95%, 100%
+                            trackRange = 0.75f..1.0f,
+                        )
+                        if (!scaleSliderState.isDragging) {
+                            scaleSliderState.value = clampedScale
+                        }
+                        Slider(
+                            state = scaleSliderState,
+                            onValueChange = { raw ->
+                                val clamped = raw.coerceIn(0.75f, 1.0f)
+                                scaleSliderState.value = clamped
+                                onSetVirtualScale(clamped)
+                            },
                             enabled = !isFullSbsActive && outputTarget == GlassesVideoOutputTarget.GLASSES,
                         )
                     }
@@ -224,7 +239,7 @@ fun BeamGlassesControlSheet(
 /**
  * Capability-gated XREAL Air USB HID controls embedded inside [BeamGlassesControlSheet].
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun BeamXrealHidControlsSection(
     hwState: GlassesHardwareState,
@@ -276,12 +291,24 @@ fun BeamXrealHidControlsSection(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                Slider(
-                    value = currentStep.toFloat(),
-                    onValueChange = { onSetBrightness(it.roundToInt().coerceIn(0, maxStep)) },
-                    valueRange = 0f..maxStep.toFloat(),
-                    steps = (maxStep - 1).coerceAtLeast(0),
-                )
+                key(maxStep) {
+                    val brightnessSliderState = rememberSliderState(
+                        value = currentStep.toFloat(),
+                        steps = (maxStep - 1).coerceAtLeast(0),
+                        trackRange = 0f..maxStep.toFloat(),
+                    )
+                    if (!brightnessSliderState.isDragging) {
+                        brightnessSliderState.value = currentStep.toFloat()
+                    }
+                    Slider(
+                        state = brightnessSliderState,
+                        onValueChange = { raw ->
+                            val step = raw.roundToInt().coerceIn(0, maxStep)
+                            brightnessSliderState.value = step.toFloat()
+                            onSetBrightness(step)
+                        },
+                    )
+                }
             }
         }
 
@@ -342,7 +369,7 @@ fun BeamXrealHidControlsSection(
  * Phase 3 stereo 3D layout override, session-ephemeral stereo subtitle depth slider (`0..5`),
  * and verified HPD display mode picker embedded inside [BeamGlassesControlSheet].
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun BeamGlassesStereoAndModeSection(
     detectedLayout: StereoModeDetector.StereoLayout,
@@ -399,11 +426,22 @@ fun BeamGlassesStereoAndModeSection(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                Slider(
-                    value = stereoSubtitleDepthStep.coerceIn(0, 5).toFloat(),
-                    onValueChange = { onSetStereoSubtitleDepthStep(it.roundToInt().coerceIn(0, 5)) },
-                    valueRange = 0f..5f,
+                val clampedStep = stereoSubtitleDepthStep.coerceIn(0, 5)
+                val depthSliderState = rememberSliderState(
+                    value = clampedStep.toFloat(),
                     steps = 4,
+                    trackRange = 0f..5f,
+                )
+                if (!depthSliderState.isDragging) {
+                    depthSliderState.value = clampedStep.toFloat()
+                }
+                Slider(
+                    state = depthSliderState,
+                    onValueChange = { raw ->
+                        val step = raw.roundToInt().coerceIn(0, 5)
+                        depthSliderState.value = step.toFloat()
+                        onSetStereoSubtitleDepthStep(step)
+                    },
                 )
             }
         }
