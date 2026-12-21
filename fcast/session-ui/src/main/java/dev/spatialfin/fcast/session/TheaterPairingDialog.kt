@@ -94,8 +94,8 @@ fun TheaterPairingDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 560.dp)
+                .fillMaxWidth()
                 .heightIn(max = 680.dp),
             shape = RoundedCornerShape(28.dp),
         ) {
@@ -348,8 +348,9 @@ fun TheaterRoomManageDialog(
     ) {
         Surface(
             modifier = Modifier
+                .widthIn(max = 520.dp)
                 .fillMaxWidth()
-                .widthIn(max = 520.dp),
+                .heightIn(max = 680.dp),
             shape = RoundedCornerShape(28.dp),
         ) {
             Column(
@@ -591,8 +592,8 @@ fun TheaterTakeoverDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 480.dp),
+                .widthIn(max = 480.dp)
+                .fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
         ) {
             Column(modifier = Modifier.padding(24.dp)) {

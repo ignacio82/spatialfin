@@ -233,14 +233,14 @@ fun FCastSessionPickerSheet(
     }
 
     Surface(
-        // Width: phone fills the dialog naturally; XR caps at 720dp so text stays readable
-        // at the 1.75 m spawn distance. heightIn(max = 720.dp) is *still* required on XR
-        // because SpatialDialog otherwise propagates Constraints.Infinity down through the
-        // outer verticalScroll, which crashes the measure pass. (Same GEMINI.md rule that
-        // governed the previous LazyColumn — outer-scroll containers have the same need.)
+        // Width: cap max width BEFORE fillMaxWidth(). SpatialDialogRenderer measures content
+        // with Constraints(0..7800px, 0..4000px), so `.fillMaxWidth().widthIn(max = 720.dp)`
+        // locks minWidth = 7800px (~5200 dp) and turns the inner widthIn into a no-op!
+        // With widthIn first, phone dialogs still fill their platform width while XR caps at
+        // 720dp. heightIn(max = 720.dp) bounds the outer verticalScroll on XR.
         modifier = modifier
-            .fillMaxWidth()
             .widthIn(max = 720.dp)
+            .fillMaxWidth()
             .heightIn(max = 720.dp),
         shape = RoundedCornerShape(28.dp),
     ) {

@@ -3,7 +3,7 @@
 This document is the canonical context for any AI assistant working on SpatialFin. It captures the architecture, hard-won XR/voice lessons, build conventions, and known pitfalls.
 
 > **SpatialFin** is a multi-module Kotlin/Android project — an XR-first media client for Android XR (Samsung Galaxy XR and similar), phones (`Beam`), Android TV, Wear OS, and WebXR (`/web/`).
-> Current version (always re-read `buildSrc/src/main/kotlin/Versions.kt` if in doubt): **2.7.88 (189)**, `compileSdk 37.1`, `targetSdk 36`, `minSdk 31` (`wear` `minSdk 33`), JDK 25 (Android compileOptions target Java 21). The `tv` flavor uses `APP_CODE + 1_000_000` (`1000189`) and `wear` uses `APP_CODE + 2_000_000` (`2000189`) — see [Play Track Bundles](#play-track-bundles). <!-- updated 2026-12-20: bumped to 2.7.88 (189), external DisplayPort glasses, XREAL Air HID, multi-display multitasking & lock-screen playback -->
+> Current version (always re-read `buildSrc/src/main/kotlin/Versions.kt` if in doubt): **2.7.89 (190)**, `compileSdk 37.1`, `targetSdk 36`, `minSdk 31` (`wear` `minSdk 33`), JDK 25 (Android compileOptions target Java 21). The `tv` flavor uses `APP_CODE + 1_000_000` (`1000190`) and `wear` uses `APP_CODE + 2_000_000` (`2000190`) — see [Play Track Bundles](#play-track-bundles). <!-- updated 2026-12-21: bumped to 2.7.89 (190), fixed ultra-wide XR Full Space SpatialDialog width/height constraint ordering -->
 
 ---
 
@@ -538,6 +538,7 @@ Moved to [`DEBUGGING_VOICE.md`](DEBUGGING_VOICE.md) — includes wireless ADB se
 
 ### Spatial Dialogs & UI
 - **No nested dialogs.** Don't put a 2D `AlertDialog` / `Popup` inside a `SpatialDialog` — z-fighting + input capture failure. Use a `Surface(shape = RoundedCornerShape(32.dp))` as the root content.
+- **Bound width/height BEFORE `fillMaxWidth()` / `fillMaxHeight()` in `SpatialDialog`.** `SpatialDialogRenderer` (`androidx.xr.compose` `1.0.0-rc01`) constrains its root box to `0..7800px × 0..4000px` (~`5200dp × 2667dp` at 240 dpi). Writing `.fillMaxWidth().widthIn(max = 720.dp)` (or bare `.fillMaxWidth()` / `.fillMaxHeight(0.75f)`) locks `minWidth = 7800px` before `widthIn` runs, turning the inner cap into a no-op and stretching the dialog meters wide in Full Space. Always place `.widthIn(max = …)` **before** `.fillMaxWidth()` and `.heightIn(max = …)` **before** `.fillMaxHeight(...)`. <!-- updated 2026-12-21: fixed ultra-wide XR Cast/Theater/Sync/Error SpatialDialogs -->
 - **Constrain scrollables.** `LazyColumn` inside `SpatialDialog` crashes with "infinite height" unless the dialog has `Modifier.heightIn(max = …)`.
 - **Omit `androidx.xr.compose.material3`:** The library automatically registers global component overrides (`DefaultNavigationRailOverride` / `DefaultNavigationBarOverride`) that cause `ClassCastException` in minified release builds during Compose Foundation style resolution on foldables/phones. `NavigationRail` and spatial UI are rendered directly without this dependency. <!-- updated 2026-08-21 -->
 

@@ -53,7 +53,7 @@ internal fun XrGlassSheet(
 ) {
     Surface(
         modifier = if (responsive) {
-            modifier.fillMaxWidth(0.94f).widthIn(max = width)
+            modifier.widthIn(max = width).fillMaxWidth(0.94f)
         } else {
             modifier.width(width)
         },

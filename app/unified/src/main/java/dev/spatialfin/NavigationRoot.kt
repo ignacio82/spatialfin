@@ -13,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -1814,6 +1815,7 @@ fun NavigationRoot(
                             modifier = Modifier
                                 .widthIn(max = 560.dp)
                                 .fillMaxWidth()
+                                .heightIn(max = 720.dp)
                                 .fillMaxHeight(0.75f),
                             shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
                         ) {

@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -3829,7 +3830,10 @@ fun SpatialPlayerScreen(
                     }
                     if (activeDialog == "fcast") {
                         SpatialDialog(onDismissRequest = { activeDialog = null }) {
-                            Surface(shape = RoundedCornerShape(32.dp)) {
+                            Surface(
+                                modifier = Modifier.widthIn(max = 960.dp),
+                                shape = RoundedCornerShape(32.dp),
+                            ) {
                                 androidx.compose.foundation.layout.Column {
                                     if (splitAvVideoRole) {
                                         // Sender-side fold: ask the receiver to stop and let

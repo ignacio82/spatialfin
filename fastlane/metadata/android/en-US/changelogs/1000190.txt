@@ -1,0 +1,2 @@
+SpatialFin for Android TV 2.7.89:
+- Maintenance release aligned with v2.7.89.

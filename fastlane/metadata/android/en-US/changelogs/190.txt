@@ -1,0 +1,3 @@
+SpatialFin 2.7.89:
+- Fixed the Cast receiver picker panel stretching ultra-wide in Android XR Full Space immersive mode.
+- Fixed the same XR Full Space dialog constraint ordering in Theater Audio pairing/room/takeover/QR dialogs, the A/V & Subtitle Sync sheet, in-player Cast dialog, and Error dialog.
