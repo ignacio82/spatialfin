@@ -203,6 +203,18 @@ class BeamPlayerActivity : AppCompatActivity() {
         const val EXTRA_MEDIA_URI = "dev.spatialfin.extra.MEDIA_URI"
         const val EXTRA_MEDIA_TITLE = "dev.spatialfin.extra.MEDIA_TITLE"
         const val EXTRA_VIDEO_3D_FORMAT = "video3DFormat"
+        const val EXTRA_LOCAL_SYNC_GUEST = "dev.spatialfin.extra.LOCAL_SYNC_GUEST"
+        const val EXTRA_JOIN_SYNC_PLAY_GROUP_ID = "dev.spatialfin.extra.JOIN_SYNC_PLAY_GROUP_ID"
+
+        fun createIntentForLocalSyncGuest(context: Context): Intent =
+            Intent(context, BeamPlayerActivity::class.java).apply {
+                putExtra(EXTRA_LOCAL_SYNC_GUEST, true)
+            }
+
+        fun createIntentForSyncPlayGroup(context: Context, groupId: UUID): Intent =
+            Intent(context, BeamPlayerActivity::class.java).apply {
+                putExtra(EXTRA_JOIN_SYNC_PLAY_GROUP_ID, groupId.toString())
+            }
 
         fun createIntentForUri(
             context: Context,
@@ -236,6 +248,7 @@ class BeamPlayerActivity : AppCompatActivity() {
             mediaSourceIndex: Int? = null,
             maxBitrate: Long? = null,
             openSyncPlayDialogOnStart: Boolean = false,
+            watchTogetherMode: String? = null,
             startPositionMs: Long? = null,
             splitAvVideoRole: Boolean = false,
             holdAtStart: Boolean = false,
@@ -251,6 +264,9 @@ class BeamPlayerActivity : AppCompatActivity() {
                 mediaSourceIndex?.let { putExtra(EXTRA_MEDIA_SOURCE_INDEX, it) }
                 maxBitrate?.let { putExtra(EXTRA_MAX_BITRATE, it) }
                 if (openSyncPlayDialogOnStart) putExtra(EXTRA_OPEN_SYNC_PLAY, true)
+                watchTogetherMode?.let {
+                    putExtra(dev.spatialfin.localsync.service.WatchTogetherRoutingPolicy.EXTRA_WATCH_TOGETHER_MODE, it)
+                }
                 startPositionMs?.let { putExtra(EXTRA_START_POSITION_MS, it) }
                 if (splitAvVideoRole) putExtra(EXTRA_SPLIT_AV_VIDEO_ROLE, true)
                 if (holdAtStart) putExtra(SplitAvBridgeIpcMessage.EXTRA_SPLIT_AV_HOLD_AT_START, true)
@@ -265,11 +281,17 @@ class BeamPlayerActivity : AppCompatActivity() {
             mediaStoreId: Long,
             startFromBeginning: Boolean = false,
             video3DFormat: String? = null,
+            openSyncPlayDialogOnStart: Boolean = false,
+            watchTogetherMode: String? = null,
         ): Intent =
             Intent(context, BeamPlayerActivity::class.java).apply {
                 putExtra(EXTRA_LOCAL_MEDIA_ID, mediaStoreId)
                 putExtra(EXTRA_START_FROM_BEGINNING, startFromBeginning)
                 video3DFormat?.let { putExtra(EXTRA_VIDEO_3D_FORMAT, it) }
+                if (openSyncPlayDialogOnStart) putExtra(EXTRA_OPEN_SYNC_PLAY, true)
+                watchTogetherMode?.let {
+                    putExtra(dev.spatialfin.localsync.service.WatchTogetherRoutingPolicy.EXTRA_WATCH_TOGETHER_MODE, it)
+                }
             }
 
         fun createIntentForNetworkMedia(
@@ -305,6 +327,7 @@ class BeamPlayerActivity : AppCompatActivity() {
             item: SpatialFinItem,
             startFromBeginning: Boolean = false,
             openSyncPlayDialogOnStart: Boolean = false,
+            watchTogetherMode: String? = null,
             startPositionMs: Long? = null,
             splitAvVideoRole: Boolean = false,
             holdAtStart: Boolean = false,
@@ -372,6 +395,7 @@ class BeamPlayerActivity : AppCompatActivity() {
             item: SpatialFinItem,
             startFromBeginning: Boolean = false,
             openSyncPlayDialogOnStart: Boolean = false,
+            watchTogetherMode: String? = null,
             startPositionMs: Long? = null,
         ): Intent? {
             createIntentForSpatialItem(
@@ -421,8 +445,13 @@ class BeamPlayerActivity : AppCompatActivity() {
     @Inject lateinit var glassesBridgeManager: dev.spatialfin.glasses.GlassesBridgeManager
     @Inject lateinit var glassesUsbPermissionCoordinator: dev.spatialfin.glasses.usb.GlassesUsbPermissionCoordinator
     @Inject lateinit var glassesDisplayStateMachine: dev.jdtech.jellyfin.player.beam.glasses.GlassesDisplayStateMachine
+    @Inject lateinit var localSyncSessionManager: dev.spatialfin.localsync.service.LocalSyncSessionManager
+    @Inject lateinit var systemModalGraceState: dev.spatialfin.unified.applock.SystemModalGraceState
 
     private val viewModel: PlayerViewModel by viewModels()
+    private var localSyncCoordinator: dev.jdtech.jellyfin.player.local.presentation.LocalSyncPlayerCoordinator? = null
+    private var localSyncNoisyReceiver: android.content.BroadcastReceiver? = null
+    private var localSyncAudioFocusRequest: android.media.AudioFocusRequest? = null
     private lateinit var glassesSessionBinder: BeamGlassesSessionBinder
     private var intentVideo3DFormat by mutableStateOf<String?>(null)
     private var sdrTransferRejectedTransfer by mutableIntStateOf(androidx.media3.common.Format.NO_VALUE)
@@ -532,6 +561,9 @@ class BeamPlayerActivity : AppCompatActivity() {
                     libassRenderer = libassRenderer,
                     isPipMode = isPipMode,
                     fcastController = fcastController,
+                    localSyncSessionManager = localSyncSessionManager,
+                    systemModalGraceState = systemModalGraceState,
+                    onStartLocalSyncHost = { underlay -> startLocalSyncHostForCurrentItem(underlay) },
                     splitAvVideoRole = splitAvActive,
                     glassesDisplayStateMachine = glassesDisplayStateMachine,
                     glassesSessionBinder = glassesSessionBinder,
@@ -655,10 +687,21 @@ class BeamPlayerActivity : AppCompatActivity() {
 
         // The player must be swapped before initializePlayer below, or the item
         // loads into the player this call is about to throw away.
-        replacePlayerForBeamSubtitles()
+        val isLocalSyncGuest = intent.getBooleanExtra(EXTRA_LOCAL_SYNC_GUEST, false) ||
+            localSyncSessionManager.uiState.value.isGuest
+        val joinSyncPlayGroupId = intent.getStringExtra(EXTRA_JOIN_SYNC_PLAY_GROUP_ID)
+            ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        replacePlayerForBeamSubtitles(isLocalSyncGuest = isLocalSyncGuest)
         startFontObservers()
 
         when {
+            isLocalSyncGuest -> {
+                Timber.i("BeamPlayerActivity: launching in Local Watch Together Guest mode")
+            }
+            joinSyncPlayGroupId != null -> {
+                Timber.i("BeamPlayerActivity: launching directly into Jellyfin SyncPlay group %s", joinSyncPlayGroupId)
+                viewModel.joinSyncPlayGroupDirect(joinSyncPlayGroupId)
+            }
             mediaUri != null -> {
                 viewModel.initializeUriPlayer(
                     uri = mediaUri,
@@ -720,11 +763,71 @@ class BeamPlayerActivity : AppCompatActivity() {
      * ultra-wide file is still usable, and Android clamps to the allowed range.
      */
     private fun updatePipParams(allowAutoEnter: Boolean = !glassesDisplayStateMachine.isProjectingExternally() && viewModel.player.isPlaying) {
+        val localSyncActive = localSyncSessionManager.uiState.value.active
         val params = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
-            .setAutoEnterEnabled(allowAutoEnter)
+            .setAutoEnterEnabled(allowAutoEnter && !localSyncActive)
             .build()
         setPictureInPictureParams(params)
+    }
+
+    private fun startLocalSyncHostForCurrentItem(underlay: dev.spatialfin.localsync.protocol.LocalSyncUnderlay) {
+        val item = viewModel.currentPlayerItemFlow.value ?: return
+        val uriString = viewModel.currentMediaUri?.toString() ?: item.mediaSourceUri
+        if (uriString.isBlank()) return
+        val mediaUri = Uri.parse(uriString)
+        val ext = uriString.substringBefore('?').substringAfterLast('.', "mkv").lowercase()
+        val mime = item.mimeType ?: when (ext) {
+            "mp4", "m4v" -> "video/mp4"
+            "webm" -> "video/webm"
+            else -> "video/x-matroska"
+        }
+        val encrypted = uriString.contains(".enc", ignoreCase = true)
+        val streamLabels = item.mediaStreams.map { stream ->
+            dev.spatialfin.localsync.protocol.HostedStreamLabel(
+                index = stream.index ?: 0,
+                type = stream.type.name,
+                language = stream.language,
+                title = stream.title,
+                displayTitle = stream.displayTitle,
+                codec = stream.codec,
+            )
+        }
+        val externalSubs = item.externalSubtitles.map { sub ->
+            val subExt = sub.uri.toString().substringBefore('?').substringAfterLast('.', "srt").lowercase()
+            dev.spatialfin.localsync.hosting.HostedExternalSubtitleInput(
+                uri = sub.uri,
+                mimeType = sub.mimeType,
+                fileExtension = subExt,
+                language = sub.language,
+                title = sub.title,
+            )
+        }
+        val chapters = item.chapters.map { ch ->
+            dev.spatialfin.localsync.protocol.HostedChapterRef(
+                name = ch.name.orEmpty(),
+                startPositionMs = ch.startPosition,
+            )
+        }
+        lifecycleScope.launch {
+            localSyncSessionManager.startHostSession(
+                underlay = underlay,
+                formFactor = dev.spatialfin.localsync.protocol.LocalSyncFormFactor.BEAM,
+                mediaUri = mediaUri,
+                title = item.name,
+                durationMs = viewModel.player.duration.takeIf { it > 0L } ?: item.runtimeMs,
+                mimeType = mime,
+                fileExtension = ext,
+                encryptedAtRest = encrypted,
+                seriesName = item.seriesName,
+                seasonNumber = item.parentIndexNumber,
+                episodeNumber = item.indexNumber,
+                mediaStreams = streamLabels,
+                externalSubtitles = externalSubs,
+                chapters = chapters,
+                startPositionMs = viewModel.player.currentPosition.coerceAtLeast(0L),
+            )
+        }
     }
 
     override fun onStart() {
@@ -738,11 +841,71 @@ class BeamPlayerActivity : AppCompatActivity() {
         }
         glassesBridgeManager.scanAttachedDevices(requestPermissionIfMissing = false)
         if (mediaSession == null) {
+            val sessionPlayer = localSyncCoordinator?.wrapMediaSessionPlayer(viewModel.player) ?: viewModel.player
             mediaSession =
-                MediaSession.Builder(this, viewModel.player)
+                MediaSession.Builder(this, sessionPlayer)
                     .setId("beam-${System.identityHashCode(this)}")
                     .build()
         }
+        registerLocalSyncAudioInterruptions()
+    }
+
+    private fun registerLocalSyncAudioInterruptions() {
+        if (localSyncNoisyReceiver == null) {
+            val receiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    if (intent?.action == android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY &&
+                        localSyncSessionManager.uiState.value.active
+                    ) {
+                        localSyncCoordinator?.onInterruption(
+                            dev.spatialfin.localsync.protocol.PauseReason.BT_NOISY,
+                        )
+                    }
+                }
+            }
+            localSyncNoisyReceiver = receiver
+            androidx.core.content.ContextCompat.registerReceiver(
+                this,
+                receiver,
+                android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
+        val audioManager = getSystemService(android.media.AudioManager::class.java) ?: return
+        if (localSyncAudioFocusRequest == null) {
+            val req = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build(),
+                )
+                .setOnAudioFocusChangeListener { change ->
+                    if (!localSyncSessionManager.uiState.value.active) return@setOnAudioFocusChangeListener
+                    if (change == android.media.AudioManager.AUDIOFOCUS_LOSS ||
+                        change == android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                    ) {
+                        localSyncCoordinator?.onInterruption(
+                            dev.spatialfin.localsync.protocol.PauseReason.AUDIO_FOCUS,
+                        )
+                    }
+                }
+                .build()
+            localSyncAudioFocusRequest = req
+            runCatching { audioManager.requestAudioFocus(req) }
+        }
+    }
+
+    private fun unregisterLocalSyncAudioInterruptions() {
+        localSyncNoisyReceiver?.let { receiver ->
+            runCatching { unregisterReceiver(receiver) }
+        }
+        localSyncNoisyReceiver = null
+        localSyncAudioFocusRequest?.let { req ->
+            val audioManager = getSystemService(android.media.AudioManager::class.java)
+            runCatching { audioManager?.abandonAudioFocusRequest(req) }
+        }
+        localSyncAudioFocusRequest = null
     }
 
     @Volatile
@@ -804,8 +967,9 @@ class BeamPlayerActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Never release a Spec 0 T_play hold barrier on activity resume.
+        // Never release a Spec 0 T_play hold barrier or a Local Watch Together pause/barrier on resume.
         if (splitAvAdapter?.isHoldActive == true) return
+        if (localSyncSessionManager.uiState.value.active) return
         // If playback continued seamlessly on the external glasses display while the phone screen
         // was locked or another phone app was in front, preserve its live play/pause state and
         // restore BeamGlassesDisplayActivity if the OS pushed it behind the desktop launcher.
@@ -885,6 +1049,7 @@ class BeamPlayerActivity : AppCompatActivity() {
         }
 
         super.onStop()
+        unregisterLocalSyncAudioInterruptions()
         applyTouchpadBrightness(false)
         // Keep playback running while the user has us docked as a PiP window.
         if (isInPictureInPictureMode) {
@@ -899,6 +1064,15 @@ class BeamPlayerActivity : AppCompatActivity() {
                 isDeviceScreenLockedOrOff(),
             )
             return
+        }
+
+        if (!isChangingConfigurations && localSyncSessionManager.uiState.value.active) {
+            val reason = if (isDeviceScreenLockedOrOff()) {
+                dev.spatialfin.localsync.protocol.PauseReason.SCREEN_LOCK
+            } else {
+                dev.spatialfin.localsync.protocol.PauseReason.BACKGROUNDED
+            }
+            localSyncCoordinator?.onInterruption(reason)
         }
 
         keptExternalPlaybackInStop = false
@@ -953,6 +1127,13 @@ class BeamPlayerActivity : AppCompatActivity() {
             viewModel.player.currentPosition,
             viewModel.player.playerError?.errorCodeName,
         )
+        unregisterLocalSyncAudioInterruptions()
+        localSyncCoordinator?.stop()
+        viewModel.attachLocalSyncCoordinator(null)
+        localSyncCoordinator = null
+        if (isFinishing && localSyncSessionManager.uiState.value.active) {
+            localSyncSessionManager.stopSession(null)
+        }
         fontObserversJob?.cancel()
         fontObserversJob = null
         fontCoordinator?.clearSensitiveMemory()
@@ -980,7 +1161,7 @@ class BeamPlayerActivity : AppCompatActivity() {
     }
 
     @OptIn(UnstableApi::class)
-    private fun replacePlayerForBeamSubtitles() {
+    private fun replacePlayerForBeamSubtitles(isLocalSyncGuest: Boolean = false) {
         val libassUsagePref = viewModel.appPreferences.getValue(viewModel.appPreferences.libassSubtitleUsage)
         val subtitleTextSize = viewModel.appPreferences.getValue(viewModel.appPreferences.xrSubtitleSize)
         val subtitleTextColor = viewModel.appPreferences.getValue(viewModel.appPreferences.subtitleTextColor)
@@ -1137,15 +1318,25 @@ class BeamPlayerActivity : AppCompatActivity() {
                 .setUsage(C.USAGE_MEDIA)
                 .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_AUTO)
                 .build()
-        val player =
+        val playerBuilder =
             ExoPlayer.Builder(this, renderersFactory)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setTrackSelector(trackSelector)
                 .setAudioAttributes(audioAttributes, false)
+                .setHandleAudioBecomingNoisy(true)
                 .setSeekBackIncrementMs(viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekBackInc))
                 .setSeekForwardIncrementMs(viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekForwardInc))
                 .setPauseAtEndOfMediaItems(true)
-                .build()
+        if (isLocalSyncGuest) {
+            playerBuilder.setLoadControl(
+                androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(30_000, 60_000, 2_500, 5_000)
+                    .setTargetBufferBytes(128 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .build(),
+            )
+        }
+        val player = playerBuilder.build()
         Timber.i(
             "Beam player replacement ready player=%s libassEnabled=%b seekBackMs=%d seekForwardMs=%d",
             player::class.java.simpleName,
@@ -1163,6 +1354,21 @@ class BeamPlayerActivity : AppCompatActivity() {
         splitAvAdapter = null
 
         viewModel.replacePlayer(player)
+
+        localSyncCoordinator?.stop()
+        val syncCoord = dev.jdtech.jellyfin.player.local.presentation.LocalSyncPlayerCoordinator(
+            scope = lifecycleScope,
+            bridge = localSyncSessionManager,
+            playerProvider = { viewModel.player },
+            isPassthroughAudioProvider = { !viewModel.syncController.isCurrentFormatPcm.value },
+            guestOkHttpClientProvider = { localSyncSessionManager.getGuestOkHttpClient() },
+            onGuestLoadItem = { guestItem, factory, startPos ->
+                viewModel.initializeLocalSyncGuest(guestItem, factory, startPos)
+            },
+        )
+        localSyncCoordinator = syncCoord
+        viewModel.attachLocalSyncCoordinator(syncCoord)
+        syncCoord.start()
 
         if (intent.getBooleanExtra(EXTRA_SPLIT_AV_VIDEO_ROLE, false)) {
             val adapter = PlayerSplitAvAdapter(
@@ -1241,6 +1447,7 @@ class BeamPlayerActivity : AppCompatActivity() {
                     putExtra("universalTitle", item.name)
                 }
             }
+            PlayerContentSource.LOCAL_SYNC_GUEST -> createIntentForLocalSyncGuest(context)
         }
 
     private fun startFontObservers() {
@@ -1257,6 +1464,21 @@ class BeamPlayerActivity : AppCompatActivity() {
                             serverId = serverId,
                             fetchAttachment = repository::getMediaAttachment,
                             localExtractor = extractor?.let { ext -> { uri -> ext.extractFonts(uri) } },
+                            localSyncFontBundleFetcher = { bundleUrl ->
+                                val client = localSyncSessionManager.getGuestOkHttpClient()
+                                if (client != null) {
+                                    val req = okhttp3.Request.Builder().url(bundleUrl).get().build()
+                                    client.newCall(req).execute().use { resp ->
+                                        if (resp.isSuccessful) {
+                                            dev.spatialfin.localsync.hosting.LocalSyncAssetRegistry.decodeFontBundle(resp.body.bytes())
+                                        } else {
+                                            emptyList()
+                                        }
+                                    }
+                                } else {
+                                    emptyList()
+                                }
+                            },
                         ),
                     )
                 }
@@ -1288,6 +1510,9 @@ private fun BeamPlayerScreen(
     libassRenderer: LibassRenderer?,
     isPipMode: Boolean,
     fcastController: dev.jdtech.jellyfin.fcast.sender.FCastCastingController,
+    localSyncSessionManager: dev.spatialfin.localsync.service.LocalSyncSessionManager,
+    systemModalGraceState: dev.spatialfin.unified.applock.SystemModalGraceState,
+    onStartLocalSyncHost: (dev.spatialfin.localsync.protocol.LocalSyncUnderlay) -> Unit,
     splitAvVideoRole: Boolean,
     glassesDisplayStateMachine: dev.jdtech.jellyfin.player.beam.glasses.GlassesDisplayStateMachine,
     glassesSessionBinder: BeamGlassesSessionBinder,
@@ -1306,6 +1531,9 @@ private fun BeamPlayerScreen(
 ) {
     val player = viewModel.player
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val localSyncUiState by localSyncSessionManager.uiState.collectAsStateWithLifecycle()
+    val localSyncActive = localSyncUiState.active
+    val isLocalSyncGuest = localSyncUiState.isGuest
     val theaterSnapshot by SplitAvTheaterBridge.snapshot.collectAsStateWithLifecycle()
     val transcodeState by viewModel.onDeviceTranscodeState.collectAsStateWithLifecycle()
     val syncPlayState by viewModel.syncPlayState.collectAsStateWithLifecycle()
@@ -1429,6 +1657,13 @@ private fun BeamPlayerScreen(
     val openSyncPlayOnStart = remember {
         (context as? BeamPlayerActivity)?.intent
             ?.getBooleanExtra(BeamPlayerActivity.EXTRA_OPEN_SYNC_PLAY, false) ?: false
+    }
+    val preferredWatchTogetherMode = remember {
+        dev.spatialfin.localsync.service.WatchTogetherPreferredMode.fromWire(
+            (context as? BeamPlayerActivity)?.intent?.getStringExtra(
+                dev.spatialfin.localsync.service.WatchTogetherRoutingPolicy.EXTRA_WATCH_TOGETHER_MODE,
+            ),
+        )
     }
     var activeDialog by remember {
         mutableStateOf<BeamPlayerDialog?>(
@@ -1694,10 +1929,10 @@ private fun BeamPlayerScreen(
         }
     }
 
-    // First-frame audio gate. Bypassed during Split A/V video-master mode so T_play keyframe-hold
-    // barriers own playWhenReady without competing with the local audio gate or 15s backstop.
-    DisposableEffect(player, firstFrameRendered, splitAvVideoRole) {
-        if (splitAvVideoRole) {
+    // First-frame audio gate. Bypassed during Split A/V video-master mode or Local Watch Together
+    // so synchronized start barriers own playWhenReady without competing with the local audio gate.
+    DisposableEffect(player, firstFrameRendered, splitAvVideoRole, localSyncActive) {
+        if (splitAvVideoRole || localSyncActive) {
             firstFrameRendered = true
             val splitStateListener = object : Player.Listener {
                 override fun onIsPlayingChanged(playing: Boolean) {
@@ -1771,9 +2006,9 @@ private fun BeamPlayerScreen(
         onDispose { player.removeListener(listener) }
     }
 
-    // Last-resort anti-hang backstop: disabled while Split A/V T_play barrier controls startup.
-    LaunchedEffect(player, splitAvVideoRole) {
-        if (splitAvVideoRole) return@LaunchedEffect
+    // Last-resort anti-hang backstop: disabled while Split A/V or Local Watch Together controls startup.
+    LaunchedEffect(player, splitAvVideoRole, localSyncActive) {
+        if (splitAvVideoRole || localSyncActive) return@LaunchedEffect
         delay(15_000L)
         if (!firstFrameRendered) {
             firstFrameRendered = true
@@ -1830,8 +2065,8 @@ private fun BeamPlayerScreen(
         onUpdateTouchpadBrightness(shouldDim)
     }
 
-    LaunchedEffect(isProjectingExternal, isPlaying) {
-        onUpdatePipAutoEnter(!isProjectingExternal && isPlaying)
+    LaunchedEffect(isProjectingExternal, isPlaying, localSyncActive) {
+        onUpdatePipAutoEnter(!isProjectingExternal && isPlaying && !localSyncActive)
     }
 
     DisposableEffect(player, glassesSessionBinder) {
@@ -2018,6 +2253,7 @@ private fun BeamPlayerScreen(
         isProjectingExternal,
         isPlaying,
         syncPlayState.activeGroup,
+        localSyncActive,
         splitAvVideoRole,
     ) {
         if (glassesWearState == dev.spatialfin.glasses.WearState.REMOVED &&
@@ -2025,7 +2261,7 @@ private fun BeamPlayerScreen(
                 wearAutoPauseEnabled = wearAutoPauseEnabled,
                 isProjectingExternal = isProjectingExternal,
                 isPlaying = isPlaying,
-                syncPlayActive = syncPlayState.activeGroup != null,
+                syncPlayActive = syncPlayState.activeGroup != null || localSyncActive,
                 splitAvActive = splitAvVideoRole,
             )
         ) {
@@ -2754,6 +2990,7 @@ private fun BeamPlayerScreen(
                     availableSources = availableSources,
                     sourcesLoading = sourcesLoading,
                     syncPlayState = syncPlayState,
+                    localSyncUiState = localSyncUiState,
                     voiceState = voiceState,
                     splitAvVideoRole = splitAvVideoRole,
                     theaterSnapshot = theaterSnapshot,
@@ -2845,6 +3082,58 @@ private fun BeamPlayerScreen(
                 )
             }
 
+            // Inline non-blocking Watch Together status / disconnect grace / barrier banner.
+            if (localSyncActive && !isPipMode &&
+                (localSyncUiState.statusBanner != null ||
+                    localSyncUiState.showDisconnectGracePrompt ||
+                    localSyncUiState.showBarrierTimeoutBanner)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xD91A2232),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                            ),
+                        )
+                        .padding(top = 72.dp, start = 16.dp, end = 16.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val bannerText = when {
+                            localSyncUiState.showDisconnectGracePrompt ->
+                                "${localSyncUiState.disconnectedPeerNames.joinToString(", ").ifBlank { "Partner" }} disconnected"
+                            localSyncUiState.showBarrierTimeoutBanner ->
+                                "Waiting on ${localSyncUiState.barrierMissingPeerNames.joinToString(", ").ifBlank { "partner" }}…"
+                            else -> localSyncUiState.statusBanner ?: ""
+                        }
+                        Text(
+                            text = bannerText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFFFFCC80),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (localSyncUiState.isHost && localSyncUiState.showDisconnectGracePrompt) {
+                            TextButton(onClick = { localSyncSessionManager.keepWaiting() }) {
+                                Text("Keep waiting", color = Color.White)
+                            }
+                            TextButton(onClick = { localSyncSessionManager.continueSolo() }) {
+                                Text("Continue solo", color = Color(0xFF4FC3F7))
+                            }
+                        } else if (localSyncUiState.isHost && localSyncUiState.showBarrierTimeoutBanner) {
+                            TextButton(onClick = { localSyncSessionManager.continueSolo() }) {
+                                Text("Continue solo", color = Color(0xFF4FC3F7))
+                            }
+                        }
+                    }
+                }
+            }
+
             // Fladder-style pause overlay — logo / title top-left, wall-clock + ETA top-right.
             // Hidden while the full controller overlay is on-screen so the top-right clock doesn't
             // collide with the top action row (Mic / SyncPlay / Quality). The controls auto-hide,
@@ -2855,6 +3144,7 @@ private fun BeamPlayerScreen(
                 subtitle = if (!uiState.currentSeriesName.isNullOrBlank()) uiState.currentItemTitle else null,
                 positionMs = currentPosition,
                 durationMs = duration,
+                statusBadge = localSyncUiState.attributionBadge(),
                 logoSlot = uiState.currentItemLogoUri?.let { uri ->
                     {
                         coil3.compose.AsyncImage(
@@ -2993,7 +3283,7 @@ private fun BeamPlayerScreen(
                     activeDialog = null
                 },
                 onDismiss = { activeDialog = null },
-                onSearchSubtitles = { activeDialog = BeamPlayerDialog.SearchSubtitles },
+                onSearchSubtitles = if (isLocalSyncGuest) null else ({ activeDialog = BeamPlayerDialog.SearchSubtitles }),
                 mediaStreams = uiState.currentMediaStreams,
             )
         BeamPlayerDialog.SearchSubtitles ->
@@ -3066,15 +3356,31 @@ private fun BeamPlayerScreen(
                 },
                 onDismiss = { activeDialog = null },
             )
-        BeamPlayerDialog.SyncPlay ->
-            BeamSyncPlayDialog(
-                state = syncPlayState,
-                onRefresh = { viewModel.refreshSyncPlayGroups() },
-                onCreateGroup = { viewModel.createSyncPlayGroup() },
-                onJoinGroup = { viewModel.joinSyncPlayGroup(it) },
-                onLeaveGroup = { viewModel.leaveSyncPlayGroup() },
+        BeamPlayerDialog.SyncPlay -> {
+            val currentItemForHost by viewModel.currentPlayerItemFlow.collectAsStateWithLifecycle()
+            val resolvedMediaUri = viewModel.currentMediaUri?.toString()
+                ?: currentItemForHost?.mediaSourceUri
+            LocalWatchTogetherPlayerDialog(
+                sessionManager = localSyncSessionManager,
+                systemModalGraceState = systemModalGraceState,
+                jellyfinSyncPlayState = syncPlayState,
+                canHostCurrentItem = !isLocalSyncGuest && currentItemForHost != null,
+                currentMediaUriString = resolvedMediaUri,
+                isCurrentItemJellyfin = currentItemForHost?.contentSource == PlayerContentSource.JELLYFIN,
+                canUseServerSyncPlay = viewModel.canUseServerSyncPlay(),
+                autoStartOnOpen = openSyncPlayOnStart,
+                preferredMode = preferredWatchTogetherMode,
+                statsForNerdsEnabled = statsForNerdsEnabled,
+                onToggleStatsForNerds = { statsForNerdsEnabled = !statsForNerdsEnabled },
+                onStartHost = onStartLocalSyncHost,
+                onJoinedAsGuest = { /* LocalSyncPlayerCoordinator loads item automatically */ },
+                onRefreshJellyfinGroups = { viewModel.refreshSyncPlayGroups() },
+                onCreateJellyfinGroup = { viewModel.createSyncPlayGroup() },
+                onJoinJellyfinGroup = { viewModel.joinSyncPlayGroup(it) },
+                onLeaveJellyfinGroup = { viewModel.leaveSyncPlayGroup() },
                 onDismiss = { activeDialog = null },
             )
+        }
         BeamPlayerDialog.Cast -> {
             // The picker + casting controller live in :fcast. The controller is the
             // process-singleton, so a cast started here keeps streaming after the
@@ -3349,6 +3655,7 @@ private fun BeamControllerOverlay(
     availableSources: List<SpatialFinSource>,
     sourcesLoading: Boolean,
     syncPlayState: PlayerViewModel.SyncPlayUiState,
+    localSyncUiState: dev.spatialfin.localsync.service.LocalSyncUiState,
     voiceState: BeamVoiceState,
     splitAvVideoRole: Boolean,
     theaterSnapshot: TheaterSessionSnapshot?,
@@ -3458,8 +3765,12 @@ private fun BeamControllerOverlay(
                     Text("Lock", color = Color.White)
                 }
             }
-            IconButton(onClick = { onOpenDialog(BeamPlayerDialog.Cast) }) {
-                Icon(painterResource(CoreR.drawable.ic_cast), "Cast to FCast receiver", tint = Color.White)
+            val isLocalSyncGuest = localSyncUiState.isGuest
+            val isLocalSyncActive = localSyncUiState.active
+            if (!isLocalSyncGuest) {
+                IconButton(onClick = { onOpenDialog(BeamPlayerDialog.Cast) }) {
+                    Icon(painterResource(CoreR.drawable.ic_cast), "Cast to FCast receiver", tint = Color.White)
+                }
             }
             IconButton(onClick = { onOpenDialog(BeamPlayerDialog.Audio) }) {
                 Icon(painterResource(CoreR.drawable.ic_speaker), "Audio", tint = Color.White)
@@ -3476,12 +3787,12 @@ private fun BeamControllerOverlay(
             }
             if (uiState.currentChapters.isNotEmpty()) {
                 TextButton(onClick = { onOpenDialog(BeamPlayerDialog.Chapters) }) {
-                    Text("Chapters", color = Color.White)
+                    Text("Chapters", color = Color.White, maxLines = 1, softWrap = false)
                 }
             }
-            if (sourcesLoading || availableSources.size > 1) {
+            if (!isLocalSyncGuest && (sourcesLoading || availableSources.size > 1)) {
                 TextButton(onClick = { onOpenDialog(BeamPlayerDialog.Source) }) {
-                    Text("Source", color = Color.White)
+                    Text("Source", color = Color.White, maxLines = 1, softWrap = false)
                 }
             }
             if (!uiState.currentItemId.isNullOrBlank() && !uiState.currentItemKind.isNullOrBlank()) {
@@ -3492,17 +3803,44 @@ private fun BeamControllerOverlay(
                         tint = if (voiceState == BeamVoiceState.LISTENING) Color(0xFF4FC3F7) else Color.White,
                     )
                 }
-                if (!splitAvVideoRole) {
-                    TextButton(onClick = { onOpenDialog(BeamPlayerDialog.SyncPlay) }) {
-                        Text(
-                            if (syncPlayState.activeGroup != null) "SyncPlay On" else "SyncPlay",
-                            color = Color.White,
+            }
+            if (!splitAvVideoRole) {
+                val watchTogetherActive = isLocalSyncActive || syncPlayState.activeGroup != null
+                IconButton(onClick = { onOpenDialog(BeamPlayerDialog.SyncPlay) }) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (watchTogetherActive) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .background(
+                                        color = Color(0xFF4FC3F7).copy(alpha = 0.22f),
+                                        shape = androidx.compose.foundation.shape.CircleShape,
+                                    ),
+                            )
+                        }
+                        Icon(
+                            painter = painterResource(CoreR.drawable.ic_watch_together),
+                            contentDescription = if (watchTogetherActive) "Watch Together active" else "Watch Together",
+                            tint = if (watchTogetherActive) Color(0xFF4FC3F7) else Color.White,
                         )
+                        if (watchTogetherActive) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(8.dp)
+                                    .background(
+                                        color = Color(0xFF4FC3F7),
+                                        shape = androidx.compose.foundation.shape.CircleShape,
+                                    ),
+                            )
+                        }
                     }
                 }
             }
-            TextButton(onClick = { onOpenDialog(BeamPlayerDialog.Quality) }) {
-                Text("Quality", color = Color.White)
+            if (!isLocalSyncGuest) {
+                TextButton(onClick = { onOpenDialog(BeamPlayerDialog.Quality) }) {
+                    Text("Quality", color = Color.White, maxLines = 1, softWrap = false)
+                }
             }
         }
 
@@ -3748,7 +4086,17 @@ private fun BeamControllerOverlay(
                     Text("Prev Chapter", color = Color.White)
                 }
             }
-            IconButton(onClick = { player.seekBack() }, modifier = Modifier.size(48.dp)) {
+            IconButton(
+                onClick = {
+                    if (localSyncUiState.active) {
+                        val backInc = viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekBackInc)
+                        viewModel.localSyncCoordinator?.onUserSeek((player.currentPosition - backInc).coerceAtLeast(0L))
+                    } else {
+                        player.seekBack()
+                    }
+                },
+                modifier = Modifier.size(48.dp),
+            ) {
                 Icon(painterResource(CoreR.drawable.ic_rewind), null, tint = Color.White, modifier = Modifier.size(30.dp))
             }
             IconButton(
@@ -3756,7 +4104,15 @@ private fun BeamControllerOverlay(
                     if (theaterSnapshot?.phase == dev.jdtech.jellyfin.player.core.splitav.TheaterSessionPhase.RECOVERING) {
                         return@IconButton
                     }
-                    if (isPlaying) player.pause() else player.play()
+                    if (localSyncUiState.active) {
+                        if (isPlaying) {
+                            viewModel.localSyncCoordinator?.onUserPause()
+                        } else {
+                            viewModel.localSyncCoordinator?.onUserPlay()
+                        }
+                    } else {
+                        if (isPlaying) player.pause() else player.play()
+                    }
                 },
                 modifier = Modifier.size(64.dp),
             ) {
@@ -3767,7 +4123,18 @@ private fun BeamControllerOverlay(
                     modifier = Modifier.size(44.dp),
                 )
             }
-            IconButton(onClick = { player.seekForward() }, modifier = Modifier.size(48.dp)) {
+            IconButton(
+                onClick = {
+                    if (localSyncUiState.active) {
+                        val fwdInc = viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekForwardInc)
+                        val maxDur = duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                        viewModel.localSyncCoordinator?.onUserSeek((player.currentPosition + fwdInc).coerceAtMost(maxDur))
+                    } else {
+                        player.seekForward()
+                    }
+                },
+                modifier = Modifier.size(48.dp),
+            ) {
                 Icon(painterResource(CoreR.drawable.ic_fast_forward), null, tint = Color.White, modifier = Modifier.size(30.dp))
             }
             if (uiState.currentChapters.isNotEmpty()) {
@@ -3815,8 +4182,13 @@ private fun BeamControllerOverlay(
                 currentPosition = currentPosition,
                 duration = duration,
                 resetAutoHide = onResetAutoHide,
+                onSeekTo = if (localSyncUiState.active) {
+                    { targetMs -> viewModel.localSyncCoordinator?.onUserSeek(targetMs) }
+                } else {
+                    null
+                },
             )
-            if (!uiState.currentItemId.isNullOrBlank() && !uiState.currentItemKind.isNullOrBlank()) {
+            if (!localSyncUiState.isGuest && !uiState.currentItemId.isNullOrBlank() && !uiState.currentItemKind.isNullOrBlank()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,

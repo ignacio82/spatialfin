@@ -53,6 +53,7 @@ fun ProgressSection(
     duration: Long,
     resetAutoHide: () -> Unit,
     isLocked: Boolean = false,
+    onSeekTo: ((Long) -> Unit)? = null,
 ) {
     val chapters = uiState.currentChapters
     val sliderState = rememberSliderState()
@@ -170,7 +171,12 @@ fun ProgressSection(
                     },
                     onValueChangeFinished = {
                         if (!isLocked) {
-                            player.seekTo((sliderState.value * duration).toLong())
+                            val targetMs = (sliderState.value * duration).toLong()
+                            if (onSeekTo != null) {
+                                onSeekTo(targetMs)
+                            } else {
+                                player.seekTo(targetMs)
+                            }
                             isDragging = false
                             resetAutoHide()
                         }

@@ -206,6 +206,14 @@ import dev.jdtech.jellyfin.setup.R as SetupR
 import dev.spatialfin.unified.audio.LocalAudioPlaybackDispatcher
 import java.util.UUID
 
+@dagger.hilt.EntryPoint
+@dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)
+internal interface TvLocalSyncEntryPoint {
+    fun localSyncSessionManager(): dev.spatialfin.localsync.service.LocalSyncSessionManager
+    fun jellyfinRepository(): dev.jdtech.jellyfin.repository.JellyfinRepository
+    fun localMediaRepository(): dev.jdtech.jellyfin.repository.LocalMediaRepository
+}
+
 internal enum class TvRoute {
     SourcePicker,
     ConnectServer,
@@ -580,6 +588,7 @@ fun TvNavigationRoot(
 
     var selectedLibrary by remember { mutableStateOf<SpatialFinCollection?>(null) }
     var focusedBackgroundUrl by remember { mutableStateOf<Any?>(null) }
+    var showWatchTogetherDialog by rememberSaveable { mutableStateOf(false) }
 
     // Make the MA session track local SendSpin playback → one unified player.
     dev.spatialfin.unified.music.MaLocalPlaybackBridge(maSession)
@@ -1050,6 +1059,7 @@ fun TvNavigationRoot(
                                 addShareViewModel.resetTransientState()
                                 pushEntry(TvNavEntry.AddShare)
                             },
+                            onJoinWatchTogether = { showWatchTogetherDialog = true },
                         )
                         is TvNavEntry.ConnectServer -> TvConnectServerScreen(
                             entryId = "tv-connect:${topEntry.visitId}",
@@ -1484,6 +1494,146 @@ fun TvNavigationRoot(
                     onSignInClick = onSignInFromOffline,
                     theaterRoomLabel = activeTheaterRoomLabel,
                     onTheaterAudioClick = activeFcastSession?.let { { showTheaterAudioDialog = true } },
+                    onWatchTogetherClick = { showWatchTogetherDialog = true },
+                )
+            }
+
+            if (showWatchTogetherDialog) {
+                val appContext = tvAppContext.applicationContext
+                val tvLocalSyncEntry = remember(appContext) {
+                    dagger.hilt.android.EntryPointAccessors.fromApplication(
+                        appContext,
+                        TvLocalSyncEntryPoint::class.java,
+                    )
+                }
+                var hubVideos by remember { mutableStateOf<List<dev.spatialfin.localsync.service.WatchTogetherVideoOption>>(emptyList()) }
+                var hubVideosLoading by remember { mutableStateOf(true) }
+                var hubSyncPlayGroups by remember { mutableStateOf<List<dev.jdtech.jellyfin.models.SyncPlayGroup>>(emptyList()) }
+                var hubGroupsLoading by remember { mutableStateOf(false) }
+                val tvScope = androidx.compose.runtime.rememberCoroutineScope()
+                val canQueryServer = isServerAuthenticated && !state.isOfflineMode
+                val refreshHubParties: () -> Unit = {
+                    if (canQueryServer) {
+                        hubGroupsLoading = true
+                        tvScope.launch {
+                            hubSyncPlayGroups = runCatching { tvLocalSyncEntry.jellyfinRepository().getSyncPlayGroups() }.getOrDefault(emptyList())
+                            hubGroupsLoading = false
+                        }
+                    } else {
+                        hubSyncPlayGroups = emptyList()
+                    }
+                }
+                LaunchedEffect(showWatchTogetherDialog, canQueryServer) {
+                    hubVideosLoading = true
+                    val options = mutableListOf<dev.spatialfin.localsync.service.WatchTogetherVideoOption>()
+                    val seen = mutableSetOf<String>()
+                    val jfRepo = tvLocalSyncEntry.jellyfinRepository()
+                    runCatching { jfRepo.getDownloads() }.getOrDefault(emptyList()).forEach { item ->
+                        val kind = when (item) {
+                            is SpatialFinMovie -> "Movie"
+                            is SpatialFinEpisode -> "Episode"
+                            else -> null
+                        } ?: return@forEach
+                        val key = "jf:${item.id}"
+                        if (seen.add(key)) {
+                            val sub = (item as? SpatialFinEpisode)?.let { ep ->
+                                listOfNotNull(ep.seriesName, "S${ep.parentIndexNumber}E${ep.indexNumber}").joinToString(" · ")
+                            }
+                            options += dev.spatialfin.localsync.service.WatchTogetherVideoOption(
+                                id = key,
+                                title = item.name,
+                                subtitle = sub,
+                                badge = "Downloaded",
+                                isOfflineReady = true,
+                                jellyfinItemId = item.id,
+                                jellyfinItemKind = kind,
+                            )
+                        }
+                    }
+                    runCatching { tvLocalSyncEntry.localMediaRepository().getVideos() }.getOrDefault(emptyList()).take(12).forEach { local ->
+                        val key = "local:${local.mediaStoreId}"
+                        if (seen.add(key)) {
+                            options += dev.spatialfin.localsync.service.WatchTogetherVideoOption(
+                                id = key,
+                                title = local.name,
+                                subtitle = local.folderName,
+                                badge = "Local",
+                                isOfflineReady = true,
+                                localMediaStoreId = local.mediaStoreId,
+                            )
+                        }
+                    }
+                    if (canQueryServer) {
+                        runCatching { jfRepo.getResumeItems() }.getOrDefault(emptyList()).take(12).forEach { item ->
+                            val kind = when (item) {
+                                is SpatialFinMovie -> "Movie"
+                                is SpatialFinEpisode -> "Episode"
+                                else -> null
+                            } ?: return@forEach
+                            val key = "jf:${item.id}"
+                            if (seen.add(key)) {
+                                val sub = (item as? SpatialFinEpisode)?.let { ep ->
+                                    listOfNotNull(ep.seriesName, "S${ep.parentIndexNumber}E${ep.indexNumber}").joinToString(" · ")
+                                }
+                                options += dev.spatialfin.localsync.service.WatchTogetherVideoOption(
+                                    id = key,
+                                    title = item.name,
+                                    subtitle = sub,
+                                    badge = "Continue Watching",
+                                    isOfflineReady = false,
+                                    jellyfinItemId = item.id,
+                                    jellyfinItemKind = kind,
+                                )
+                            }
+                        }
+                    }
+                    hubVideos = options
+                    hubVideosLoading = false
+                    refreshHubParties()
+                }
+                dev.jdtech.jellyfin.player.tv.TvWatchTogetherHubDialog(
+                    sessionManager = tvLocalSyncEntry.localSyncSessionManager(),
+                    videoOptions = hubVideos,
+                    videoOptionsLoading = hubVideosLoading,
+                    canUseServerSyncPlay = canQueryServer,
+                    jellyfinGroups = hubSyncPlayGroups,
+                    jellyfinGroupsLoading = hubGroupsLoading,
+                    onRefreshParties = refreshHubParties,
+                    onStartPartyForVideo = { option, mode ->
+                        showWatchTogetherDialog = false
+                        val intent = when {
+                            option.localMediaStoreId != null -> TvPlayerActivity.createIntentForLocalMedia(
+                                context = tvAppContext,
+                                mediaStoreId = option.localMediaStoreId!!,
+                                openSyncPlayDialogOnStart = true,
+                                watchTogetherMode = mode.wireValue,
+                            )
+                            option.jellyfinItemId != null && option.jellyfinItemKind != null -> TvPlayerActivity.createIntent(
+                                context = tvAppContext,
+                                itemId = option.jellyfinItemId!!,
+                                itemKind = option.jellyfinItemKind!!,
+                                openSyncPlayDialogOnStart = true,
+                                watchTogetherMode = mode.wireValue,
+                            )
+                            else -> null
+                        }
+                        if (intent != null) {
+                            tvAppContext.startActivity(intent)
+                        }
+                    },
+                    onJoinJellyfinGroup = if (canQueryServer) {
+                        { groupId ->
+                            showWatchTogetherDialog = false
+                            tvAppContext.startActivity(TvPlayerActivity.createIntentForSyncPlayGroup(tvAppContext, groupId))
+                        }
+                    } else {
+                        null
+                    },
+                    onJoinedGuest = {
+                        showWatchTogetherDialog = false
+                        tvAppContext.startActivity(TvPlayerActivity.createIntentForLocalSyncGuest(tvAppContext))
+                    },
+                    onDismiss = { showWatchTogetherDialog = false },
                 )
             }
 

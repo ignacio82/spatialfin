@@ -165,6 +165,7 @@ class TvPlayerActivity : AppCompatActivity() {
     @javax.inject.Inject lateinit var contentKeyManager: dev.jdtech.jellyfin.security.ContentKeyManager
     @javax.inject.Inject lateinit var usbObjectReader: dev.jdtech.jellyfin.usb.UsbObjectReader
     @javax.inject.Inject lateinit var appLockObserver: dev.spatialfin.unified.applock.AppLockObserver
+    @javax.inject.Inject lateinit var localSyncSessionManager: dev.spatialfin.localsync.service.LocalSyncSessionManager
     companion object {
         private const val EXTRA_ITEM_ID = "itemId"
         private const val EXTRA_ITEM_KIND = "itemKind"
@@ -189,6 +190,18 @@ class TvPlayerActivity : AppCompatActivity() {
         const val EXTRA_MEDIA_URI = "dev.spatialfin.extra.MEDIA_URI"
         const val EXTRA_MEDIA_TITLE = "dev.spatialfin.extra.MEDIA_TITLE"
         const val EXTRA_SPLIT_AV_VIDEO_ROLE = "splitAv.videoRole"
+        const val EXTRA_LOCAL_SYNC_GUEST = "dev.spatialfin.extra.LOCAL_SYNC_GUEST"
+        const val EXTRA_JOIN_SYNC_PLAY_GROUP_ID = "dev.spatialfin.extra.JOIN_SYNC_PLAY_GROUP_ID"
+
+        fun createIntentForLocalSyncGuest(context: Context): Intent =
+            Intent(context, TvPlayerActivity::class.java).apply {
+                putExtra(EXTRA_LOCAL_SYNC_GUEST, true)
+            }
+
+        fun createIntentForSyncPlayGroup(context: Context, groupId: UUID): Intent =
+            Intent(context, TvPlayerActivity::class.java).apply {
+                putExtra(EXTRA_JOIN_SYNC_PLAY_GROUP_ID, groupId.toString())
+            }
 
         fun createIntentForUri(
             context: Context,
@@ -212,6 +225,7 @@ class TvPlayerActivity : AppCompatActivity() {
             mediaSourceIndex: Int? = null,
             maxBitrate: Long? = null,
             openSyncPlayDialogOnStart: Boolean = false,
+            watchTogetherMode: String? = null,
             startPositionMs: Long? = null,
             trailer: Boolean = false,
             audioStreamIndex: Int? = null,
@@ -227,6 +241,9 @@ class TvPlayerActivity : AppCompatActivity() {
                 mediaSourceIndex?.let { putExtra(EXTRA_MEDIA_SOURCE_INDEX, it) }
                 maxBitrate?.let { putExtra(EXTRA_MAX_BITRATE, it) }
                 if (openSyncPlayDialogOnStart) putExtra(EXTRA_OPEN_SYNC_PLAY, true)
+                watchTogetherMode?.let {
+                    putExtra(dev.spatialfin.localsync.service.WatchTogetherRoutingPolicy.EXTRA_WATCH_TOGETHER_MODE, it)
+                }
                 startPositionMs?.let { putExtra(EXTRA_START_POSITION_MS, it) }
                 if (trailer) putExtra(EXTRA_TRAILER, true)
                 audioStreamIndex?.let { putExtra(EXTRA_AUDIO_STREAM_INDEX, it) }
@@ -240,10 +257,16 @@ class TvPlayerActivity : AppCompatActivity() {
             context: Context,
             mediaStoreId: Long,
             startFromBeginning: Boolean = false,
+            openSyncPlayDialogOnStart: Boolean = false,
+            watchTogetherMode: String? = null,
         ): Intent =
             Intent(context, TvPlayerActivity::class.java).apply {
                 putExtra(EXTRA_LOCAL_MEDIA_ID, mediaStoreId)
                 putExtra(EXTRA_START_FROM_BEGINNING, startFromBeginning)
+                if (openSyncPlayDialogOnStart) putExtra(EXTRA_OPEN_SYNC_PLAY, true)
+                watchTogetherMode?.let {
+                    putExtra(dev.spatialfin.localsync.service.WatchTogetherRoutingPolicy.EXTRA_WATCH_TOGETHER_MODE, it)
+                }
             }
 
         fun createIntentForNetworkMedia(
@@ -275,6 +298,7 @@ class TvPlayerActivity : AppCompatActivity() {
             item: SpatialFinItem,
             startFromBeginning: Boolean = false,
             openSyncPlayDialogOnStart: Boolean = false,
+            watchTogetherMode: String? = null,
             startPositionMs: Long? = null,
             trailer: Boolean = false,
             maxBitrate: Long? = null,
@@ -331,6 +355,8 @@ class TvPlayerActivity : AppCompatActivity() {
     private var localMkvFontExtractor: MatroskaAttachmentExtractor? = null
     private var fontObserversJob: Job? = null
     private var splitAvAdapter: PlayerSplitAvAdapter? = null
+    private var localSyncCoordinator: dev.jdtech.jellyfin.player.local.presentation.LocalSyncPlayerCoordinator? = null
+    private var localSyncNoisyReceiver: android.content.BroadcastReceiver? = null
     private var displayManager: DisplayManager? = null
     private var displayListener: DisplayManager.DisplayListener? = null
     private val _theaterVolumeHud = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
@@ -342,6 +368,10 @@ class TvPlayerActivity : AppCompatActivity() {
             return
         }
         setIntent(intent)
+        if (localSyncSessionManager.uiState.value.active || intent.getBooleanExtra(EXTRA_LOCAL_SYNC_GUEST, false)) {
+            // Preserve live Watch Together session in-place without Activity recreation.
+            return
+        }
         recreate()
     }
 
@@ -424,7 +454,12 @@ class TvPlayerActivity : AppCompatActivity() {
             holdAtStart,
         )
 
-        replacePlayerForTvSubtitles()
+        val isLocalSyncGuest = intent.getBooleanExtra(EXTRA_LOCAL_SYNC_GUEST, false) ||
+            localSyncSessionManager.uiState.value.isGuest
+        val joinSyncPlayGroupId = intent.getStringExtra(EXTRA_JOIN_SYNC_PLAY_GROUP_ID)
+            ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        replacePlayerForTvSubtitles(isLocalSyncGuest = isLocalSyncGuest)
+        startFontObservers()
 
         displayManager = getSystemService(DisplayManager::class.java)
         displayListener = object : DisplayManager.DisplayListener {
@@ -438,6 +473,13 @@ class TvPlayerActivity : AppCompatActivity() {
         }
 
         when {
+            isLocalSyncGuest -> {
+                Timber.i("TvPlayerActivity: launching in Local Watch Together Guest mode")
+            }
+            joinSyncPlayGroupId != null -> {
+                Timber.i("TvPlayerActivity: launching directly into Jellyfin SyncPlay group %s", joinSyncPlayGroupId)
+                viewModel.joinSyncPlayGroupDirect(joinSyncPlayGroupId)
+            }
             mediaUri != null -> {
                 viewModel.initializeUriPlayer(
                     uri = mediaUri,
@@ -508,6 +550,8 @@ class TvPlayerActivity : AppCompatActivity() {
                     viewModel = viewModel,
                     libassRenderer = libassRenderer,
                     isPipMode = isPipMode,
+                    localSyncSessionManager = localSyncSessionManager,
+                    onStartLocalSyncLanHost = { startLocalSyncLanHostForCurrentItem() },
                     theaterVolumeHudFlow = _theaterVolumeHud,
                     onBeginDisplayModeSwitch = { splitAvAdapter?.beginDisplayModeSwitch(2_500L) },
                     onFoldBackToLocal = {
@@ -537,15 +581,90 @@ class TvPlayerActivity : AppCompatActivity() {
     private fun updatePipParams() {
         val params = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
-            .setAutoEnterEnabled(true)
+            .setAutoEnterEnabled(!localSyncSessionManager.uiState.value.active)
             .build()
         setPictureInPictureParams(params)
+    }
+
+    private fun startLocalSyncLanHostForCurrentItem() {
+        val item = viewModel.currentPlayerItemFlow.value ?: return
+        val uriString = viewModel.currentMediaUri?.toString() ?: item.mediaSourceUri
+        if (uriString.isBlank()) return
+        val mediaUri = Uri.parse(uriString)
+        val ext = uriString.substringBefore('?').substringAfterLast('.', "mkv").lowercase()
+        val mime = item.mimeType ?: "video/x-matroska"
+        val streamLabels = item.mediaStreams.map { stream ->
+            dev.spatialfin.localsync.protocol.HostedStreamLabel(
+                index = stream.index ?: 0,
+                type = stream.type.name,
+                language = stream.language,
+                title = stream.title,
+                displayTitle = stream.displayTitle,
+                codec = stream.codec,
+            )
+        }
+        val externalSubs = item.externalSubtitles.map { sub ->
+            val subExt = sub.uri.toString().substringBefore('?').substringAfterLast('.', "srt").lowercase()
+            dev.spatialfin.localsync.hosting.HostedExternalSubtitleInput(
+                uri = sub.uri,
+                mimeType = sub.mimeType,
+                fileExtension = subExt,
+                language = sub.language,
+                title = sub.title,
+            )
+        }
+        val chapters = item.chapters.map { ch ->
+            dev.spatialfin.localsync.protocol.HostedChapterRef(
+                name = ch.name.orEmpty(),
+                startPositionMs = ch.startPosition,
+            )
+        }
+        lifecycleScope.launch {
+            localSyncSessionManager.startHostSession(
+                underlay = dev.spatialfin.localsync.protocol.LocalSyncUnderlay.LAN,
+                formFactor = dev.spatialfin.localsync.protocol.LocalSyncFormFactor.TV,
+                mediaUri = mediaUri,
+                title = item.name,
+                durationMs = viewModel.player.duration.takeIf { it > 0L } ?: item.runtimeMs,
+                mimeType = mime,
+                fileExtension = ext,
+                encryptedAtRest = uriString.contains(".enc", ignoreCase = true),
+                seriesName = item.seriesName,
+                seasonNumber = item.parentIndexNumber,
+                episodeNumber = item.indexNumber,
+                mediaStreams = streamLabels,
+                externalSubtitles = externalSubs,
+                chapters = chapters,
+                startPositionMs = viewModel.player.currentPosition.coerceAtLeast(0L),
+            )
+        }
     }
 
     override fun onStart() {
         super.onStart()
         mediaSession?.release()
-        mediaSession = MediaSession.Builder(this, viewModel.player).build()
+        val sessionPlayer = localSyncCoordinator?.wrapMediaSessionPlayer(viewModel.player) ?: viewModel.player
+        mediaSession = MediaSession.Builder(this, sessionPlayer).build()
+        if (localSyncNoisyReceiver == null) {
+            val receiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    if (intent?.action == android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY &&
+                        localSyncSessionManager.uiState.value.active
+                    ) {
+                        localSyncCoordinator?.onInterruption(
+                            dev.spatialfin.localsync.protocol.PauseReason.BT_NOISY,
+                        )
+                    }
+                }
+            }
+            localSyncNoisyReceiver = receiver
+            androidx.core.content.ContextCompat.registerReceiver(
+                this,
+                receiver,
+                android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
     }
 
     override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
@@ -610,6 +729,7 @@ class TvPlayerActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (splitAvAdapter?.isHoldActive == true) return
+        if (localSyncSessionManager.uiState.value.active) return
         // If the first frame hasn't rendered, we may be held back by the audio gate.
         // We restore playWhenReady from the ViewModel; if the gate is active, the
         // DisposableEffect inside TvPlayerScreen will re-intercept this and
@@ -630,7 +750,16 @@ class TvPlayerActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        localSyncNoisyReceiver?.let { receiver ->
+            runCatching { unregisterReceiver(receiver) }
+        }
+        localSyncNoisyReceiver = null
         if (isInPictureInPictureMode) return
+        if (!isChangingConfigurations && localSyncSessionManager.uiState.value.active) {
+            localSyncCoordinator?.onInterruption(
+                dev.spatialfin.localsync.protocol.PauseReason.BACKGROUNDED,
+            )
+        }
         viewModel.playWhenReady = viewModel.player.playWhenReady
         viewModel.player.playWhenReady = false
         mediaSession?.release()
@@ -640,6 +769,16 @@ class TvPlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        localSyncNoisyReceiver?.let { receiver ->
+            runCatching { unregisterReceiver(receiver) }
+        }
+        localSyncNoisyReceiver = null
+        localSyncCoordinator?.stop()
+        viewModel.attachLocalSyncCoordinator(null)
+        localSyncCoordinator = null
+        if (isFinishing && localSyncSessionManager.uiState.value.active) {
+            localSyncSessionManager.stopSession(null)
+        }
         fontObserversJob?.cancel()
         fontObserversJob = null
         fontCoordinator?.clearSensitiveMemory()
@@ -657,7 +796,7 @@ class TvPlayerActivity : AppCompatActivity() {
     }
 
     @OptIn(UnstableApi::class)
-    private fun replacePlayerForTvSubtitles() {
+    private fun replacePlayerForTvSubtitles(isLocalSyncGuest: Boolean = false) {
         val libassUsagePref = viewModel.appPreferences.getValue(viewModel.appPreferences.libassSubtitleUsage)
         // xrSubtitleSize defaults to 72 because XR renders subtitles onto a
         // virtual panel where that size reads well. On a real 1080p TV that's
@@ -785,15 +924,25 @@ class TvPlayerActivity : AppCompatActivity() {
                 .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_AUTO)
                 .build()
 
-        val player =
+        val playerBuilder =
             ExoPlayer.Builder(this, renderersFactory)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setTrackSelector(trackSelector)
                 .setAudioAttributes(audioAttributes, false)
+                .setHandleAudioBecomingNoisy(true)
                 .setSeekBackIncrementMs(viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekBackInc))
                 .setSeekForwardIncrementMs(viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekForwardInc))
                 .setPauseAtEndOfMediaItems(true)
-                .build()
+        if (isLocalSyncGuest) {
+            playerBuilder.setLoadControl(
+                androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(30_000, 60_000, 2_500, 5_000)
+                    .setTargetBufferBytes(64 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .build(),
+            )
+        }
+        val player = playerBuilder.build()
         splitAvAdapter?.let { prev ->
             SplitAvVideoBridge.unbind(prev)
             prev.release()
@@ -801,6 +950,21 @@ class TvPlayerActivity : AppCompatActivity() {
         splitAvAdapter = null
 
         viewModel.replacePlayer(player)
+
+        localSyncCoordinator?.stop()
+        val syncCoord = dev.jdtech.jellyfin.player.local.presentation.LocalSyncPlayerCoordinator(
+            scope = lifecycleScope,
+            bridge = localSyncSessionManager,
+            playerProvider = { viewModel.player },
+            isPassthroughAudioProvider = { !viewModel.syncController.isCurrentFormatPcm.value },
+            guestOkHttpClientProvider = { localSyncSessionManager.getGuestOkHttpClient() },
+            onGuestLoadItem = { guestItem, factory, startPos ->
+                viewModel.initializeLocalSyncGuest(guestItem, factory, startPos)
+            },
+        )
+        localSyncCoordinator = syncCoord
+        viewModel.attachLocalSyncCoordinator(syncCoord)
+        syncCoord.start()
 
         if (intent.getBooleanExtra(EXTRA_SPLIT_AV_VIDEO_ROLE, false)) {
             val adapter = PlayerSplitAvAdapter(
@@ -850,6 +1014,21 @@ class TvPlayerActivity : AppCompatActivity() {
                             serverId = serverId,
                             fetchAttachment = viewModel.repository::getMediaAttachment,
                             localExtractor = extractor?.let { ext -> { uri -> ext.extractFonts(uri) } },
+                            localSyncFontBundleFetcher = { bundleUrl ->
+                                val client = localSyncSessionManager.getGuestOkHttpClient()
+                                if (client != null) {
+                                    val req = okhttp3.Request.Builder().url(bundleUrl).get().build()
+                                    client.newCall(req).execute().use { resp ->
+                                        if (resp.isSuccessful) {
+                                            dev.spatialfin.localsync.hosting.LocalSyncAssetRegistry.decodeFontBundle(resp.body.bytes())
+                                        } else {
+                                            emptyList()
+                                        }
+                                    }
+                                } else {
+                                    emptyList()
+                                }
+                            },
                         ),
                     )
                 }
@@ -879,6 +1058,8 @@ private fun TvPlayerScreen(
     viewModel: PlayerViewModel,
     libassRenderer: LibassRenderer?,
     isPipMode: Boolean,
+    localSyncSessionManager: dev.spatialfin.localsync.service.LocalSyncSessionManager,
+    onStartLocalSyncLanHost: () -> Unit,
     theaterVolumeHudFlow: kotlinx.coroutines.flow.MutableStateFlow<String?>,
     onBeginDisplayModeSwitch: () -> Unit,
     onFoldBackToLocal: () -> Unit,
@@ -912,6 +1093,13 @@ private fun TvPlayerScreen(
     val openSyncPlayOnStart = remember {
         (context as? TvPlayerActivity)?.intent
             ?.getBooleanExtra(TvPlayerActivity.EXTRA_OPEN_SYNC_PLAY, false) ?: false
+    }
+    val preferredWatchTogetherMode = remember {
+        dev.spatialfin.localsync.service.WatchTogetherPreferredMode.fromWire(
+            (context as? TvPlayerActivity)?.intent?.getStringExtra(
+                dev.spatialfin.localsync.service.WatchTogetherRoutingPolicy.EXTRA_WATCH_TOGETHER_MODE,
+            ),
+        )
     }
     var activeDialog by remember {
         mutableStateOf<TvPlayerDialog?>(
@@ -1046,8 +1234,10 @@ private fun TvPlayerScreen(
     // first video frame is rendered (ExoPlayer still decodes/presents that frame
     // while paused), then resume so audio and video start together. The gate is
     // one-shot — normal pause/resume after startup is untouched.
+    val localSyncUiState by localSyncSessionManager.uiState.collectAsStateWithLifecycle()
+    val localSyncActive = localSyncUiState.active
     val gateWantsPlay = remember { mutableStateOf(false) }
-    val splitAvControlsPlayback = viewModel.splitAvAudioDisabled || theaterSnapshot?.active == true
+    val splitAvControlsPlayback = viewModel.splitAvAudioDisabled || theaterSnapshot?.active == true || localSyncActive
     DisposableEffect(player, firstFrameRendered, splitAvControlsPlayback) {
         if (splitAvControlsPlayback) {
             val splitStateListener =
@@ -1767,6 +1957,7 @@ private fun TvPlayerScreen(
                 availableSources = availableSources,
                 sourcesLoading = sourcesLoading,
                 theaterSnapshot = theaterSnapshot,
+                localSyncUiState = localSyncUiState,
                 onFoldBackToLocal = onFoldBackToLocal,
                 onBackClick = onBackClick,
                 playPauseFocusRequester = playPauseFocusRequester,
@@ -1790,6 +1981,7 @@ private fun TvPlayerScreen(
             subtitle = if (!uiState.currentSeriesName.isNullOrBlank()) uiState.currentItemTitle else null,
             positionMs = currentPosition,
             durationMs = duration,
+            statusBadge = localSyncUiState.attributionBadge(),
             titleFontSize = androidx.compose.ui.unit.TextUnit(42f, androidx.compose.ui.unit.TextUnitType.Sp),
             subtitleFontSize = androidx.compose.ui.unit.TextUnit(20f, androidx.compose.ui.unit.TextUnitType.Sp),
             clockFontSize = androidx.compose.ui.unit.TextUnit(28f, androidx.compose.ui.unit.TextUnitType.Sp),
@@ -1997,15 +2189,29 @@ private fun TvPlayerScreen(
                 },
                 onDismiss = { activeDialog = null },
             )
-        TvPlayerDialog.SyncPlay ->
-            TvSyncPlayDialog(
-                state = syncPlayState,
-                onRefresh = { viewModel.refreshSyncPlayGroups() },
-                onCreateGroup = { viewModel.createSyncPlayGroup() },
-                onJoinGroup = { viewModel.joinSyncPlayGroup(it) },
-                onLeaveGroup = { viewModel.leaveSyncPlayGroup() },
+        TvPlayerDialog.SyncPlay -> {
+            val currentItemForHost by viewModel.currentPlayerItemFlow.collectAsStateWithLifecycle()
+            val resolvedMediaUri = viewModel.currentMediaUri?.toString()
+                ?: currentItemForHost?.mediaSourceUri
+            TvWatchTogetherDialog(
+                sessionManager = localSyncSessionManager,
+                jellyfinSyncPlayState = syncPlayState,
+                canHostCurrentItem = !localSyncUiState.isGuest && currentItemForHost != null,
+                currentMediaUriString = resolvedMediaUri,
+                isCurrentItemJellyfin = currentItemForHost?.contentSource == dev.jdtech.jellyfin.player.core.domain.models.PlayerContentSource.JELLYFIN,
+                canUseServerSyncPlay = viewModel.canUseServerSyncPlay(),
+                autoStartOnOpen = openSyncPlayOnStart,
+                preferredMode = preferredWatchTogetherMode,
+                statsForNerdsEnabled = statsForNerdsEnabled,
+                onToggleStatsForNerds = { statsForNerdsEnabled = !statsForNerdsEnabled },
+                onStartLanHost = onStartLocalSyncLanHost,
+                onRefreshJellyfinGroups = { viewModel.refreshSyncPlayGroups() },
+                onCreateJellyfinGroup = { viewModel.createSyncPlayGroup() },
+                onJoinJellyfinGroup = { viewModel.joinSyncPlayGroup(it) },
+                onLeaveJellyfinGroup = { viewModel.leaveSyncPlayGroup() },
                 onDismiss = { activeDialog = null },
             )
+        }
         TvPlayerDialog.Sync -> {
             val tvAutoSyncEligibility = tvAutoSyncController.checkEligibility(theaterSnapshot)
             TvSyncDialog(
@@ -2302,6 +2508,7 @@ private fun TvControllerOverlay(
     availableSources: List<SpatialFinSource>,
     sourcesLoading: Boolean,
     theaterSnapshot: TheaterSessionSnapshot?,
+    localSyncUiState: dev.spatialfin.localsync.service.LocalSyncUiState,
     onFoldBackToLocal: () -> Unit,
     onBackClick: () -> Unit,
     playPauseFocusRequester: FocusRequester,
@@ -2562,6 +2769,11 @@ private fun TvControllerOverlay(
                 currentPosition = currentPosition,
                 duration = duration,
                 resetAutoHide = onInteraction,
+                onSeekTo = if (localSyncUiState.active) {
+                    { targetMs -> viewModel.localSyncCoordinator?.onUserSeek(targetMs) }
+                } else {
+                    null
+                },
             )
 
             Row(
@@ -2589,7 +2801,12 @@ private fun TvControllerOverlay(
                         contentDescription = "Rewind",
                         onClick = {
                             onInteraction()
-                            player.seekBack()
+                            if (localSyncUiState.active) {
+                                val backInc = viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekBackInc)
+                                viewModel.localSyncCoordinator?.onUserSeek((player.currentPosition - backInc).coerceAtLeast(0L))
+                            } else {
+                                player.seekBack()
+                            }
                         },
                     )
                     TvTransportIconButton(
@@ -2599,7 +2816,15 @@ private fun TvControllerOverlay(
                         large = true,
                         onClick = {
                             onInteraction()
-                            if (isPlaying) player.pause() else player.play()
+                            if (localSyncUiState.active) {
+                                if (isPlaying) {
+                                    viewModel.localSyncCoordinator?.onUserPause()
+                                } else {
+                                    viewModel.localSyncCoordinator?.onUserPlay()
+                                }
+                            } else {
+                                if (isPlaying) player.pause() else player.play()
+                            }
                         },
                     )
                     TvTransportIconButton(
@@ -2607,7 +2832,13 @@ private fun TvControllerOverlay(
                         contentDescription = "Forward",
                         onClick = {
                             onInteraction()
-                            player.seekForward()
+                            if (localSyncUiState.active) {
+                                val fwdInc = viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekForwardInc)
+                                val maxDur = duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                                viewModel.localSyncCoordinator?.onUserSeek((player.currentPosition + fwdInc).coerceAtMost(maxDur))
+                            } else {
+                                player.seekForward()
+                            }
                         },
                     )
                     if (uiState.currentChapters.isNotEmpty()) {
@@ -2668,7 +2899,15 @@ private fun TvControllerOverlay(
                             },
                         )
                     }
-                    if (!uiState.currentItemId.isNullOrBlank() && !uiState.currentItemKind.isNullOrBlank()) {
+                    TvTransportIconButton(
+                        iconRes = CoreR.drawable.ic_watch_together,
+                        contentDescription = "Watch Together",
+                        onClick = {
+                            onInteraction()
+                            onOpenDialog(TvPlayerDialog.SyncPlay)
+                        },
+                    )
+                    if (!localSyncUiState.isGuest && !uiState.currentItemId.isNullOrBlank() && !uiState.currentItemKind.isNullOrBlank()) {
                         TvTransportIconButton(
                             iconRes = CoreR.drawable.ic_gauge,
                             contentDescription = "Quality",
@@ -2678,7 +2917,7 @@ private fun TvControllerOverlay(
                             },
                         )
                     }
-                    if (sourcesLoading || availableSources.size > 1) {
+                    if (!localSyncUiState.isGuest && (sourcesLoading || availableSources.size > 1)) {
                         TvTransportIconButton(
                             iconRes = CoreR.drawable.ic_film,
                             contentDescription = "Media source",
@@ -2688,14 +2927,16 @@ private fun TvControllerOverlay(
                             },
                         )
                     }
-                    TvTransportIconButton(
-                        iconRes = CoreR.drawable.ic_sparkles,
-                        contentDescription = "Auto quality",
-                        onClick = {
-                            onInteraction()
-                            onSelectQuality(0L)
-                        },
-                    )
+                    if (!localSyncUiState.isGuest) {
+                        TvTransportIconButton(
+                            iconRes = CoreR.drawable.ic_sparkles,
+                            contentDescription = "Auto quality",
+                            onClick = {
+                                onInteraction()
+                                onSelectQuality(0L)
+                            },
+                        )
+                    }
                 }
             }
         }

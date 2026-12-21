@@ -110,6 +110,33 @@ class QrCodeDecoderTest {
     }
 
     @Test
+    fun `decode dense watch together QR centered inside dark 1920x1080 frame`() {
+        val payload =
+            """{"v":1,"min":1,"mode":"LAN","sid":"abcDEF1234567890","ip":"192.168.1.171","port":42123,"spki":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","sec":"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"}"""
+        val qrSize = 420
+        val qrYuv = encodeToYuv(payload, qrSize, qrSize)
+        val frameW = 1920
+        val frameH = 1080
+        // Simulate a dark room (luma=18) with a bright phone screen QR centered in the frame.
+        val frame = ByteArray(frameW * frameH) { 18.toByte() }
+        val offsetX = (frameW - qrSize) / 2
+        val offsetY = (frameH - qrSize) / 2
+        for (y in 0 until qrSize) {
+            System.arraycopy(qrYuv, y * qrSize, frame, (offsetY + y) * frameW + offsetX, qrSize)
+        }
+
+        val result = QrCodeDecoder.decodeYuv(
+            yData = frame,
+            width = frameW,
+            height = frameH,
+            rowStride = frameW,
+            rotationDegrees = 90,
+        )
+
+        assertEquals(payload, result)
+    }
+
+    @Test
     fun `empty data returns null without throwing exception`() {
         val result = QrCodeDecoder.decodeYuv(
             yData = ByteArray(0),

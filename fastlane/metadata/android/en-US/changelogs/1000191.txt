@@ -1,0 +1,3 @@
+SpatialFin for Android TV 3.0.0:
+- Local Watch Together (Offline & LAN SyncPlay): host or join synced watch parties across Phone, XR, and Android TV with zero internet required.
+- Unified Watch Together hub with clear Host from This Device vs. Jellyfin SyncPlay selection, Same Wi-Fi pairing codes, and independent audio/subtitle tracks.

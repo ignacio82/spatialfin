@@ -3,6 +3,7 @@ package dev.jdtech.jellyfin.core.util
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
+import com.google.zxing.LuminanceSource
 import com.google.zxing.NotFoundException
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.GlobalHistogramBinarizer
@@ -13,10 +14,13 @@ import timber.log.Timber
 /**
  * Pure Kotlin/Java QR code decoder backed by ZXing.
  *
- * Provides an offline, zero-external-dependency fallback and parallel scanning engine
- * for CameraX frames. Decodes grayscale YUV frames directly without requiring Google
- * Play Services or ML Kit Dynamite modules, preventing crashes and scanner
- * unavailability across devices.
+ * Provides an offline, zero-external-dependency scanning engine for CameraX frames without
+ * requiring Google Play Services or ML Kit Dynamite modules.
+ *
+ * QR codes are rotation-invariant in ZXing, so the decoder scans the compacted Y-plane directly
+ * across full-frame and center-cropped regions (which dramatically improves detection when
+ * scanning a bright phone screen inside a dim room) before falling back to explicit sensor
+ * rotation if needed.
  */
 object QrCodeDecoder {
     private val qrReader = QRCodeReader()
@@ -47,57 +51,105 @@ object QrCodeDecoder {
     ): String? {
         if (yData.isEmpty() || width <= 0 || height <= 0) return null
 
+        val compact = if (rowStride == width && yData.size >= width * height) {
+            yData
+        } else {
+            compactYuv(yData, width, height, rowStride)
+        }
+
+        // Fast path: QR finder patterns are rotation-invariant. Try center crops first (matches
+        // viewfinder aim and avoids dark-room binarizer washout), then full frame.
+        decodeMultiCrop(compact, width, height)?.let { return it }
+
+        // Only run CPU byte rotation fallback on small frames (e.g. unit tests / low-res sensors);
+        // on 1080p live camera frames, rotating 2MB on CPU drops too many live frames while QR
+        // finder detection is already rotation-invariant.
+        if (width * height > 360 * 360) return null
         val (rotatedData, finalWidth, finalHeight) =
             when (rotationDegrees) {
                 90 -> Triple(rotateYuv90(yData, width, height, rowStride), height, width)
                 180 -> Triple(rotateYuv180(yData, width, height, rowStride), width, height)
                 270 -> Triple(rotateYuv270(yData, width, height, rowStride), height, width)
-                else -> {
-                    if (rowStride == width) {
-                        Triple(yData, width, height)
-                    } else {
-                        Triple(compactYuv(yData, width, height, rowStride), width, height)
-                    }
-                }
+                else -> return null
             }
+        return decodeMultiCrop(rotatedData, finalWidth, finalHeight)
+    }
 
-        val source =
-            try {
-                PlanarYUVLuminanceSource(
-                    rotatedData,
-                    finalWidth,
-                    finalHeight,
-                    0,
-                    0,
-                    finalWidth,
-                    finalHeight,
-                    false,
-                )
-            } catch (e: Exception) {
-                Timber.w(e, "QR: Failed to construct PlanarYUVLuminanceSource")
-                return null
-            }
+    private fun decodeMultiCrop(
+        compactData: ByteArray,
+        width: Int,
+        height: Int,
+    ): String? {
+        // 1. Center 65% crop first (fastest & highest hit rate for aimed phone-screen QRs)
+        if (width >= 240 && height >= 240) {
+            val cropW = (width * 0.65f).toInt().coerceAtLeast(160)
+            val cropH = (height * 0.65f).toInt().coerceAtLeast(160)
+            val left = (width - cropW) / 2
+            val top = (height - cropH) / 2
+            tryDecodeRegion(compactData, width, height, left, top, cropW, cropH)?.let { return it }
+        }
 
-        // Try primary HybridBinarizer (standard for high quality / modern frames)
-        val hybridBitmap = BinaryBitmap(HybridBinarizer(source))
+        // 2. Full frame
+        tryDecodeRegion(compactData, width, height, 0, 0, width, height)?.let { return it }
+
+        // 3. Tighter center 45% crop (helps when QR is smaller in a 1080p frame)
+        if (width >= 480 && height >= 480) {
+            val cropW = (width * 0.45f).toInt().coerceAtLeast(180)
+            val cropH = (height * 0.45f).toInt().coerceAtLeast(180)
+            val left = (width - cropW) / 2
+            val top = (height - cropH) / 2
+            tryDecodeRegion(compactData, width, height, left, top, cropW, cropH)?.let { return it }
+        }
+
+        return null
+    }
+
+    private fun tryDecodeRegion(
+        data: ByteArray,
+        dataWidth: Int,
+        dataHeight: Int,
+        left: Int,
+        top: Int,
+        cropWidth: Int,
+        cropHeight: Int,
+    ): String? {
+        val source = try {
+            PlanarYUVLuminanceSource(
+                data,
+                dataWidth,
+                dataHeight,
+                left,
+                top,
+                cropWidth,
+                cropHeight,
+                false,
+            )
+        } catch (e: Exception) {
+            Timber.w(e, "QR: Failed to construct PlanarYUVLuminanceSource")
+            return null
+        }
+
+        decodeSource(source)?.let { return it }
+        return null
+    }
+
+    private fun decodeSource(source: LuminanceSource): String? {
+        // Primary: HybridBinarizer (best for sharp, modern high-res frames)
         try {
-            val result = qrReader.decode(hybridBitmap, hints)
-            return result.text
+            return qrReader.decode(BinaryBitmap(HybridBinarizer(source)), hints).text
         } catch (_: NotFoundException) {
-            // Expected when no QR is present in frame
+            // Expected when no QR is present in region
         } catch (e: Exception) {
             Timber.v(e, "QR: HybridBinarizer decode failed")
         } finally {
             qrReader.reset()
         }
 
-        // Fallback: GlobalHistogramBinarizer (better for low contrast or uneven lighting)
-        val globalBitmap = BinaryBitmap(GlobalHistogramBinarizer(source))
+        // Fallback: GlobalHistogramBinarizer (better for low contrast or backlit phone screens)
         try {
-            val result = qrReader.decode(globalBitmap, hints)
-            return result.text
+            return qrReader.decode(BinaryBitmap(GlobalHistogramBinarizer(source)), hints).text
         } catch (_: NotFoundException) {
-            // Expected when no QR is present in frame
+            // Expected when no QR is present in region
         } catch (e: Exception) {
             Timber.v(e, "QR: GlobalHistogramBinarizer decode failed")
         } finally {

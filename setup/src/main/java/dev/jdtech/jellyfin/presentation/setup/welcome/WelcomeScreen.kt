@@ -37,6 +37,7 @@ fun WelcomeScreen(
     onConnectToServer: () -> Unit,
     onSetUpFromDevice: () -> Unit,
     onActivateStandalone: () -> Unit,
+    onJoinWatchTogether: (() -> Unit)? = null,
 ) {
     val scrollState = rememberScrollState()
 
@@ -84,6 +85,15 @@ fun WelcomeScreen(
                 primary = false,
                 onClick = onActivateStandalone,
             )
+
+            if (onJoinWatchTogether != null) {
+                SourceChoiceCard(
+                    title = "Join Watch Together",
+                    body = "Join a nearby SpatialFin Host on Same Wi-Fi without setting up a Jellyfin server.",
+                    primary = false,
+                    onClick = onJoinWatchTogether,
+                )
+            }
         }
     }
 }

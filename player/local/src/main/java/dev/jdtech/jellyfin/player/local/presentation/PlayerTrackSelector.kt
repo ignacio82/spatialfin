@@ -473,7 +473,9 @@ internal class PlayerTrackSelector(
         trackSignature: String?,
         enabled: Boolean,
     ) {
-        val seriesId = host.currentPlayerItem()?.seriesId?.toString() ?: return
+        val currentItem = host.currentPlayerItem() ?: return
+        if (!currentItem.contentSource.persistsLanguageOverrides) return
+        val seriesId = currentItem.seriesId?.toString() ?: return
         val existingOverride =
             xrProcessPreferenceBridge.getSeriesLanguageOverride(seriesId)
                 ?: appPreferences.getSeriesLanguageOverride(seriesId)

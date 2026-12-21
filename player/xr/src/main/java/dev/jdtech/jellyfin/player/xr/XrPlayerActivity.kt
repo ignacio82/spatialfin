@@ -128,6 +128,9 @@ class XrPlayerActivity : AppCompatActivity() {
     private var splitAvVideoMaster: Boolean = false
     private var splitAvHoldAtStart: Boolean = false
     private var splitAvUnregisterReason: Int = SplitAvBridgeIpcMessage.UNREGISTER_REASON_USER_EXIT
+    private var localSyncIpcClient: dev.spatialfin.localsync.ipc.LocalSyncBridgeIpcClient? = null
+    private var localSyncCoordinator: dev.jdtech.jellyfin.player.local.presentation.LocalSyncPlayerCoordinator? = null
+    private var localSyncNoisyReceiver: android.content.BroadcastReceiver? = null
     private var splitAvPlayer: ExoPlayer? = null
     /**
      * Bound when this Activity is launched as the video master in a split-A/V session
@@ -208,7 +211,8 @@ class XrPlayerActivity : AppCompatActivity() {
                         }
 
                         if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && mediaSession == null) {
-                            mediaSession = MediaSession.Builder(this@XrPlayerActivity, viewModel.player)
+                            val sessionPlayer = localSyncCoordinator?.wrapMediaSessionPlayer(viewModel.player) ?: viewModel.player
+                            mediaSession = MediaSession.Builder(this@XrPlayerActivity, sessionPlayer)
                                 .setId(mediaSessionId)
                                 .build()
                         }
@@ -261,6 +265,18 @@ class XrPlayerActivity : AppCompatActivity() {
          * stream URL from the same item id.
          */
         const val EXTRA_SPLIT_AV_VIDEO_ROLE: String = "splitAv.videoRole"
+        const val EXTRA_LOCAL_SYNC_GUEST: String = "dev.spatialfin.extra.LOCAL_SYNC_GUEST"
+        const val EXTRA_JOIN_SYNC_PLAY_GROUP_ID: String = "dev.spatialfin.extra.JOIN_SYNC_PLAY_GROUP_ID"
+
+        fun createIntentForLocalSyncGuest(context: android.content.Context): android.content.Intent =
+            android.content.Intent(context, XrPlayerActivity::class.java).apply {
+                putExtra(EXTRA_LOCAL_SYNC_GUEST, true)
+            }
+
+        fun createIntentForSyncPlayGroup(context: android.content.Context, groupId: UUID): android.content.Intent =
+            android.content.Intent(context, XrPlayerActivity::class.java).apply {
+                putExtra(EXTRA_JOIN_SYNC_PLAY_GROUP_ID, groupId.toString())
+            }
 
         fun createIntent(
             context: android.content.Context,
@@ -275,6 +291,7 @@ class XrPlayerActivity : AppCompatActivity() {
             subtitlesDisabled: Boolean = false,
             maxBitrate: Long? = null,
             openSyncPlayDialogOnStart: Boolean = false,
+            watchTogetherMode: String? = null,
             splitAvVideoRole: Boolean = false,
             holdAtStart: Boolean = false,
         ): android.content.Intent {
@@ -285,6 +302,9 @@ class XrPlayerActivity : AppCompatActivity() {
                 putExtra("stereoMode", stereoMode)
                 putExtra("projection", projection)
                 putExtra("openSyncPlayDialogOnStart", openSyncPlayDialogOnStart)
+                watchTogetherMode?.let {
+                    putExtra(dev.spatialfin.localsync.service.WatchTogetherRoutingPolicy.EXTRA_WATCH_TOGETHER_MODE, it)
+                }
                 mediaSourceIndex?.let { putExtra("mediaSourceIndex", it) }
                 audioStreamIndex?.let { putExtra("audioStreamIndex", it) }
                 subtitleStreamIndex?.let { putExtra("subtitleStreamIndex", it) }
@@ -301,12 +321,18 @@ class XrPlayerActivity : AppCompatActivity() {
             startFromBeginning: Boolean = false,
             stereoMode: String = "mono",
             projection: String = ProjectionModeDetector.PROJECTION_FLAT,
+            openSyncPlayDialogOnStart: Boolean = false,
+            watchTogetherMode: String? = null,
         ): android.content.Intent {
             return android.content.Intent(context, XrPlayerActivity::class.java).apply {
                 putExtra("localMediaId", mediaStoreId)
                 putExtra("startFromBeginning", startFromBeginning)
                 putExtra("stereoMode", stereoMode)
                 putExtra("projection", projection)
+                if (openSyncPlayDialogOnStart) putExtra("openSyncPlayDialogOnStart", true)
+                watchTogetherMode?.let {
+                    putExtra(dev.spatialfin.localsync.service.WatchTogetherRoutingPolicy.EXTRA_WATCH_TOGETHER_MODE, it)
+                }
             }
         }
 
@@ -435,8 +461,11 @@ class XrPlayerActivity : AppCompatActivity() {
         val universalTitle = extras?.getString("universalTitle")
         val mediaUri = intent.data ?: extras?.getString("mediaUri")?.let { runCatching { Uri.parse(it) }.getOrNull() }
         val mediaTitle = extras?.getString("mediaTitle") ?: mediaUri?.let { VideoUriHelper.resolveDisplayName(this, it) }
+        val isLocalSyncGuest = intent.getBooleanExtra(EXTRA_LOCAL_SYNC_GUEST, false)
+        val joinSyncPlayGroupId = intent.getStringExtra(EXTRA_JOIN_SYNC_PLAY_GROUP_ID)
+            ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
 
-        if (itemIdString == null && localMediaId == null && networkVideoId == null && universalVideoUrl == null && mediaUri == null) {
+        if (!isLocalSyncGuest && joinSyncPlayGroupId == null && itemIdString == null && localMediaId == null && networkVideoId == null && universalVideoUrl == null && mediaUri == null) {
             Timber.w("Player launch rejected: missing itemId/localMediaId/networkVideoId/universalVideoUrl/mediaUri extras")
             finish()
             return
@@ -459,6 +488,9 @@ class XrPlayerActivity : AppCompatActivity() {
         val subtitlesDisabled = intent.getBooleanExtra("subtitlesDisabled", false)
         val maxBitrate = if (intent.hasExtra("maxBitrate")) intent.getLongExtra("maxBitrate", 0L).takeIf { it > 0L } else null
         val openSyncPlayDialogOnStart = intent.getBooleanExtra("openSyncPlayDialogOnStart", false)
+        val preferredWatchTogetherMode = dev.spatialfin.localsync.service.WatchTogetherPreferredMode.fromWire(
+            intent.getStringExtra(dev.spatialfin.localsync.service.WatchTogetherRoutingPolicy.EXTRA_WATCH_TOGETHER_MODE),
+        )
         launchedItemId = itemId
         launchedMaxBitrate = maxBitrate
         currentStereoMode = extras?.getString("stereoMode") ?: mediaTitle?.let { title ->
@@ -607,17 +639,47 @@ class XrPlayerActivity : AppCompatActivity() {
             .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_AUTO)
             .build()
 
-        val player = ExoPlayer.Builder(this, renderersFactory)
+        val playerBuilder = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, false)
+            .setHandleAudioBecomingNoisy(true)
             .setTrackSelector(trackSelector)
             .setSeekBackIncrementMs(viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekBackInc))
             .setSeekForwardIncrementMs(viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekForwardInc))
             .setPauseAtEndOfMediaItems(true)
-            .build()
-        
+        if (isLocalSyncGuest) {
+            playerBuilder.setLoadControl(
+                androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(30_000, 60_000, 2_500, 5_000)
+                    .setTargetBufferBytes(128 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .build(),
+            )
+        }
+        val player = playerBuilder.build()
+
         Timber.d("XrPlayer: step 1 — calling replacePlayer (libassRenderer=%b)", libassRenderer != null)
         viewModel.replacePlayer(player)
+
+        val ipcClient = dev.spatialfin.localsync.ipc.LocalSyncBridgeIpcClient(
+            context = applicationContext,
+            baseOkHttpClient = okhttp3.OkHttpClient(),
+        )
+        localSyncIpcClient = ipcClient
+        ipcClient.bind()
+        val syncCoord = dev.jdtech.jellyfin.player.local.presentation.LocalSyncPlayerCoordinator(
+            scope = lifecycleScope,
+            bridge = ipcClient,
+            playerProvider = { viewModel.player },
+            isPassthroughAudioProvider = { !viewModel.syncController.isCurrentFormatPcm.value },
+            guestOkHttpClientProvider = { ipcClient.getGuestOkHttpClient() },
+            onGuestLoadItem = { guestItem, factory, startPos ->
+                viewModel.initializeLocalSyncGuest(guestItem, factory, startPos)
+            },
+        )
+        localSyncCoordinator = syncCoord
+        viewModel.attachLocalSyncCoordinator(syncCoord)
+        syncCoord.start()
 
         // If launched as the video master for a split-A/V session, expose the player to the
         // SplitAvController via the cross-process bridge. XrPlayerActivity runs in
@@ -725,6 +787,7 @@ class XrPlayerActivity : AppCompatActivity() {
                         subtitleStreamIndex = subtitleStreamIndex,
                         subtitlesDisabled = subtitlesDisabled,
                         openSyncPlayDialogOnStart = openSyncPlayDialogOnStart,
+                        preferredWatchTogetherMode = preferredWatchTogetherMode,
                         libassRenderer = libassRenderer,
                         onSearchQuery = { query ->
                             if (
@@ -768,6 +831,9 @@ class XrPlayerActivity : AppCompatActivity() {
                         spatialAudioController = spatialAudioController,
                         ephemeralDekReady = dekReady,
                         isAuthenticated = isAuthenticated,
+                        isLocalSyncGuest = isLocalSyncGuest,
+                        joinSyncPlayGroupId = joinSyncPlayGroupId,
+                        localSyncBridge = localSyncIpcClient,
                     )
                 } else {
                     // Fallback UI or close if session failed
@@ -844,6 +910,21 @@ class XrPlayerActivity : AppCompatActivity() {
                         } else {
                             null
                         },
+                        localSyncFontBundleFetcher = { bundleUrl ->
+                            val client = localSyncIpcClient?.getGuestOkHttpClient()
+                            if (client != null) {
+                                val req = okhttp3.Request.Builder().url(bundleUrl).get().build()
+                                client.newCall(req).execute().use { resp ->
+                                    if (resp.isSuccessful) {
+                                        dev.spatialfin.localsync.hosting.LocalSyncAssetRegistry.decodeFontBundle(resp.body.bytes())
+                                    } else {
+                                        emptyList()
+                                    }
+                                }
+                            } else {
+                                emptyList()
+                            }
+                        },
                     ),
                 )
             }
@@ -913,6 +994,7 @@ class XrPlayerActivity : AppCompatActivity() {
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         if (viewModel.forceClosed.value || isFinishing) return
         if (splitAvAdapter?.isHoldActive == true) return
+        if (localSyncIpcClient?.uiState?.value?.active == true) return
         val player = viewModel.player
         if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) {
             player.prepare()
@@ -926,9 +1008,30 @@ class XrPlayerActivity : AppCompatActivity() {
             startSessionBinding()
         }
         if (ephemeralDekReady.value && mediaSession == null) {
-            mediaSession = MediaSession.Builder(this, viewModel.player)
+            val sessionPlayer = localSyncCoordinator?.wrapMediaSessionPlayer(viewModel.player) ?: viewModel.player
+            mediaSession = MediaSession.Builder(this, sessionPlayer)
                 .setId(mediaSessionId)
                 .build()
+        }
+        if (localSyncNoisyReceiver == null) {
+            val receiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+                    if (intent?.action == android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY &&
+                        localSyncIpcClient?.uiState?.value?.active == true
+                    ) {
+                        localSyncCoordinator?.onInterruption(
+                            dev.spatialfin.localsync.protocol.PauseReason.BT_NOISY,
+                        )
+                    }
+                }
+            }
+            localSyncNoisyReceiver = receiver
+            androidx.core.content.ContextCompat.registerReceiver(
+                this,
+                receiver,
+                android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
         }
     }
 
@@ -972,6 +1075,15 @@ class XrPlayerActivity : AppCompatActivity() {
             finishRequested,
         )
         super.onStop()
+        localSyncNoisyReceiver?.let { receiver ->
+            runCatching { unregisterReceiver(receiver) }
+        }
+        localSyncNoisyReceiver = null
+        if (!isChangingConfigurations && localSyncIpcClient?.uiState?.value?.active == true) {
+            localSyncCoordinator?.onInterruption(
+                dev.spatialfin.localsync.protocol.PauseReason.BACKGROUNDED,
+            )
+        }
         viewModel.capturePlaybackSnapshot()
         sessionRegistered = false
         bindTimeoutJob?.cancel()
@@ -1057,6 +1169,11 @@ class XrPlayerActivity : AppCompatActivity() {
             adapter.release()
         }
         splitAvAdapter = null
+        localSyncCoordinator?.stop()
+        viewModel.attachLocalSyncCoordinator(null)
+        localSyncCoordinator = null
+        runCatching { localSyncIpcClient?.unbind(userExit = isFinishing) }
+        localSyncIpcClient = null
         // Flush prefs + IPC and kill :xrplayer before super.onDestroy() if finishing.
         killProcessIfFinishing("onDestroy")
         XrPlayerSessionClient.unregisterAndUnbind(this, isFinishing = false)
@@ -1108,6 +1225,9 @@ class XrPlayerActivity : AppCompatActivity() {
         if (!isFinishing) return
         runCatching { splitAvIpcClient?.disconnect(splitAvUnregisterReason) }
         splitAvIpcClient = null
+        localSyncCoordinator?.stop()
+        runCatching { localSyncIpcClient?.unbind(userExit = true) }
+        localSyncIpcClient = null
         viewModel.prepareForProcessTermination()
         runCatching { viewModel.appPreferences.flushXrPlayerPrefsSync(500L) }
         runCatching { XrPlayerSessionClient.unregisterAndUnbind(this, isFinishing = true) }

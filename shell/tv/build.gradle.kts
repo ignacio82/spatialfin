@@ -23,6 +23,7 @@ dependencies {
     implementation(projects.modes.music)
     implementation(projects.modes.audio)
     implementation(projects.player.tv)
+    implementation(projects.localsync)
     implementation(projects.fcast)
     implementation(projects.fcast.sessionUi)
     implementation(projects.plugins)

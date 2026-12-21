@@ -1,0 +1,2 @@
+SpatialFin for Wear OS 3.0.0:
+- Release aligned with SpatialFin 3.0.0.

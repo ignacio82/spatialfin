@@ -1,6 +1,7 @@
 package dev.spatialfin
 
 import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.launch
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
@@ -642,7 +643,16 @@ data class XrNavHostBridge(
     val playbackLauncher: PlaybackLauncher,
     val onLogout: () -> Unit,
     val onActivateStandalone: () -> Unit,
+    val onJoinWatchTogether: () -> Unit = {},
 )
+
+@dagger.hilt.EntryPoint
+@dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)
+internal interface XrLocalSyncEntryPoint {
+    fun localSyncSessionManager(): dev.spatialfin.localsync.service.LocalSyncSessionManager
+    fun jellyfinRepository(): dev.jdtech.jellyfin.repository.JellyfinRepository
+    fun localMediaRepository(): dev.jdtech.jellyfin.repository.LocalMediaRepository
+}
 
 val LocalXrNavHostBridge =
     compositionLocalOf<XrNavHostBridge> {
@@ -667,6 +677,7 @@ fun buildXrNavGraph(
                     navController.safeNavigate(SetUpFromDeviceRoute(clearCompletedDrain = true))
                 },
                 onActivateStandalone = bridge.onActivateStandalone,
+                onJoinWatchTogether = bridge.onJoinWatchTogether,
             )
         }
         composable<SetUpFromDeviceRoute> { backStackEntry ->
@@ -1490,6 +1501,7 @@ fun NavigationRoot(
             onPrepareMultitaskLaunch =
                 if (xrSpaceMode == XrSpaceMode.FULL) onEnterHomeSpace else null,
         )
+        var showXrJoinWatchTogether by remember { mutableStateOf(false) }
         val bridge =
             XrNavHostBridge(
                 state = state,
@@ -1515,6 +1527,7 @@ fun NavigationRoot(
                     onLogout()
                 },
                 onActivateStandalone = onActivateStandalone,
+                onJoinWatchTogether = { showXrJoinWatchTogether = true },
             )
 
         val panelModifier =
@@ -1635,6 +1648,17 @@ fun NavigationRoot(
                             label = { Text(text = "Voice") },
                         )
                     }
+                    NavigationRailItem(
+                        selected = showXrJoinWatchTogether,
+                        onClick = { showXrJoinWatchTogether = true },
+                        icon = {
+                            Icon(
+                                painter = painterResource(CoreR.drawable.ic_tv),
+                                contentDescription = "Join Watch Together",
+                            )
+                        },
+                        label = { Text(text = "Watch") },
+                    )
                     if (fcastSession != null) {
                         val pickedTarget by fcastSession.pickedTarget.collectAsState()
                         NavigationRailItem(
@@ -1883,6 +1907,442 @@ fun NavigationRoot(
                             onBack = { showAudioNowPlaying = false },
                             modifier = Modifier.fillMaxSize(),
                         )
+                    }
+                }
+            }
+            if (showXrJoinWatchTogether) {
+                val xrContext = androidx.compose.ui.platform.LocalContext.current
+                val appContext = xrContext.applicationContext
+                val xrLocalSyncEntry = remember(appContext) {
+                    dagger.hilt.android.EntryPointAccessors.fromApplication(
+                        appContext,
+                        XrLocalSyncEntryPoint::class.java,
+                    )
+                }
+                val canQueryServer = state.sessionMode == SessionMode.SERVER_AUTHENTICATED && !isOfflineMode
+                XrWatchTogetherHubDialog(
+                    sessionManager = xrLocalSyncEntry.localSyncSessionManager(),
+                    jellyfinRepository = xrLocalSyncEntry.jellyfinRepository(),
+                    localMediaRepository = xrLocalSyncEntry.localMediaRepository(),
+                    canQueryServer = canQueryServer,
+                    onStartPartyForVideo = { option, mode ->
+                        showXrJoinWatchTogether = false
+                        val intent = when {
+                            option.localMediaStoreId != null -> dev.jdtech.jellyfin.player.xr.XrPlayerActivity.createIntentForLocalMedia(
+                                context = xrContext,
+                                mediaStoreId = option.localMediaStoreId!!,
+                                openSyncPlayDialogOnStart = true,
+                                watchTogetherMode = mode.wireValue,
+                            )
+                            option.jellyfinItemId != null && option.jellyfinItemKind != null -> dev.jdtech.jellyfin.player.xr.XrPlayerActivity.createIntent(
+                                context = xrContext,
+                                itemId = option.jellyfinItemId!!,
+                                itemKind = option.jellyfinItemKind!!,
+                                openSyncPlayDialogOnStart = true,
+                                watchTogetherMode = mode.wireValue,
+                            )
+                            else -> null
+                        }
+                        if (intent != null) {
+                            dev.jdtech.jellyfin.core.util.XrPlayerSessionClient.notifyPendingLaunch(intent)
+                            xrContext.startActivity(intent)
+                        }
+                    },
+                    onJoinJellyfinGroup = { groupId ->
+                        showXrJoinWatchTogether = false
+                        val intent = dev.jdtech.jellyfin.player.xr.XrPlayerActivity.createIntentForSyncPlayGroup(xrContext, groupId)
+                        dev.jdtech.jellyfin.core.util.XrPlayerSessionClient.notifyPendingLaunch(intent)
+                        xrContext.startActivity(intent)
+                    },
+                    onJoinedGuest = {
+                        showXrJoinWatchTogether = false
+                        val guestIntent = dev.jdtech.jellyfin.player.xr.XrPlayerActivity.createIntentForLocalSyncGuest(xrContext)
+                        dev.jdtech.jellyfin.core.util.XrPlayerSessionClient.notifyPendingLaunch(guestIntent)
+                        xrContext.startActivity(guestIntent)
+                    },
+                    onDismiss = { showXrJoinWatchTogether = false },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun XrWatchTogetherHubDialog(
+    sessionManager: dev.spatialfin.localsync.service.LocalSyncSessionManager,
+    jellyfinRepository: dev.jdtech.jellyfin.repository.JellyfinRepository,
+    localMediaRepository: dev.jdtech.jellyfin.repository.LocalMediaRepository,
+    canQueryServer: Boolean,
+    onStartPartyForVideo: (dev.spatialfin.localsync.service.WatchTogetherVideoOption, dev.spatialfin.localsync.service.WatchTogetherPreferredMode) -> Unit,
+    onJoinJellyfinGroup: (UUID) -> Unit,
+    onJoinedGuest: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val uiState by sessionManager.uiState.collectAsStateWithLifecycle()
+    val discoveredHosts by sessionManager.discoveredHosts.collectAsStateWithLifecycle()
+    var showVideoPicker by remember { mutableStateOf(false) }
+    var selectedStartMode by remember(canQueryServer) {
+        mutableStateOf(dev.spatialfin.localsync.service.WatchTogetherPreferredMode.HOST_DEVICE)
+    }
+    var videoOptions by remember { mutableStateOf<List<dev.spatialfin.localsync.service.WatchTogetherVideoOption>>(emptyList()) }
+    var videosLoading by remember { mutableStateOf(true) }
+    var jellyfinGroups by remember { mutableStateOf<List<dev.jdtech.jellyfin.models.SyncPlayGroup>>(emptyList()) }
+    var manualHostText by remember { mutableStateOf("") }
+    var busyMessage by remember { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+
+    LaunchedEffect(canQueryServer) {
+        sessionManager.startLanDiscovery()
+        videosLoading = true
+        val options = mutableListOf<dev.spatialfin.localsync.service.WatchTogetherVideoOption>()
+        val seen = mutableSetOf<String>()
+        runCatching { jellyfinRepository.getDownloads() }.getOrDefault(emptyList()).forEach { item ->
+            val kind = when (item) {
+                is SpatialFinMovie -> "Movie"
+                is SpatialFinEpisode -> "Episode"
+                else -> null
+            } ?: return@forEach
+            val key = "jf:${item.id}"
+            if (seen.add(key)) {
+                val sub = (item as? SpatialFinEpisode)?.let { ep ->
+                    listOfNotNull(ep.seriesName, "S${ep.parentIndexNumber}E${ep.indexNumber}").joinToString(" · ")
+                }
+                options += dev.spatialfin.localsync.service.WatchTogetherVideoOption(
+                    id = key,
+                    title = item.name,
+                    subtitle = sub,
+                    badge = "Downloaded",
+                    isOfflineReady = true,
+                    jellyfinItemId = item.id,
+                    jellyfinItemKind = kind,
+                )
+            }
+        }
+        runCatching { localMediaRepository.getVideos() }.getOrDefault(emptyList()).take(12).forEach { local ->
+            val key = "local:${local.mediaStoreId}"
+            if (seen.add(key)) {
+                options += dev.spatialfin.localsync.service.WatchTogetherVideoOption(
+                    id = key,
+                    title = local.name,
+                    subtitle = local.folderName,
+                    badge = "Local",
+                    isOfflineReady = true,
+                    localMediaStoreId = local.mediaStoreId,
+                )
+            }
+        }
+        if (canQueryServer) {
+            runCatching { jellyfinRepository.getResumeItems() }.getOrDefault(emptyList()).take(12).forEach { item ->
+                val kind = when (item) {
+                    is SpatialFinMovie -> "Movie"
+                    is SpatialFinEpisode -> "Episode"
+                    else -> null
+                } ?: return@forEach
+                val key = "jf:${item.id}"
+                if (seen.add(key)) {
+                    val sub = (item as? SpatialFinEpisode)?.let { ep ->
+                        listOfNotNull(ep.seriesName, "S${ep.parentIndexNumber}E${ep.indexNumber}").joinToString(" · ")
+                    }
+                    options += dev.spatialfin.localsync.service.WatchTogetherVideoOption(
+                        id = key,
+                        title = item.name,
+                        subtitle = sub,
+                        badge = "Continue Watching",
+                        isOfflineReady = false,
+                        jellyfinItemId = item.id,
+                        jellyfinItemKind = kind,
+                    )
+                }
+            }
+            jellyfinGroups = runCatching { jellyfinRepository.getSyncPlayGroups() }.getOrDefault(emptyList())
+        }
+        videoOptions = options
+        videosLoading = false
+    }
+    DisposableEffect(Unit) { onDispose { sessionManager.stopLanDiscovery() } }
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = Color(0xFF141923),
+            tonalElevation = 8.dp,
+            modifier = Modifier.widthIn(min = 420.dp, max = 560.dp).heightIn(max = 680.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (showVideoPicker) "Start a Watch Party" else "Watch Together",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = Color.White,
+                    )
+                    if (showVideoPicker) {
+                        androidx.compose.material3.TextButton(onClick = { showVideoPicker = false }) {
+                            Text("Back", color = Color(0xFF4FC3F7))
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (showVideoPicker) {
+                        val deviceVideos = remember(videoOptions) { videoOptions.filter { it.isOfflineReady } }
+                        val serverVideos = remember(videoOptions) { videoOptions.filter { it.jellyfinItemId != null } }
+                        val displayedVideos = if (selectedStartMode == dev.spatialfin.localsync.service.WatchTogetherPreferredMode.JELLYFIN_SYNCPLAY) {
+                            serverVideos
+                        } else {
+                            deviceVideos
+                        }
+                        Text("Choose how you want to host:", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Surface(
+                            onClick = { selectedStartMode = dev.spatialfin.localsync.service.WatchTogetherPreferredMode.HOST_DEVICE },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selectedStartMode == dev.spatialfin.localsync.service.WatchTogetherPreferredMode.HOST_DEVICE) Color(0xFF1D2D44) else Color.White.copy(alpha = 0.06f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    width = if (selectedStartMode == dev.spatialfin.localsync.service.WatchTogetherPreferredMode.HOST_DEVICE) 1.5.dp else 1.dp,
+                                    color = if (selectedStartMode == dev.spatialfin.localsync.service.WatchTogetherPreferredMode.HOST_DEVICE) Color(0xFF4FC3F7) else Color.White.copy(alpha = 0.1f),
+                                    shape = RoundedCornerShape(14.dp),
+                                ),
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("From This Device", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "Stream a downloaded or local video directly from this device (no server needed).",
+                                    color = Color.White.copy(alpha = 0.74f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = { selectedStartMode = dev.spatialfin.localsync.service.WatchTogetherPreferredMode.JELLYFIN_SYNCPLAY },
+                            enabled = canQueryServer,
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selectedStartMode == dev.spatialfin.localsync.service.WatchTogetherPreferredMode.JELLYFIN_SYNCPLAY) Color(0xFF1D2D44) else Color.White.copy(alpha = 0.06f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    width = if (selectedStartMode == dev.spatialfin.localsync.service.WatchTogetherPreferredMode.JELLYFIN_SYNCPLAY) 1.5.dp else 1.dp,
+                                    color = if (selectedStartMode == dev.spatialfin.localsync.service.WatchTogetherPreferredMode.JELLYFIN_SYNCPLAY) Color(0xFF4FC3F7) else Color.White.copy(alpha = 0.1f),
+                                    shape = RoundedCornerShape(14.dp),
+                                ),
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "Jellyfin SyncPlay",
+                                    color = if (canQueryServer) Color.White else Color.White.copy(alpha = 0.48f),
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    if (canQueryServer) {
+                                        "Everyone streams from your Jellyfin server in sync."
+                                    } else {
+                                        "Connect to your Jellyfin server to watch from the server in sync."
+                                    },
+                                    color = if (canQueryServer) Color.White.copy(alpha = 0.74f) else Color.White.copy(alpha = 0.44f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                        if (videosLoading) {
+                            Text("Loading your videos…", color = Color.White.copy(alpha = 0.72f))
+                        } else if (displayedVideos.isEmpty()) {
+                            Text(
+                                if (selectedStartMode == dev.spatialfin.localsync.service.WatchTogetherPreferredMode.HOST_DEVICE) {
+                                    "No downloaded or local videos found on this device. Download one or pick Jellyfin SyncPlay above."
+                                } else {
+                                    "No recent Jellyfin videos listed yet. Open any movie or show and tap Watch Together."
+                                },
+                                color = Color.White.copy(alpha = 0.72f),
+                            )
+                        } else {
+                            displayedVideos.forEach { option ->
+                                Surface(
+                                    onClick = { onStartPartyForVideo(option, selectedStartMode) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                            Text(option.title, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                            option.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
+                                                Text(sub, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall)
+                                            }
+                                        }
+                                        Text(
+                                            if (selectedStartMode == dev.spatialfin.localsync.service.WatchTogetherPreferredMode.JELLYFIN_SYNCPLAY) {
+                                                "SyncPlay"
+                                            } else {
+                                                option.badge
+                                            },
+                                            color = if (selectedStartMode == dev.spatialfin.localsync.service.WatchTogetherPreferredMode.HOST_DEVICE) Color(0xFF4FC3F7) else Color.White.copy(alpha = 0.78f),
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Surface(
+                            onClick = { showVideoPicker = true },
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color(0xFF1D2D44),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, Color(0xFF4FC3F7).copy(alpha = 0.35f), RoundedCornerShape(16.dp)),
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text("Start a Watch Party", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text("Pick a movie or show to watch together", color = Color.White.copy(alpha = 0.74f), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+
+                        uiState.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
+                            Text(err, color = Color(0xFFFFB4AB), style = MaterialTheme.typography.bodyMedium)
+                        }
+                        busyMessage?.let { msg ->
+                            Text(msg, color = Color(0xFF4FC3F7), style = MaterialTheme.typography.bodyMedium)
+                        }
+                        uiState.pendingGuestSasCode?.let { sas ->
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0xFF1D2A3F),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text("Confirm this code on the Host device", color = Color.White.copy(alpha = 0.85f))
+                                    Text(
+                                        text = if (sas.length == 6) "${sas.substring(0, 3)}-${sas.substring(3)}" else sas,
+                                        color = Color(0xFF4FC3F7),
+                                        style = MaterialTheme.typography.headlineMedium,
+                                    )
+                                }
+                            }
+                        }
+                        Text("Join a Watch Party", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                        val hasAnyParty = discoveredHosts.isNotEmpty() || jellyfinGroups.isNotEmpty()
+                        if (!hasAnyParty) {
+                            Text(
+                                "Looking for nearby or server Watch Parties…",
+                                color = Color.White.copy(alpha = 0.72f),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        } else {
+                            discoveredHosts.forEach { host ->
+                                Surface(
+                                    onClick = {
+                                        busyMessage = "Requesting to join ${host.hostName}…"
+                                        scope.launch {
+                                            val res = sessionManager.joinViaLanCommitReveal(
+                                                hostIp = host.ip,
+                                                httpPort = host.httpPort,
+                                                formFactor = dev.spatialfin.localsync.protocol.LocalSyncFormFactor.XR,
+                                            )
+                                            busyMessage = null
+                                            if (res.isSuccess) onJoinedGuest()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column {
+                                            Text(host.hostName, color = Color.White)
+                                            Text("Nearby · ${host.ip}:${host.httpPort}", color = Color.White.copy(alpha = 0.7f))
+                                        }
+                                        Text("Join", color = Color(0xFF4FC3F7))
+                                    }
+                                }
+                            }
+                            jellyfinGroups.forEach { group ->
+                                Surface(
+                                    onClick = { onJoinJellyfinGroup(group.id) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column {
+                                            Text(group.name, color = Color.White)
+                                            Text("Server · ${group.participants.size} watching", color = Color.White.copy(alpha = 0.7f))
+                                        }
+                                        Text("Join", color = Color(0xFF4FC3F7))
+                                    }
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.OutlinedTextField(
+                                value = manualHostText,
+                                onValueChange = { manualHostText = it },
+                                label = { Text("Host address (IP:Port)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            androidx.compose.material3.Button(
+                                onClick = {
+                                    val parts = manualHostText.trim().split(":")
+                                    val ip = parts.getOrNull(0).orEmpty().trim()
+                                    val port = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                                    if (ip.isNotEmpty() && port in 1..65535) {
+                                        busyMessage = "Requesting to join $ip:$port…"
+                                        scope.launch {
+                                            val res = sessionManager.joinViaLanCommitReveal(
+                                                hostIp = ip,
+                                                httpPort = port,
+                                                formFactor = dev.spatialfin.localsync.protocol.LocalSyncFormFactor.XR,
+                                            )
+                                            busyMessage = null
+                                            if (res.isSuccess) onJoinedGuest()
+                                        }
+                                    }
+                                },
+                            ) {
+                                Text("Join")
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    androidx.compose.material3.TextButton(onClick = onDismiss) {
+                        Text("Close", color = Color.White)
                     }
                 }
             }

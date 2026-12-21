@@ -90,6 +90,7 @@ internal fun TvSourcePickerScreen(
     onConnectToServer: () -> Unit,
     onSetUpFromDevice: () -> Unit,
     onAddNetworkShare: () -> Unit,
+    onJoinWatchTogether: (() -> Unit)? = null,
 ) {
     val primaryFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -133,6 +134,11 @@ internal fun TvSourcePickerScreen(
                 }
                 OutlinedButton(onClick = onAddNetworkShare) {
                     Text(stringResource(SetupR.string.continue_without_server))
+                }
+                if (onJoinWatchTogether != null) {
+                    OutlinedButton(onClick = onJoinWatchTogether) {
+                        Text("Join Watch Together")
+                    }
                 }
             }
         }

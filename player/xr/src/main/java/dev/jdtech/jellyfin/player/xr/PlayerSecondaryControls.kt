@@ -21,6 +21,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -279,8 +284,8 @@ internal fun SessionOrbiter(
             )
             if (showSyncPlayButton) {
                 OrbiterIconButton(
-                    iconRes = CoreR.drawable.ic_tv,
-                    contentDescription = "SyncPlay",
+                    iconRes = CoreR.drawable.ic_watch_together,
+                    contentDescription = "Watch Together",
                     tint = if (syncPlayActive) OrbiterAccent else Color.White,
                     onClick = onSyncPlayClick,
                 )
@@ -317,93 +322,398 @@ internal fun SyncPlayDialogContent(
     onJoinGroup: (UUID) -> Unit,
     onLeaveGroup: () -> Unit,
     onDismiss: () -> Unit,
+    canUseServerFeatures: Boolean = true,
+    localSyncUiState: dev.spatialfin.localsync.service.LocalSyncUiState = dev.spatialfin.localsync.service.LocalSyncUiState(),
+    discoveredLanHosts: List<dev.spatialfin.localsync.transport.DiscoveredLocalSyncHost> = emptyList(),
+    canHostLocalSync: Boolean = false,
+    currentMediaUriString: String? = null,
+    isCurrentItemJellyfin: Boolean = false,
+    autoStartOnOpen: Boolean = false,
+    preferredMode: dev.spatialfin.localsync.service.WatchTogetherPreferredMode = dev.spatialfin.localsync.service.WatchTogetherPreferredMode.AUTO,
+    statsForNerdsEnabled: Boolean = false,
+    onToggleStatsForNerds: (() -> Unit)? = null,
+    onStartLocalLanHost: (() -> Unit)? = null,
+    onJoinLocalLanHost: ((String, Int) -> Unit)? = null,
+    onApproveLocalPeer: ((String) -> Unit)? = null,
+    onRejectLocalPeer: ((String) -> Unit)? = null,
+    onRotateLocalQr: (() -> Unit)? = null,
+    onKeepWaitingLocal: (() -> Unit)? = null,
+    onContinueSoloLocal: (() -> Unit)? = null,
+    onAdjustLocalBtNudge: ((Long) -> Unit)? = null,
+    onResetLocalBtNudge: (() -> Unit)? = null,
+    onLeaveLocalSync: (() -> Unit)? = null,
 ) {
+    var manualHostText by remember { mutableStateOf("") }
+    var autoStartTriggered by remember { mutableStateOf(false) }
+    val isActiveAny = localSyncUiState.active || state.activeGroup != null
+    val hostOptions = remember(currentMediaUriString, isCurrentItemJellyfin, canUseServerFeatures) {
+        dev.spatialfin.localsync.service.WatchTogetherRoutingPolicy.evaluateHostOptions(
+            mediaUriString = currentMediaUriString,
+            isJellyfinItem = isCurrentItemJellyfin,
+            isServerOnline = canUseServerFeatures,
+            hasLanIpv4 = true,
+            supportsHotspot = false,
+        )
+    }
+    val startHostEngine: (dev.spatialfin.localsync.service.WatchTogetherHostEngine) -> Unit = { engine ->
+        when (engine) {
+            dev.spatialfin.localsync.service.WatchTogetherHostEngine.LOCAL_LAN,
+            dev.spatialfin.localsync.service.WatchTogetherHostEngine.LOCAL_HOTSPOT -> onStartLocalLanHost?.invoke()
+            dev.spatialfin.localsync.service.WatchTogetherHostEngine.JELLYFIN_SYNCPLAY -> onCreateGroup()
+        }
+    }
+
+    LaunchedEffect(autoStartOnOpen, preferredMode, canHostLocalSync, currentMediaUriString, isActiveAny) {
+        if (autoStartOnOpen && !autoStartTriggered && canHostLocalSync && !isActiveAny && !currentMediaUriString.isNullOrBlank()) {
+            val engine = dev.spatialfin.localsync.service.WatchTogetherRoutingPolicy.resolveAutoStartEngine(
+                options = hostOptions,
+                preferredMode = preferredMode,
+            )
+            autoStartTriggered = true
+            if (engine != null) {
+                startHostEngine(engine)
+            }
+        }
+    }
+
     Surface(
         shape = RoundedCornerShape(32.dp),
         color = Color(0xFF101114),
         tonalElevation = 8.dp,
     ) {
         Column(
-            modifier = Modifier.padding(24.dp).width(540.dp).heightIn(max = 720.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.padding(24.dp).width(580.dp).heightIn(max = 760.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(
-                text = "SyncPlay",
-                style = MaterialTheme.typography.headlineSmall,
-                color = Color.White,
-            )
-            state.activeGroup?.let { group ->
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("Active group: ${group.name}", color = Color.White)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Watch Together",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = Color.White,
+                )
+                if (onToggleStatsForNerds != null) {
+                    TextButton(onClick = onToggleStatsForNerds) {
                         Text(
-                            "State: ${group.state}",
-                            color = Color.White.copy(alpha = 0.8f),
+                            text = if (statsForNerdsEnabled) "Stats: On" else "Stats",
+                            color = if (statsForNerdsEnabled) Color(0xFF4FC3F7) else Color.White.copy(alpha = 0.78f),
                         )
-                        Text(
-                            "Participants: ${group.participants.joinToString().ifBlank { "Just you" }}",
-                            color = Color.White.copy(alpha = 0.8f),
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button(onClick = onLeaveGroup) { Text("Leave Group") }
-                            TextButton(onClick = onRefresh) { Text("Refresh") }
-                        }
                     }
                 }
-            } ?: Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = onCreateGroup, enabled = !state.isLoading) { Text("Create Group") }
-                TextButton(onClick = onRefresh, enabled = !state.isLoading) { Text("Refresh") }
-            }
-
-            state.statusMessage?.let { message ->
-                Text(
-                    text = message,
-                    color = MaterialTheme.colorScheme.secondary,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-
-            if (state.isLoading) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                ) { CircularProgressIndicator() }
             }
 
             Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                state.availableGroups.forEach { group ->
+                localSyncUiState.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
+                    Text(err, color = Color(0xFFFFB4AB), style = MaterialTheme.typography.bodyMedium)
+                }
+                localSyncUiState.pendingGuestSasCode?.let { sas ->
                     Surface(
-                        onClick = { onJoinGroup(group.id) },
-                        shape = RoundedCornerShape(20.dp),
-                        color = Color.White.copy(alpha = 0.06f),
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xFF1D2A3F),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text(group.name, color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Confirm this code on the Host device", color = Color.White.copy(alpha = 0.85f))
                             Text(
-                                "${group.participants.size} participant(s) \u2022 ${group.state}",
-                                color = Color.White.copy(alpha = 0.75f),
-                                style = MaterialTheme.typography.bodyMedium,
+                                text = if (sas.length == 6) "${sas.substring(0, 3)}-${sas.substring(3)}" else sas,
+                                color = Color(0xFF4FC3F7),
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
                             )
                         }
                     }
                 }
-                if (state.availableGroups.isEmpty() && !state.isLoading) {
+
+                if (localSyncUiState.isHost) {
+                    val countLabel = if (localSyncUiState.peers.isEmpty()) {
+                        "Watch Party live · waiting for partner"
+                    } else {
+                        "Watch Party live · ${localSyncUiState.peers.size + 1} watching"
+                    }
                     Text(
-                        "No active SyncPlay groups on this server.",
-                        color = Color.White.copy(alpha = 0.7f),
+                        text = countLabel + (localSyncUiState.attributionBadge()?.let { " · $it" } ?: ""),
+                        color = Color(0xFF4FC3F7),
+                        fontWeight = FontWeight.SemiBold,
                     )
+                    if (localSyncUiState.showDisconnectGracePrompt) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { onKeepWaitingLocal?.invoke() }) { Text("Keep waiting") }
+                            Button(onClick = { onContinueSoloLocal?.invoke() }) { Text("Continue solo") }
+                        }
+                    } else if (localSyncUiState.showBarrierTimeoutBanner) {
+                        Button(onClick = { onContinueSoloLocal?.invoke() }) { Text("Continue solo") }
+                    }
+                    localSyncUiState.pendingApprovals.forEach { pending ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color(0xFF1D2A3F),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    "${pending.deviceName} wants to join — Code: ${pending.sasCode}",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(onClick = { onApproveLocalPeer?.invoke(pending.pairId) }) { Text("Approve") }
+                                    TextButton(onClick = { onRejectLocalPeer?.invoke(pending.pairId) }) { Text("Reject") }
+                                }
+                            }
+                        }
+                    }
+                    localSyncUiState.qrPayloadText?.let { qrText ->
+                        val qrBitmap = dev.jdtech.jellyfin.core.util.rememberQrBitmap(
+                            content = qrText,
+                            size = 640,
+                            backgroundColor = 0xFFF0F0F0.toInt(),
+                            margin = 4,
+                        )
+                        if (qrBitmap != null) {
+                            androidx.compose.foundation.Image(
+                                bitmap = qrBitmap,
+                                contentDescription = "Watch Together Host QR",
+                                filterQuality = androidx.compose.ui.graphics.FilterQuality.None,
+                                modifier = Modifier.size(220.dp),
+                            )
+                        }
+                        localSyncUiState.hostEndpointIp?.let { ip ->
+                            Text(
+                                "Address: $ip:${localSyncUiState.hostHttpPort ?: 0}",
+                                color = Color.White.copy(alpha = 0.78f),
+                            )
+                        }
+                        if (onRotateLocalQr != null) {
+                            TextButton(onClick = onRotateLocalQr) { Text("New QR Code") }
+                        }
+                    }
+                    Button(onClick = { onLeaveLocalSync?.invoke() }) {
+                        Text("End Watch Party")
+                    }
+                } else if (localSyncUiState.isGuest) {
+                    Text(
+                        text = "Watching Together" + (localSyncUiState.attributionBadge()?.let { " · $it" } ?: ""),
+                        color = Color(0xFF4FC3F7),
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Sync Nudge: ${if (localSyncUiState.btNudgeMs >= 0) "+${localSyncUiState.btNudgeMs}" else "${localSyncUiState.btNudgeMs}"} ms",
+                        color = Color.White,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { onAdjustLocalBtNudge?.invoke(-25L) }) { Text("-25 ms") }
+                        TextButton(onClick = { onResetLocalBtNudge?.invoke() }) { Text("Reset") }
+                        TextButton(onClick = { onAdjustLocalBtNudge?.invoke(25L) }) { Text("+25 ms") }
+                    }
+                    Button(onClick = { onLeaveLocalSync?.invoke() }) {
+                        Text("Leave Watch Party")
+                    }
+                } else if (state.activeGroup != null) {
+                    val group = state.activeGroup!!
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("Watch Party live · ${group.name}", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Watching: ${group.participants.joinToString().ifBlank { "Just you" }}",
+                                color = Color.White.copy(alpha = 0.8f),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Button(onClick = onLeaveGroup) { Text("Leave Watch Party") }
+                                TextButton(onClick = onRefresh) { Text("Refresh") }
+                            }
+                        }
+                    }
+                } else {
+                    if (canHostLocalSync) {
+                        Text("Start a Watch Party", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Surface(
+                            onClick = { onStartLocalLanHost?.invoke() },
+                            enabled = hostOptions.canHostFromDevice && onStartLocalLanHost != null,
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (hostOptions.canHostFromDevice) Color(0xFF1D2D44) else Color.White.copy(alpha = 0.04f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        "Host from This Device",
+                                        color = if (hostOptions.canHostFromDevice) Color.White else Color.White.copy(alpha = 0.5f),
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        dev.spatialfin.localsync.service.WatchTogetherRoutingPolicy.describeHostDeviceOption(hostOptions.hostDevicePlan),
+                                        color = if (hostOptions.canHostFromDevice) Color.White.copy(alpha = 0.76f) else Color.White.copy(alpha = 0.44f),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                if (hostOptions.canHostFromDevice) {
+                                    Button(onClick = { onStartLocalLanHost?.invoke() }) { Text("Start") }
+                                }
+                            }
+                        }
+                        Surface(
+                            onClick = onCreateGroup,
+                            enabled = hostOptions.canUseJellyfinSyncPlay && !state.isLoading,
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (hostOptions.canUseJellyfinSyncPlay) Color(0xFF1D2D44) else Color.White.copy(alpha = 0.04f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        "Jellyfin SyncPlay",
+                                        color = if (hostOptions.canUseJellyfinSyncPlay) Color.White else Color.White.copy(alpha = 0.5f),
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        dev.spatialfin.localsync.service.WatchTogetherRoutingPolicy.describeJellyfinSyncPlayOption(hostOptions.jellyfinSyncPlayPlan),
+                                        color = if (hostOptions.canUseJellyfinSyncPlay) Color.White.copy(alpha = 0.76f) else Color.White.copy(alpha = 0.44f),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                if (hostOptions.canUseJellyfinSyncPlay) {
+                                    Button(onClick = onCreateGroup, enabled = !state.isLoading) { Text("Start") }
+                                }
+                            }
+                        }
+                    }
+
+                    state.statusMessage?.let { message ->
+                        Text(
+                            text = message,
+                            color = MaterialTheme.colorScheme.secondary,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Join a Watch Party", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        if (canUseServerFeatures) {
+                            TextButton(onClick = onRefresh, enabled = !state.isLoading) { Text("Refresh") }
+                        }
+                    }
+
+                    if (state.isLoading) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                        ) { CircularProgressIndicator() }
+                    }
+
+                    val hasAnyParty = discoveredLanHosts.isNotEmpty() || (canUseServerFeatures && state.availableGroups.isNotEmpty())
+                    if (!hasAnyParty && !state.isLoading) {
+                        Text(
+                            "Looking for nearby or server Watch Parties…",
+                            color = Color.White.copy(alpha = 0.7f),
+                        )
+                    } else {
+                        discoveredLanHosts.forEach { host ->
+                            Surface(
+                                onClick = { onJoinLocalLanHost?.invoke(host.ip, host.httpPort) },
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color.White.copy(alpha = 0.08f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column {
+                                        Text(host.hostName, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                        Text("Nearby · ${host.ip}:${host.httpPort}", color = Color.White.copy(alpha = 0.7f))
+                                    }
+                                    Text("Join", color = Color(0xFF4FC3F7), fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                        if (canUseServerFeatures) {
+                            state.availableGroups.forEach { group ->
+                                Surface(
+                                    onClick = { onJoinGroup(group.id) },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column {
+                                            Text(group.name, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                "Server · ${group.participants.size} watching",
+                                                color = Color.White.copy(alpha = 0.7f),
+                                            )
+                                        }
+                                        Text("Join", color = Color(0xFF4FC3F7), fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (onJoinLocalLanHost != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.OutlinedTextField(
+                                value = manualHostText,
+                                onValueChange = { manualHostText = it },
+                                label = { Text("Host address (IP:Port)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Button(
+                                onClick = {
+                                    val parts = manualHostText.trim().split(":")
+                                    val ip = parts.getOrNull(0).orEmpty().trim()
+                                    val port = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                                    if (ip.isNotEmpty() && port in 1..65535) {
+                                        onJoinLocalLanHost(ip, port)
+                                    }
+                                },
+                            ) {
+                                Text("Join")
+                            }
+                        }
+                    }
                 }
             }
 

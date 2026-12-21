@@ -149,6 +149,14 @@ import dev.spatialfin.unified.applock.LocalSystemModalGraceHook
 import dev.spatialfin.unified.audio.LocalAudioPlaybackDispatcher
 import java.util.UUID
 
+@dagger.hilt.EntryPoint
+@dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)
+internal interface BeamLocalSyncEntryPoint {
+    fun localSyncSessionManager(): dev.spatialfin.localsync.service.LocalSyncSessionManager
+    fun systemModalGraceState(): dev.spatialfin.unified.applock.SystemModalGraceState
+    fun localMediaRepository(): dev.jdtech.jellyfin.repository.LocalMediaRepository
+}
+
 internal enum class BeamRoute {
     Welcome,
     SetUpFromDevice,
@@ -1017,6 +1025,7 @@ fun BeamNavigationRoot(
 
     val beamWidth = rememberBeamWidth()
     val useBottomNav = beamWidth.isCompact && showPrimaryNavigation
+    var showJoinWatchTogetherDialog by rememberSaveable { mutableStateOf(false) }
 
     val sidebarContent: @Composable () -> Unit = {
         BeamSidebar(
@@ -1025,6 +1034,7 @@ fun BeamNavigationRoot(
             isOfflineMode = effectiveOffline && isServerAuthenticated,
             showSignInAction = showSignInNavAction,
             onSignInClick = onSignInFromOffline,
+            onJoinWatchTogether = { showJoinWatchTogetherDialog = true },
             onNavigate = { route -> replaceRoot(beamNavEntryForRootRoute(route)) },
             onReconnect = onReconnect,
             voiceState = voiceState,
@@ -1120,6 +1130,7 @@ fun BeamNavigationRoot(
                                 visibleTabs = visibleTabs,
                                 showSignInAction = showSignInNavAction,
                                 onSignInClick = onSignInFromOffline,
+                                onJoinWatchTogether = { showJoinWatchTogetherDialog = true },
                                 onNavigate = { route -> replaceRoot(beamNavEntryForRootRoute(route)) },
                             )
                         }
@@ -1178,6 +1189,7 @@ fun BeamNavigationRoot(
                                 pushEntry(BeamNavEntry.SetUpFromDevice)
                             },
                             onActivateStandalone = onActivateStandalone,
+                            onJoinWatchTogether = { showJoinWatchTogetherDialog = true },
                         )
                     }
                     topEntry is BeamNavEntry.SetUpFromDevice -> {
@@ -1861,6 +1873,149 @@ fun BeamNavigationRoot(
                     onDismiss = { showPlayerPicker = false },
                 )
             }
+            if (showJoinWatchTogetherDialog) {
+                val appContext = context.applicationContext
+                val localSyncEntry = remember(appContext) {
+                    dagger.hilt.android.EntryPointAccessors.fromApplication(
+                        appContext,
+                        BeamLocalSyncEntryPoint::class.java,
+                    )
+                }
+                var hubVideos by remember { mutableStateOf<List<dev.spatialfin.localsync.service.WatchTogetherVideoOption>>(emptyList()) }
+                var hubVideosLoading by remember { mutableStateOf(true) }
+                var hubSyncPlayGroups by remember { mutableStateOf<List<dev.jdtech.jellyfin.models.SyncPlayGroup>>(emptyList()) }
+                var hubGroupsLoading by remember { mutableStateOf(false) }
+                val canQueryServer = isServerAuthenticated && !effectiveOffline
+                val refreshHubParties: () -> Unit = {
+                    if (canQueryServer) {
+                        hubGroupsLoading = true
+                        coroutineScope.launch {
+                            hubSyncPlayGroups = runCatching { repository.getSyncPlayGroups() }.getOrDefault(emptyList())
+                            hubGroupsLoading = false
+                        }
+                    } else {
+                        hubSyncPlayGroups = emptyList()
+                    }
+                }
+                LaunchedEffect(showJoinWatchTogetherDialog, canQueryServer) {
+                    hubVideosLoading = true
+                    val options = mutableListOf<dev.spatialfin.localsync.service.WatchTogetherVideoOption>()
+                    val seenIds = mutableSetOf<String>()
+                    runCatching { repository.getDownloads() }.getOrDefault(emptyList()).forEach { item ->
+                        val kind = when (item) {
+                            is SpatialFinMovie -> "Movie"
+                            is SpatialFinEpisode -> "Episode"
+                            else -> null
+                        } ?: return@forEach
+                        val key = "jf:${item.id}"
+                        if (seenIds.add(key)) {
+                            val sub = (item as? SpatialFinEpisode)?.let { ep ->
+                                listOfNotNull(ep.seriesName, "S${ep.parentIndexNumber}E${ep.indexNumber}").joinToString(" · ")
+                            }
+                            options += dev.spatialfin.localsync.service.WatchTogetherVideoOption(
+                                id = key,
+                                title = item.name,
+                                subtitle = sub,
+                                badge = "Downloaded",
+                                isOfflineReady = true,
+                                jellyfinItemId = item.id,
+                                jellyfinItemKind = kind,
+                            )
+                        }
+                    }
+                    runCatching { localSyncEntry.localMediaRepository().getVideos() }.getOrDefault(emptyList()).take(12).forEach { local ->
+                        val key = "local:${local.mediaStoreId}"
+                        if (seenIds.add(key)) {
+                            options += dev.spatialfin.localsync.service.WatchTogetherVideoOption(
+                                id = key,
+                                title = local.name,
+                                subtitle = local.folderName,
+                                badge = "Local",
+                                isOfflineReady = true,
+                                localMediaStoreId = local.mediaStoreId,
+                            )
+                        }
+                    }
+                    if (canQueryServer) {
+                        runCatching { repository.getResumeItems() }.getOrDefault(emptyList()).take(12).forEach { item ->
+                            val kind = when (item) {
+                                is SpatialFinMovie -> "Movie"
+                                is SpatialFinEpisode -> "Episode"
+                                else -> null
+                            } ?: return@forEach
+                            val key = "jf:${item.id}"
+                            if (seenIds.add(key)) {
+                                val sub = (item as? SpatialFinEpisode)?.let { ep ->
+                                    listOfNotNull(ep.seriesName, "S${ep.parentIndexNumber}E${ep.indexNumber}").joinToString(" · ")
+                                }
+                                options += dev.spatialfin.localsync.service.WatchTogetherVideoOption(
+                                    id = key,
+                                    title = item.name,
+                                    subtitle = sub,
+                                    badge = "Continue Watching",
+                                    isOfflineReady = false,
+                                    jellyfinItemId = item.id,
+                                    jellyfinItemKind = kind,
+                                )
+                            }
+                        }
+                    }
+                    hubVideos = options
+                    hubVideosLoading = false
+                    refreshHubParties()
+                }
+                dev.jdtech.jellyfin.player.beam.WatchTogetherHubDialog(
+                    sessionManager = localSyncEntry.localSyncSessionManager(),
+                    systemModalGraceState = localSyncEntry.systemModalGraceState(),
+                    videoOptions = hubVideos,
+                    videoOptionsLoading = hubVideosLoading,
+                    canUseServerSyncPlay = canQueryServer,
+                    jellyfinGroups = hubSyncPlayGroups,
+                    jellyfinGroupsLoading = hubGroupsLoading,
+                    onRefreshParties = refreshHubParties,
+                    onStartPartyForVideo = { option, mode ->
+                        showJoinWatchTogetherDialog = false
+                        val intent = when {
+                            option.localMediaStoreId != null -> BeamPlayerActivity.createIntentForLocalMedia(
+                                context = context,
+                                mediaStoreId = option.localMediaStoreId!!,
+                                openSyncPlayDialogOnStart = true,
+                                watchTogetherMode = mode.wireValue,
+                            )
+                            option.jellyfinItemId != null && option.jellyfinItemKind != null -> BeamPlayerActivity.createIntent(
+                                context = context,
+                                itemId = option.jellyfinItemId!!,
+                                itemKind = option.jellyfinItemKind!!,
+                                openSyncPlayDialogOnStart = true,
+                                watchTogetherMode = mode.wireValue,
+                            )
+                            else -> null
+                        }
+                        if (intent != null) {
+                            context.startActivity(intent)
+                        }
+                    },
+                    onBrowseLibraryToHost = {
+                        showJoinWatchTogetherDialog = false
+                        replaceRoot(
+                            if (canQueryServer) BeamNavEntry.Home else BeamNavEntry.Downloads,
+                        )
+                    },
+                    onJoinJellyfinGroup = if (canQueryServer) {
+                        { groupId ->
+                            showJoinWatchTogetherDialog = false
+                            context.startActivity(BeamPlayerActivity.createIntentForSyncPlayGroup(context, groupId))
+                        }
+                    } else {
+                        null
+                    },
+                    onJoinedGuest = {
+                        showJoinWatchTogetherDialog = false
+                        context.startActivity(BeamPlayerActivity.createIntentForLocalSyncGuest(context))
+                    },
+                    onDismiss = { showJoinWatchTogetherDialog = false },
+                )
+            }
 }
 }
 }
@@ -1871,6 +2026,7 @@ private fun BeamBottomNavigationRow(
     visibleTabs: List<BeamTab>,
     showSignInAction: Boolean = false,
     onSignInClick: () -> Unit = {},
+    onJoinWatchTogether: () -> Unit = {},
     onNavigate: (BeamRoute) -> Unit,
 ) {
     Surface(
@@ -1927,6 +2083,20 @@ private fun BeamBottomNavigationRow(
                         onClick = onSignInClick,
                     )
                 }
+                BeamNavCell(
+                    modifier = Modifier.weight(1f),
+                    icon = { tint ->
+                        Icon(
+                            imageVector = Icons.Rounded.People,
+                            contentDescription = "Join Watch Together",
+                            modifier = Modifier.size(22.dp),
+                            tint = tint,
+                        )
+                    },
+                    label = "Watch",
+                    selected = false,
+                    onClick = onJoinWatchTogether,
+                )
             }
         }
     }
@@ -1987,6 +2157,7 @@ private fun BeamSidebar(
     isOfflineMode: Boolean = false,
     showSignInAction: Boolean = false,
     onSignInClick: () -> Unit = {},
+    onJoinWatchTogether: () -> Unit = {},
     onNavigate: (BeamRoute) -> Unit,
     onReconnect: () -> Unit = {},
     voiceState: VoiceState = VoiceState.IDLE,
@@ -2130,6 +2301,32 @@ private fun BeamSidebar(
                     }
                 }
             }
+            Surface(
+                onClick = onJoinWatchTogether,
+                color = Color.Transparent,
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = if (isExpanded) 16.dp else 0.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = if (isExpanded) Arrangement.spacedBy(12.dp) else Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.People,
+                        contentDescription = "Join Watch Together",
+                        modifier = Modifier.size(22.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (isExpanded) {
+                        Text(
+                            text = "Watch Together",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
             // Cast peer rendered with the same row geometry so it lives in the
             // sidebar next to the Network tab. It opens the global FCast picker
             // rather than navigating to a destination.
@@ -2237,6 +2434,7 @@ private fun BeamWelcomeScreen(
     onConnectToServer: () -> Unit,
     onSetUpFromDevice: () -> Unit,
     onActivateStandalone: () -> Unit,
+    onJoinWatchTogether: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -2289,6 +2487,12 @@ private fun BeamWelcomeScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Continue without a server")
+                }
+                OutlinedButton(
+                    onClick = onJoinWatchTogether,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Join Watch Together")
                 }
             }
         }

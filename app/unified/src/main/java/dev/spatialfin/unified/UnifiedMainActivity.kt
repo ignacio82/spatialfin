@@ -243,6 +243,14 @@ class UnifiedMainActivity : AppCompatActivity(), EmbeddedHostMode.EmbeddedHostSt
     @Inject
     lateinit var xrPlayerSessionCoordinator: dev.jdtech.jellyfin.core.util.XrPlayerSessionCoordinator
 
+    @Inject
+    lateinit var localSyncSessionManager: dev.spatialfin.localsync.service.LocalSyncSessionManager
+
+    @Inject
+    lateinit var systemModalGraceState: dev.spatialfin.unified.applock.SystemModalGraceState
+
+    private val pendingWatchTogetherInvite = MutableStateFlow<String?>(null)
+
     private val llmModelManager: LlmModelManager by lazy(LazyThreadSafetyMode.NONE) {
         modelManager.get()
     }
@@ -428,10 +436,70 @@ class UnifiedMainActivity : AppCompatActivity(), EmbeddedHostMode.EmbeddedHostSt
         }
     }
 
+    private fun ingestWatchTogetherInvite(incoming: Intent?): Boolean {
+        val payload = dev.spatialfin.localsync.transport.WatchTogetherInviteShare.extractInvitePayload(this, incoming)
+        if (payload == null) {
+            if (incoming?.action == Intent.ACTION_VIEW &&
+                incoming.data?.host.equals(
+                    dev.spatialfin.localsync.transport.WatchTogetherInviteShare.INVITE_WEB_HOST,
+                    ignoreCase = true,
+                )
+            ) {
+                Timber.w("LocalSyncPlay: Watch Together link received but payload invalid/missing (path=%s)", incoming.data?.path)
+            }
+            return false
+        }
+        Timber.i("LocalSyncPlay: Ingested Watch Together invite from incoming intent (action=%s)", incoming?.action)
+        pendingWatchTogetherInvite.value = payload
+        incoming?.let {
+            it.action = null
+            it.data = null
+            it.clipData = null
+        }
+        return true
+    }
+
+    private fun joinWatchTogetherFromInvite(payload: String) {
+        val formFactor = when (deviceClass) {
+            DeviceClass.XR -> dev.spatialfin.localsync.protocol.LocalSyncFormFactor.XR
+            DeviceClass.TV -> dev.spatialfin.localsync.protocol.LocalSyncFormFactor.TV
+            else -> dev.spatialfin.localsync.protocol.LocalSyncFormFactor.BEAM
+        }
+        Timber.i("LocalSyncPlay: Joining Watch Party from Quick Share/deep-link invite (formFactor=%s)", formFactor)
+        android.widget.Toast.makeText(this, "Joining Watch Party…", android.widget.Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            systemModalGraceState.acquireExtendedGrace(45_000L)
+            val result = try {
+                localSyncSessionManager.joinViaQrText(payload, formFactor)
+            } finally {
+                systemModalGraceState.releaseExtendedGrace()
+            }
+            if (result.isSuccess) {
+                Timber.i("LocalSyncPlay: Joined Watch Party from invite; launching Guest player")
+                val playerIntent = when (deviceClass) {
+                    DeviceClass.XR -> dev.jdtech.jellyfin.player.xr.XrPlayerActivity.createIntentForLocalSyncGuest(this@UnifiedMainActivity).also {
+                        dev.jdtech.jellyfin.core.util.XrPlayerSessionClient.notifyPendingLaunch(it)
+                    }
+                    DeviceClass.TV -> TvPlayerActivity.createIntentForLocalSyncGuest(this@UnifiedMainActivity)
+                    else -> BeamPlayerActivity.createIntentForLocalSyncGuest(this@UnifiedMainActivity)
+                }
+                startActivity(playerIntent)
+            } else {
+                val err = result.exceptionOrNull()
+                Timber.w(err, "LocalSyncPlay: Failed to join Watch Party from invite")
+                val reason = err?.localizedMessage ?: "Unable to join Watch Party"
+                android.widget.Toast.makeText(this@UnifiedMainActivity, reason, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         appLockManager.refreshState()
+        if (ingestWatchTogetherInvite(intent)) {
+            return
+        }
         val isPlayOrVideo =
             (intent.action == Intent.ACTION_VIEW && PlayDeepLink.parse(intent.data) != null) ||
                 ViewVideoPolicy.shouldHandleIntent(this, intent)
@@ -577,7 +645,8 @@ class UnifiedMainActivity : AppCompatActivity(), EmbeddedHostMode.EmbeddedHostSt
         // Refresh lock state BEFORE evaluating incoming ACTION_VIEW / PlayDeepLink intents.
         appLockManager.refreshState()
 
-        if (ingestIncomingViewOrPlayIntent(intent, finishAfterLaunch = true)) {
+        val handledWatchTogetherInvite = ingestWatchTogetherInvite(intent)
+        if (!handledWatchTogetherInvite && ingestIncomingViewOrPlayIntent(intent, finishAfterLaunch = true)) {
             finish()
             return
         }
@@ -881,6 +950,13 @@ class UnifiedMainActivity : AppCompatActivity(), EmbeddedHostMode.EmbeddedHostSt
                             pendingOpenUsbInitDialog.value = false
                         }
                     }
+                }
+
+                val pendingWatchInvite by pendingWatchTogetherInvite.collectAsStateWithLifecycle()
+                LaunchedEffect(pendingWatchInvite) {
+                    val payload = pendingWatchInvite ?: return@LaunchedEffect
+                    pendingWatchTogetherInvite.value = null
+                    joinWatchTogetherFromInvite(payload)
                 }
 
                 val pendingViewVideo by viewModel.pendingViewVideoIntent.collectAsStateWithLifecycle()

@@ -280,6 +280,7 @@ fun SpatialPlayerScreen(
     subtitleStreamIndex: Int? = null,
     subtitlesDisabled: Boolean = false,
     openSyncPlayDialogOnStart: Boolean = false,
+    preferredWatchTogetherMode: dev.spatialfin.localsync.service.WatchTogetherPreferredMode = dev.spatialfin.localsync.service.WatchTogetherPreferredMode.AUTO,
     libassRenderer: LibassRenderer?,
     onSearchQuery: suspend (String) -> List<SpatialFinItem>,
     onLaunchSearchResult: (SpatialFinItem) -> Unit,
@@ -301,6 +302,9 @@ fun SpatialPlayerScreen(
     spatialAudioController: XrSpatialAudioController? = null,
     ephemeralDekReady: Boolean = true,
     isAuthenticated: Boolean = true,
+    isLocalSyncGuest: Boolean = false,
+    joinSyncPlayGroupId: UUID? = null,
+    localSyncBridge: dev.spatialfin.localsync.ipc.LocalSyncBridgeIpcClient? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -310,6 +314,9 @@ fun SpatialPlayerScreen(
     val forceClosed by viewModel.forceClosed.collectAsState()
     val transcodeState by viewModel.onDeviceTranscodeState.collectAsState()
     val syncPlayState by viewModel.syncPlayState.collectAsState()
+    val localSyncUiState = localSyncBridge?.uiState?.collectAsState()?.value
+        ?: dev.spatialfin.localsync.service.LocalSyncUiState()
+    val localSyncLanHosts = localSyncBridge?.discoveredHosts?.collectAsState()?.value ?: emptyList()
     val theaterSnapshot by dev.jdtech.jellyfin.player.core.splitav.SplitAvTheaterBridge.snapshot.collectAsState()
     val player by viewModel.playerFlow.collectAsState()
 
@@ -778,9 +785,14 @@ fun SpatialPlayerScreen(
     }
 
     LaunchedEffect(openSyncPlayDialogOnStart, canUseServerFeatures) {
-        if (openSyncPlayDialogOnStart && canUseServerFeatures) {
+        if (openSyncPlayDialogOnStart) {
             activeDialog = "syncplay"
-            viewModel.refreshSyncPlayGroups()
+            if (canUseServerFeatures) {
+                viewModel.refreshSyncPlayGroups()
+            }
+            localSyncBridge?.dispatchUiAction(
+                dev.spatialfin.localsync.service.LocalSyncUiAction.StartLanDiscovery,
+            )
         }
     }
 
@@ -2298,6 +2310,8 @@ fun SpatialPlayerScreen(
     }
 
     val playerMediaKey = when {
+        isLocalSyncGuest -> "localsync:guest"
+        joinSyncPlayGroupId != null -> "syncplay:join:$joinSyncPlayGroupId"
         mediaUri != null -> "uri:$mediaUri:start=$startFromBeginning"
         localMediaId != null -> "local:$localMediaId:start=$startFromBeginning"
         networkVideoId != null -> "network:$networkVideoId:start=$startFromBeginning"
@@ -2346,6 +2360,13 @@ fun SpatialPlayerScreen(
             firstVideoFrameRendered = false
             Timber.i("XR_VIDEO: initializing player media key=%s", playerMediaKey)
             when {
+                isLocalSyncGuest -> {
+                    Timber.i("XR_VIDEO: Local Watch Together Guest active; awaiting Host LOAD_ITEM")
+                }
+                joinSyncPlayGroupId != null -> {
+                    Timber.i("XR_VIDEO: joining Jellyfin SyncPlay group %s directly", joinSyncPlayGroupId)
+                    viewModel.joinSyncPlayGroupDirect(joinSyncPlayGroupId)
+                }
                 mediaUri != null -> {
                     viewModel.initializeUriPlayer(
                         uri = mediaUri,
@@ -3220,6 +3241,7 @@ fun SpatialPlayerScreen(
                                 durationMs = duration,
                                 clockFontSize = 64.sp,
                                 etaFontSize = 36.sp,
+                                statusBadge = localSyncUiState.attributionBadge(),
                             )
                         }
                     }
@@ -3481,13 +3503,16 @@ fun SpatialPlayerScreen(
                                     castActive = fcastCastingState ==
                                         dev.jdtech.jellyfin.fcast.sender.FCastCastingController.Status.Casting,
                                     onSyncPlayClick = {
+                                        activeDialog = "syncplay"
                                         if (canUseServerFeatures) {
-                                            activeDialog = "syncplay"
                                             viewModel.refreshSyncPlayGroups()
-                                            resetAutoHide()
                                         }
+                                        localSyncBridge?.dispatchUiAction(
+                                            dev.spatialfin.localsync.service.LocalSyncUiAction.StartLanDiscovery,
+                                        )
+                                        resetAutoHide()
                                     },
-                                    syncPlayActive = syncPlayState.activeGroup != null,
+                                    syncPlayActive = syncPlayState.activeGroup != null || localSyncUiState.active,
                                     onCastCrewClick = { activeDialog = "cast_crew"; resetAutoHide() },
                                     onVoiceClick = {
                                         requestVoiceCommand()
@@ -3550,6 +3575,39 @@ fun SpatialPlayerScreen(
                                 theaterSnapshot = theaterSnapshot,
                                 onFoldBackToLocal = if (splitAvVideoRole) onEndSplitAvFromMaster else null,
                                 onTriggerAutoSync = triggerXrAutoSync,
+                                onTogglePlayPause = if (localSyncUiState.active) {
+                                    {
+                                        if (isPlaying) {
+                                            viewModel.localSyncCoordinator?.onUserPause()
+                                        } else {
+                                            viewModel.localSyncCoordinator?.onUserPlay()
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
+                                onSeekBack = if (localSyncUiState.active) {
+                                    {
+                                        val backInc = viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekBackInc)
+                                        viewModel.localSyncCoordinator?.onUserSeek((player.currentPosition - backInc).coerceAtLeast(0L))
+                                    }
+                                } else {
+                                    null
+                                },
+                                onSeekForward = if (localSyncUiState.active) {
+                                    {
+                                        val fwdInc = viewModel.appPreferences.getValue(viewModel.appPreferences.playerSeekForwardInc)
+                                        val maxDur = duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                                        viewModel.localSyncCoordinator?.onUserSeek((player.currentPosition + fwdInc).coerceAtMost(maxDur))
+                                    }
+                                } else {
+                                    null
+                                },
+                                onSeekTo = if (localSyncUiState.active) {
+                                    { targetMs -> viewModel.localSyncCoordinator?.onUserSeek(targetMs) }
+                                } else {
+                                    null
+                                },
                             )
                         }
 
@@ -3896,15 +3954,112 @@ fun SpatialPlayerScreen(
                             }
                         }
                     }
-                    if (activeDialog == "syncplay" && canUseServerFeatures) {
-                        SpatialDialog(onDismissRequest = { activeDialog = null }) {
+                    if (activeDialog == "syncplay") {
+                        SpatialDialog(
+                            onDismissRequest = {
+                                localSyncBridge?.dispatchUiAction(
+                                    dev.spatialfin.localsync.service.LocalSyncUiAction.StopLanDiscovery,
+                                )
+                                activeDialog = null
+                            },
+                        ) {
+                            val currentItemForHost by viewModel.currentPlayerItemFlow.collectAsState()
+                            val resolvedMediaUri = viewModel.currentMediaUri?.toString()
+                                ?: currentItemForHost?.mediaSourceUri
                             SyncPlayDialogContent(
                                 state = syncPlayState,
                                 onRefresh = { viewModel.refreshSyncPlayGroups() },
                                 onCreateGroup = { viewModel.createSyncPlayGroup() },
                                 onJoinGroup = { viewModel.joinSyncPlayGroup(it) },
                                 onLeaveGroup = { viewModel.leaveSyncPlayGroup() },
-                                onDismiss = { activeDialog = null },
+                                onDismiss = {
+                                    localSyncBridge?.dispatchUiAction(
+                                        dev.spatialfin.localsync.service.LocalSyncUiAction.StopLanDiscovery,
+                                    )
+                                    activeDialog = null
+                                },
+                                canUseServerFeatures = canUseServerFeatures,
+                                localSyncUiState = localSyncUiState,
+                                discoveredLanHosts = localSyncLanHosts,
+                                canHostLocalSync = !isLocalSyncGuest && currentItemForHost != null,
+                                currentMediaUriString = resolvedMediaUri,
+                                isCurrentItemJellyfin = currentItemForHost?.contentSource == dev.jdtech.jellyfin.player.core.domain.models.PlayerContentSource.JELLYFIN,
+                                autoStartOnOpen = openSyncPlayDialogOnStart,
+                                preferredMode = preferredWatchTogetherMode,
+                                statsForNerdsEnabled = statsForNerdsEnabled,
+                                onToggleStatsForNerds = { statsForNerdsEnabled = !statsForNerdsEnabled },
+                                onStartLocalLanHost = {
+                                    val item = viewModel.currentPlayerItemFlow.value ?: return@SyncPlayDialogContent
+                                    val uriStr = viewModel.currentMediaUri?.toString() ?: item.mediaSourceUri
+                                    if (uriStr.isBlank()) return@SyncPlayDialogContent
+                                    val ext = uriStr.substringBefore('?').substringAfterLast('.', "mkv").lowercase()
+                                    val mime = item.mimeType ?: "video/x-matroska"
+                                    localSyncBridge?.dispatchUiAction(
+                                        dev.spatialfin.localsync.service.LocalSyncUiAction.StartHost(
+                                            underlay = dev.spatialfin.localsync.protocol.LocalSyncUnderlay.LAN,
+                                            mediaUriString = uriStr,
+                                            title = item.name,
+                                            durationMs = player.duration.takeIf { it > 0L } ?: item.runtimeMs,
+                                            mimeType = mime,
+                                            fileExtension = ext,
+                                            encryptedAtRest = uriStr.contains(".enc", ignoreCase = true),
+                                            startPositionMs = player.currentPosition.coerceAtLeast(0L),
+                                            formFactor = dev.spatialfin.localsync.protocol.LocalSyncFormFactor.XR,
+                                        ),
+                                    )
+                                },
+                                onJoinLocalLanHost = { ip, port ->
+                                    localSyncBridge?.dispatchUiAction(
+                                        dev.spatialfin.localsync.service.LocalSyncUiAction.JoinLanHost(
+                                            hostIp = ip,
+                                            httpPort = port,
+                                            formFactor = dev.spatialfin.localsync.protocol.LocalSyncFormFactor.XR,
+                                        ),
+                                    )
+                                },
+                                onApproveLocalPeer = { pairId ->
+                                    localSyncBridge?.dispatchUiAction(
+                                        dev.spatialfin.localsync.service.LocalSyncUiAction.ApprovePeer(pairId),
+                                    )
+                                },
+                                onRejectLocalPeer = { pairId ->
+                                    localSyncBridge?.dispatchUiAction(
+                                        dev.spatialfin.localsync.service.LocalSyncUiAction.RejectPeer(pairId),
+                                    )
+                                },
+                                onRotateLocalQr = {
+                                    localSyncBridge?.dispatchUiAction(
+                                        dev.spatialfin.localsync.service.LocalSyncUiAction.RotateQr,
+                                    )
+                                },
+                                onKeepWaitingLocal = {
+                                    localSyncBridge?.dispatchUiAction(
+                                        dev.spatialfin.localsync.service.LocalSyncUiAction.KeepWaiting,
+                                    )
+                                },
+                                onContinueSoloLocal = {
+                                    localSyncBridge?.dispatchUiAction(
+                                        dev.spatialfin.localsync.service.LocalSyncUiAction.ContinueSolo,
+                                    )
+                                },
+                                onAdjustLocalBtNudge = { delta ->
+                                    localSyncBridge?.dispatchUiAction(
+                                        dev.spatialfin.localsync.service.LocalSyncUiAction.SetBtNudge(
+                                            localSyncUiState.btNudgeMs + delta,
+                                        ),
+                                    )
+                                },
+                                onResetLocalBtNudge = {
+                                    localSyncBridge?.dispatchUiAction(
+                                        dev.spatialfin.localsync.service.LocalSyncUiAction.SetBtNudge(0L),
+                                    )
+                                },
+                                onLeaveLocalSync = {
+                                    localSyncBridge?.dispatchUiAction(
+                                        dev.spatialfin.localsync.service.LocalSyncUiAction.Leave,
+                                    )
+                                    activeDialog = null
+                                },
                             )
                         }
                     }

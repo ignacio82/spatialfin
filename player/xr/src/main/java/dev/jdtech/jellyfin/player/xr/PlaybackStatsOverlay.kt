@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import dev.jdtech.jellyfin.player.core.splitav.TheaterHudHelpers
 import dev.jdtech.jellyfin.player.local.presentation.GlassesPlaybackTelemetry
+import dev.jdtech.jellyfin.player.local.presentation.LocalSyncPlaybackTelemetry
 import dev.jdtech.jellyfin.player.local.presentation.PlaybackStatsSnapshot
 import dev.jdtech.jellyfin.player.local.presentation.PlayerViewModel
 import java.util.Locale
@@ -188,6 +189,7 @@ fun PlaybackStatsOverlay(
         )
         val theater = snapshot.theaterAudioTelemetry
         val glasses = snapshot.glassesTelemetry
+        val localSync = snapshot.localSyncTelemetry
         if (theater != null && glasses != null) {
             Spacer(modifier = Modifier.height(4.dp))
             Row(
@@ -215,7 +217,70 @@ fun PlaybackStatsOverlay(
             Spacer(modifier = Modifier.height(4.dp))
             GlassesStatsSection(glasses = glasses)
         }
+        if (localSync != null) {
+            Spacer(modifier = Modifier.height(4.dp))
+            LocalSyncStatsSection(localSync = localSync)
+        }
         Spacer(modifier = Modifier.height(2.dp))
+    }
+}
+
+@Composable
+private fun LocalSyncStatsSection(
+    localSync: LocalSyncPlaybackTelemetry,
+) {
+    Text(
+        text = "Watch Together",
+        style = MaterialTheme.typography.labelMedium,
+        color = Color(0xFFFFB74D),
+        fontWeight = FontWeight.SemiBold,
+    )
+    StatsRow(
+        label = "Role/Link",
+        value = "${localSync.role} · ${localSync.underlay} · ${localSync.peerCount} peers",
+    )
+    localSync.endpointLabel.takeIf { it.isNotBlank() }?.let { endpoint ->
+        StatsRow(
+            label = "Endpoint",
+            value = endpoint,
+        )
+    }
+    StatsRow(
+        label = "Clock/Drift",
+        value = String.format(
+            Locale.US,
+            "RTT %d ms · θ %+d ms · Drift %+d ms",
+            localSync.rttMs,
+            localSync.clockOffsetMs,
+            localSync.smoothedDriftMs,
+        ),
+    )
+    StatsRow(
+        label = "Correction",
+        value = String.format(
+            Locale.US,
+            "Speed %.3fx · Hard seeks(30s) %d",
+            localSync.playbackSpeed,
+            localSync.hardSeekCount30s,
+        ),
+    )
+    val transferredMb = localSync.httpBytesTransferred / (1024.0 * 1024.0)
+    val ramBufSec = localSync.guestRamBufferMs / 1_000.0
+    StatsRow(
+        label = "HTTP/RAM",
+        value = String.format(
+            Locale.US,
+            "%.1f MiB · Err %d · Buf %.1fs",
+            transferredMb,
+            localSync.httpErrorCount,
+            ramBufSec,
+        ),
+    )
+    localSync.lastPauseCause?.takeIf { it.isNotBlank() }?.let { cause ->
+        StatsRow(
+            label = "Last Pause",
+            value = cause,
+        )
     }
 }
 

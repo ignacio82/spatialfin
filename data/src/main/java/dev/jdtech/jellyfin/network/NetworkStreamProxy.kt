@@ -263,101 +263,20 @@ class NetworkStreamProxy(
         }
     }
 
-    private data class ParsedHttpHead(
-        val requestLine: String,
-        val headers: Map<String, String>,
-        val tooLarge: Boolean = false,
-    )
-
-    private fun readHttpRequestHead(input: InputStream): ParsedHttpHead? {
-        val raw = ByteArrayOutputStream()
-        var totalBytes = 0
-        var last0 = -1
-        var last1 = -1
-        var last2 = -1
-        var last3 = -1
-        while (true) {
-            val b = input.read()
-            if (b == -1) break
-            totalBytes++
-            if (totalBytes > MAX_HEADER_BYTES) {
-                return ParsedHttpHead("", emptyMap(), tooLarge = true)
-            }
-            raw.write(b)
-            last0 = last1
-            last1 = last2
-            last2 = last3
-            last3 = b
-            if (last0 == '\r'.code && last1 == '\n'.code && last2 == '\r'.code && last3 == '\n'.code) {
-                break
-            }
-        }
-        val text = raw.toString(Charsets.ISO_8859_1.name())
-        val lines = text.split("\r\n")
-        val requestLine = lines.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return null
-        val headers = mutableMapOf<String, String>()
-        var headerCount = 0
-        for (i in 1 until lines.size) {
-            val line = lines[i]
-            if (line.isEmpty()) break
-            headerCount++
-            if (headerCount > MAX_HEADER_COUNT) {
-                return ParsedHttpHead("", emptyMap(), tooLarge = true)
-            }
-            val colonIndex = line.indexOf(':')
-            if (colonIndex > 0) {
-                headers[line.substring(0, colonIndex).trim().lowercase()] =
-                    line.substring(colonIndex + 1).trim()
-            }
-        }
-        return ParsedHttpHead(requestLine, headers)
-    }
+    private fun readHttpRequestHead(input: InputStream): ParsedHttpHead? =
+        HttpRangeParser.readHttpRequestHead(
+            input = input,
+            maxHeaderBytes = MAX_HEADER_BYTES,
+            maxHeaderCount = MAX_HEADER_COUNT,
+        )
 
     private fun hasTraversalSegment(path: String): Boolean {
         val segments = path.split('/', '\\')
         return segments.any { it == "." || it == ".." }
     }
 
-    internal fun parseRangeStrict(rangeHeader: String?, fileSize: Long): Pair<Long, Long>? {
-        if (fileSize < 0L) return null
-        if (rangeHeader == null) {
-            return if (fileSize == 0L) 0L to -1L else 0L to (fileSize - 1L)
-        }
-        if (fileSize == 0L) return null
-        if (!rangeHeader.startsWith("bytes=", ignoreCase = true)) return null
-
-        val spec = rangeHeader.substring(6).trim()
-        if (spec.isEmpty() || ',' in spec) return null
-
-        val dashIdx = spec.indexOf('-')
-        if (dashIdx == -1) return null
-
-        val startPart = spec.substring(0, dashIdx).trim()
-        val endPart = spec.substring(dashIdx + 1).trim()
-
-        val start: Long
-        val end: Long
-        if (startPart.isEmpty()) {
-            // Suffix range: bytes=-N
-            val suffix = endPart.toLongOrNull() ?: return null
-            if (suffix <= 0L) return null
-            start = maxOf(fileSize - suffix, 0L)
-            end = fileSize - 1L
-        } else {
-            start = startPart.toLongOrNull() ?: return null
-            end = if (endPart.isEmpty()) {
-                fileSize - 1L
-            } else {
-                val parsedEnd = endPart.toLongOrNull() ?: return null
-                minOf(parsedEnd, fileSize - 1L)
-            }
-        }
-
-        if (start < 0L || end < start || start >= fileSize || end >= fileSize) {
-            return null
-        }
-        return start to end
-    }
+    internal fun parseRangeStrict(rangeHeader: String?, fileSize: Long): Pair<Long, Long>? =
+        HttpRangeParser.parseRangeStrict(rangeHeader, fileSize)
 
     private fun parseQueryString(query: String): Map<String, String> {
         return query.split("&").mapNotNull { param ->

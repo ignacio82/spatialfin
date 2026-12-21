@@ -41,6 +41,7 @@ dependencies {
     implementation(projects.player.local)
     implementation(projects.player.session)
     implementation(projects.settings)
+    implementation(projects.localsync)
 
     implementation(libs.androidx.activity)
     implementation(libs.androidx.activity.compose)
@@ -57,6 +58,7 @@ dependencies {
     implementation(libs.androidx.media3.session)
     implementation(libs.hilt.android)
     implementation(libs.kotlinx.collections.immutable)
+    implementation(libs.okhttp)
     implementation(libs.timber)
 
     ksp(libs.hilt.compiler)

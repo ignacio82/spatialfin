@@ -14,6 +14,9 @@ import dev.jdtech.jellyfin.player.core.splitav.TheaterRoomSummaryContract
 import dev.jdtech.jellyfin.player.core.splitav.TheaterSessionSnapshot
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import dev.jdtech.jellyfin.settings.domain.TheaterAvrTokenStore
+import dev.spatialfin.unified.sync.ActiveSyncMode
+import dev.spatialfin.unified.sync.PlaybackSyncArbiter
+import dev.spatialfin.unified.sync.SyncModeAcquireResult
 import java.net.URI
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -43,6 +46,7 @@ class SplitAvController @Inject constructor(
     okHttpClient: OkHttpClient,
     private val appPreferences: AppPreferences,
     private val theaterAvrTokenStore: TheaterAvrTokenStore,
+    private val playbackSyncArbiter: PlaybackSyncArbiter,
 ) {
     enum class State {
         Idle,
@@ -121,7 +125,12 @@ class SplitAvController @Inject constructor(
         scope.launch {
             combine(_activeProtocol, fcastEngine.state, sendspinEngine.state) { protocol, fc, sa ->
                 if (protocol == CastProtocol.SendspinAvr) sa else fc
-            }.collect { _state.value = it }
+            }.collect { next ->
+                _state.value = next
+                if (next == State.Idle || next == State.Stopped) {
+                    playbackSyncArbiter.release(ActiveSyncMode.SPLIT_AV)
+                }
+            }
         }
         scope.launch {
             combine(_activeProtocol, fcastEngine.lastDriftMs, sendspinEngine.lastDriftMs) { protocol, fc, sa ->
@@ -192,6 +201,10 @@ class SplitAvController @Inject constructor(
         learnedCodecCorrections: Map<String, Int> = emptyMap(),
         routeFingerprint: String? = null,
     ) {
+        if (playbackSyncArbiter.tryAcquire(ActiveSyncMode.SPLIT_AV) is SyncModeAcquireResult.Conflict) {
+            emitTheaterToast("Stop Local Watch Together before starting Split A/V")
+            return
+        }
         if (_activeProtocol.value == CastProtocol.SendspinAvr) {
             sendspinEngine.stop("switched_to_fcast")
         }
@@ -208,6 +221,10 @@ class SplitAvController @Inject constructor(
     }
 
     suspend fun startSendspinAvr(config: SendspinAvrSessionConfig): Boolean {
+        if (playbackSyncArbiter.tryAcquire(ActiveSyncMode.SPLIT_AV) is SyncModeAcquireResult.Conflict) {
+            emitTheaterToast("Stop Local Watch Together before starting Theater Audio")
+            return false
+        }
         if (_activeProtocol.value == CastProtocol.FCast && fcastEngine.state.value != State.Idle) {
             fcastEngine.stop("switched_to_sendspin_avr")
         }

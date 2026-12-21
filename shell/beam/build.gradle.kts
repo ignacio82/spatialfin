@@ -32,6 +32,7 @@ dependencies {
     // Beam nav root reaches the moved HomeVoiceController + player.xr.voice types.
     implementation(projects.player.beam)
     implementation(projects.glasses)
+    implementation(projects.localsync)
     implementation(libs.timber)
 
     implementation(libs.androidx.core)

@@ -41,6 +41,7 @@ class AudioSyncOffsetSink(
                 (inputFormat.pcmEncoding != Format.NO_VALUE &&
                     inputFormat.pcmEncoding != C.ENCODING_INVALID &&
                     Util.isEncodingLinearPcm(inputFormat.pcmEncoding))
+        syncController.setCurrentFormatPcm(isCurrentFormatPcm)
         super.configure(audioSinkConfig)
     }
 

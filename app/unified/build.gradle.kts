@@ -125,6 +125,16 @@ android {
         targetCompatibility = Versions.JAVA
     }
 
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/LICENSE.md",
+                "META-INF/NOTICE.md",
+                "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+            )
+        }
+    }
+
     lint {
         // Gate CI on *new* lint errors. Pre-existing issues are captured in the
         // committed baseline so the gate lands without a cleanup prerequisite;
@@ -158,6 +168,7 @@ dependencies {
     implementation(project(":core:ui"))
     implementation(project(":data"))
     implementation(project(":fcast"))
+    implementation(project(":localsync"))
     implementation(project(":fcast:session-ui"))
     implementation(project(":settings"))
     implementation(project(":setup"))

@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.view.Display
 import android.widget.Toast
@@ -40,6 +41,7 @@ import dev.jdtech.jellyfin.player.core.domain.models.PlayerContentSource
 import dev.jdtech.jellyfin.player.core.domain.models.PlayerItem
 import dev.jdtech.jellyfin.player.core.domain.models.PlayerPerson
 import dev.jdtech.jellyfin.player.core.domain.models.Trickplay
+import dev.jdtech.jellyfin.player.core.extractor.mkv.SideloadedSubtitleMediaSourceFactory
 import dev.jdtech.jellyfin.player.core.sync.AudioSubtitleSyncController
 import dev.jdtech.jellyfin.player.local.R
 import dev.jdtech.jellyfin.player.local.domain.PlaylistManager
@@ -412,6 +414,21 @@ constructor(
     val statsCollector = PlaybackStatsCollector()
     private var activeMediaIdForSyncReset: String? = null
 
+    @Volatile
+    var localSyncCoordinator: LocalSyncPlayerCoordinator? = null
+        private set
+
+    fun attachLocalSyncCoordinator(coordinator: LocalSyncPlayerCoordinator?) {
+        localSyncCoordinator = coordinator
+    }
+
+    val isLocalSyncActive: Boolean
+        get() = localSyncCoordinator?.isActive == true
+
+    val isLocalSyncGuest: Boolean
+        get() = localSyncCoordinator?.isGuest == true ||
+            currentPlayerItem()?.contentSource == PlayerContentSource.LOCAL_SYNC_GUEST
+
     fun setSubtitleOffsetMs(offsetMs: Long) = syncController.setSubtitleOffsetMs(offsetMs)
 
     fun adjustSubtitleOffsetMs(deltaMs: Long) = syncController.adjustSubtitleOffsetMs(deltaMs)
@@ -662,7 +679,7 @@ constructor(
             if (snap.isAuthenticated) {
                 launch {
                     repository.observePlayStateMessages().collect { message ->
-                        if (_forceClosed.value || isOfflineLocalPlayback) return@collect
+                        if (_forceClosed.value || isOfflineLocalPlayback || isLocalSyncActive || currentPlayerItem()?.contentSource?.allowsJellyfinRemoteControl == false) return@collect
                         message.data?.let { request ->
                             syncPlay.handlePlayStateMessage(request.command, request.seekPositionTicks)
                         }
@@ -670,25 +687,25 @@ constructor(
                 }
                 launch {
                     repository.observeSyncPlayCommandMessages().collect { msg ->
-                        if (_forceClosed.value || isOfflineLocalPlayback) return@collect
+                        if (_forceClosed.value || isOfflineLocalPlayback || isLocalSyncActive || currentPlayerItem()?.contentSource?.allowsJellyfinRemoteControl == false) return@collect
                         syncPlay.handleSyncPlayCommandMessage(msg)
                     }
                 }
                 launch {
                     repository.observeSyncPlayGroupUpdates().collect { msg ->
-                        if (_forceClosed.value || isOfflineLocalPlayback) return@collect
+                        if (_forceClosed.value || isOfflineLocalPlayback || isLocalSyncActive || currentPlayerItem()?.contentSource?.allowsJellyfinRemoteControl == false) return@collect
                         syncPlay.handleSyncPlayGroupUpdate(msg)
                     }
                 }
                 launch {
                     repository.observeGeneralCommandMessages().collect { msg ->
-                        if (_forceClosed.value || isOfflineLocalPlayback) return@collect
+                        if (_forceClosed.value || isOfflineLocalPlayback || isLocalSyncActive || currentPlayerItem()?.contentSource?.allowsJellyfinRemoteControl == false) return@collect
                         syncPlay.handleGeneralCommandMessage(msg)
                     }
                 }
                 launch {
                     repository.observeSocketState().collectLatest { state ->
-                        if (_forceClosed.value || isOfflineLocalPlayback) return@collectLatest
+                        if (_forceClosed.value || isOfflineLocalPlayback || isLocalSyncActive || currentPlayerItem()?.contentSource?.allowsJellyfinRemoteControl == false) return@collectLatest
                         syncPlay.handleSocketState(state)
                     }
                 }
@@ -872,7 +889,8 @@ constructor(
                 )
                 return true
             }
-            PlayerContentSource.UNIVERSAL -> return false
+            PlayerContentSource.UNIVERSAL,
+            PlayerContentSource.LOCAL_SYNC_GUEST -> return false
         }
     }
 
@@ -1084,6 +1102,8 @@ constructor(
         }
     }
 
+    fun canUseServerSyncPlay(): Boolean = isAuthenticatedSessionValidForWrites()
+
     fun refreshSyncPlayGroups() {
         if (!isAuthenticatedSessionValidForWrites()) return
         syncPlay.refreshGroups()
@@ -1096,6 +1116,21 @@ constructor(
 
     fun joinSyncPlayGroup(groupId: UUID) {
         if (!isAuthenticatedSessionValidForWrites()) return
+        syncPlay.joinGroup(groupId)
+    }
+
+    fun joinSyncPlayGroupDirect(groupId: UUID) {
+        if (_forceClosed.value || isMainProcessLocked()) return
+        val snap = activeSessionObserver.activeSessionState.value
+        if (!snap.isAuthenticated) return
+        if (boundSessionKey == null && !snap.serverId.isNullOrBlank() && snap.userId != null) {
+            boundSessionKey = BoundSessionKey(
+                serverId = snap.serverId,
+                userId = snap.userId,
+                sessionEpoch = snap.sessionEpoch,
+                isOfflineLocal = false,
+            )
+        }
         syncPlay.joinGroup(groupId)
     }
 
@@ -1814,6 +1849,60 @@ constructor(
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun initializeLocalSyncGuest(
+        item: PlayerItem,
+        mediaSourceFactory: MediaSource.Factory?,
+        startPositionMs: Long,
+    ) {
+        if (isMainProcessLocked() || _forceClosed.value) return
+        cancelInFlightInitialization()
+        syncController.resetForNewItem()
+        statsCollector.reset()
+        activeMediaIdForSyncReset = item.localSyncOpaqueId ?: item.itemId.toString()
+        player.removeListener(this)
+        player.addListener(this)
+
+        items = mutableListOf(item)
+        currentMediaItemIndex = 0
+        _currentPlayerItemFlow.value = item
+        currentMediaTitle = item.name
+        currentMediaUri = Uri.parse(item.mediaSourceUri)
+        boundSessionKey = null
+        currentMediaItemSegments = emptyList()
+        updateCurrentMediaSourceStreams(item.mediaStreams, null)
+        _uiState.update {
+            it.copy(
+                currentItemTitle = item.name,
+                currentItemId = item.itemId.toString(),
+                currentItemKind = if (item.seriesName != null) "Episode" else "Movie",
+                currentMediaSourceId = item.mediaSourceId,
+                currentChapters = item.chapters,
+                currentSeriesName = item.seriesName,
+                currentSeasonNumber = item.parentIndexNumber,
+                currentEpisodeNumber = item.indexNumber,
+                currentOverview = item.overview,
+                currentSegment = null,
+                nextEpisode = null,
+                playbackError = null,
+                currentPlaybackInfoLabel = "Watch Together · Direct",
+                currentTranscodeReason = null,
+                fileLoaded = false,
+            )
+        }
+
+        val mediaItem = item.toMediaItem()
+        val safeStartPos = startPositionMs.coerceAtLeast(0L)
+        val exo = player as? ExoPlayer
+        if (exo != null && mediaSourceFactory != null) {
+            exo.setMediaSource(mediaSourceFactory.createMediaSource(mediaItem), safeStartPos)
+        } else {
+            player.setMediaItem(mediaItem, safeStartPos)
+        }
+        player.playWhenReady = false
+        player.prepare()
+    }
+
     private fun PlayerItem.toMediaItem(): MediaItem {
         val streamUrl = mediaSourceUri
         val mediaSubtitles =
@@ -1834,10 +1923,24 @@ constructor(
             streamUrl,
             mediaSubtitles.size,
         )
+        val preserveEmbeddedSubtitles =
+            contentSource == PlayerContentSource.LOCAL_SYNC_GUEST ||
+                (!streamUrl.startsWith("http://", ignoreCase = true) && !streamUrl.startsWith("https://", ignoreCase = true))
+        val metadataBuilder = MediaMetadata.Builder().setTitle(name)
+        if (preserveEmbeddedSubtitles) {
+            metadataBuilder.setExtras(
+                Bundle().apply {
+                    putBoolean(
+                        SideloadedSubtitleMediaSourceFactory.EXTRA_REPLACES_EMBEDDED_SUBTITLES,
+                        false,
+                    )
+                },
+            )
+        }
         val builder = MediaItem.Builder()
             .setMediaId(itemId.toString())
             .setUri(streamUrl)
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(name).build())
+            .setMediaMetadata(metadataBuilder.build())
             .setSubtitleConfigurations(mediaSubtitles)
         val normalizedMimeType = when (mimeType?.lowercase()) {
             "hls", "application/x-mpegurl", "application/vnd.apple.mpegurl" -> androidx.media3.common.MimeTypes.APPLICATION_M3U8
@@ -1909,8 +2012,9 @@ constructor(
                                 )
                             }
                         }
-                        PlayerContentSource.UNIVERSAL -> {
-                            // No persistent tracking for universal sources yet
+                        PlayerContentSource.UNIVERSAL,
+                        PlayerContentSource.LOCAL_SYNC_GUEST -> {
+                            // Ephemeral sources never persist watch progress
                         }
                     }
                 } catch (e: Exception) {
@@ -1956,7 +2060,8 @@ constructor(
             Timber.tag("SegmentInfo").d("currentSegment: %s", currentSegment)
 
             if (
-                segmentsAutoSkip &&
+                !isLocalSyncActive &&
+                    segmentsAutoSkip &&
                     segmentsAutoSkipTypes.contains(currentSegment.type.toString()) &&
                     segmentsAutoSkipMode == Constants.PlayerMediaSegmentsAutoSkip.ALWAYS
             ) {
@@ -2171,6 +2276,14 @@ constructor(
                             if (appPreferences.getValue(appPreferences.playerTrickplay)) {
                                 getTrickplay(item)
                             }
+                        } else if (item.contentSource == PlayerContentSource.LOCAL_SYNC_GUEST) {
+                            updateCurrentMediaSourceStreams(item.mediaStreams, null)
+                            _uiState.update {
+                                it.copy(
+                                    currentPlaybackInfoLabel = "Watch Together · Direct",
+                                    currentTranscodeReason = null,
+                                )
+                            }
                         } else {
                             getSegments(item)
                             updateCurrentMediaSourceStreams(emptyList(), null)
@@ -2279,6 +2392,11 @@ constructor(
             // Capture and report stop synchronously before advancing or cancelling viewModelScope.
             reportPlaybackStoppedForCurrent(reachedEnd = true)
 
+            if (isLocalSyncActive || currentPlayerItem()?.contentSource?.exitsOnMediaEnd == false) {
+                localSyncCoordinator?.onItemEnded()
+                return
+            }
+
             val isEndedState = player.playbackState == ExoPlayer.STATE_ENDED
             viewModelScope.launch {
                 if (syncPlay.isActive() && !syncPlay.shouldSuppressEvents() && isAuthenticatedSessionValidForWrites()) {
@@ -2365,37 +2483,42 @@ constructor(
                 // (deduplicated with onPlayWhenReadyChanged and prepareForProcessTermination).
                 reportPlaybackStoppedForCurrent(reachedEnd = true)
 
-                val currentMediaId = player.currentMediaItem?.mediaId
-                val nextEpisode = _uiState.value.nextEpisode
-                val shouldAutoAdvance =
-                    if (syncPlay.isActive()) {
-                        syncPlay.currentPlaylistItemId != null && nextEpisode != null
-                    } else {
-                        player.hasNextMediaItem() || nextEpisode != null
-                    }
+                if (isLocalSyncActive || currentPlayerItem()?.contentSource?.exitsOnMediaEnd == false) {
+                    localSyncCoordinator?.onItemEnded()
+                } else {
+                    val currentMediaId = player.currentMediaItem?.mediaId
+                    val nextEpisode = _uiState.value.nextEpisode
+                    val shouldAutoAdvance =
+                        if (syncPlay.isActive()) {
+                            syncPlay.currentPlaylistItemId != null && nextEpisode != null
+                        } else {
+                            player.hasNextMediaItem() || nextEpisode != null
+                        }
 
-                if (shouldAutoAdvance && pendingAutoAdvanceMediaId != currentMediaId) {
-                    pendingAutoAdvanceMediaId = currentMediaId
-                    Timber.i(
-                        "Playback ended; auto advancing current=%s hasNextMediaItem=%b nextEpisode=%s queue=%s",
-                        currentMediaId,
-                        player.hasNextMediaItem(),
-                        nextEpisode?.itemId,
-                        playerQueueDebugString(),
-                    )
-                    skipToNextItem()
-                } else if (!shouldAutoAdvance) {
-                    pendingAutoAdvanceMediaId = null
-                    Timber.i(
-                        "Playback ended with no next item; navigating back current=%s queue=%s",
-                        currentMediaId,
-                        playerQueueDebugString(),
-                    )
-                    eventsChannel.trySend(PlayerEvents.NavigateBack)
+                    if (shouldAutoAdvance && pendingAutoAdvanceMediaId != currentMediaId) {
+                        pendingAutoAdvanceMediaId = currentMediaId
+                        Timber.i(
+                            "Playback ended; auto advancing current=%s hasNextMediaItem=%b nextEpisode=%s queue=%s",
+                            currentMediaId,
+                            player.hasNextMediaItem(),
+                            nextEpisode?.itemId,
+                            playerQueueDebugString(),
+                        )
+                        skipToNextItem()
+                    } else if (!shouldAutoAdvance) {
+                        pendingAutoAdvanceMediaId = null
+                        Timber.i(
+                            "Playback ended with no next item; navigating back current=%s queue=%s",
+                            currentMediaId,
+                            playerQueueDebugString(),
+                        )
+                        eventsChannel.trySend(PlayerEvents.NavigateBack)
+                    }
                 }
             }
         }
         lastPlaybackState = state
+        localSyncCoordinator?.notifyPlaybackStateChanged(state)
         Timber.d(
             "Changed player state to %s playWhenReady=%b isPlaying=%b posMs=%d mediaId=%s error=%s",
             stateString,
@@ -2568,7 +2691,17 @@ constructor(
             PlaybackException.ERROR_CODE_DECODING_FAILED -> true
             else -> false
         }
-        if (isDecodeOrFormatError &&
+        val isTransientIoError = error.errorCode in
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED..PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
+        if (isLocalSyncGuest && isTransientIoError) {
+            Timber.w("LocalSyncPlay: suppressing blocking error modal for transient Guest IO error=%s", error.errorCodeName)
+            return
+        }
+        if (isLocalSyncGuest && isDecodeOrFormatError) {
+            localSyncCoordinator?.onDecoderUnsupported(error.errorCodeName)
+        }
+        if (!isLocalSyncGuest &&
+            isDecodeOrFormatError &&
             triggerTranscodeFallback(
                 reason = "decode/format error code=${error.errorCode} (${error.errorCodeName})",
                 isAudioTrackError = isAudioTrackError,
@@ -2586,7 +2719,7 @@ constructor(
                     candidateLocalUri.startsWith("/"))
         val isLocalOrOfflineSource =
             isLocalFileOrContentUri && !isEncryptedLocalUri(candidateLocalUri)
-        val canTranscodeOffline = isDecodeOrFormatError && isLocalOrOfflineSource
+        val canTranscodeOffline = !isLocalSyncGuest && isDecodeOrFormatError && isLocalOrOfflineSource
 
         // Surface the failure instead of swallowing it into the log: without this
         // an undecodable stream (8K on a 4K decoder, an unsupported codec, a dead
@@ -2732,10 +2865,12 @@ constructor(
         }
         if (hasVideoTracks && !hasPlayableVideoTrack) {
             Timber.w("Media contains video tracks, but none are supported by this device's decoders")
-            if (triggerTranscodeFallback("unsupported video track (e.g. Dolby Vision Profile 5 without hardware decoder)")) {
+            if (isLocalSyncGuest) {
+                localSyncCoordinator?.onDecoderUnsupported("NO_SUPPORTED_VIDEO_TRACK")
+            } else if (triggerTranscodeFallback("unsupported video track (e.g. Dolby Vision Profile 5 without hardware decoder)")) {
                 return
             }
-            // If transcode fallback is not possible (e.g. local/SMB media or already attempted),
+            // If transcode fallback is not possible (e.g. local/SMB/Watch Together Guest media or already attempted),
             // pause playback and surface a clear error rather than playing audio without video.
             player.pause()
             _uiState.update {
@@ -2743,6 +2878,7 @@ constructor(
                     playbackError = PlaybackError(
                         message = application.getString(R.string.player_error_decode_unsupported),
                         detail = "NO_SUPPORTED_VIDEO_TRACK",
+                        canTranscodeOffline = false,
                     ),
                 )
             }
@@ -3122,8 +3258,10 @@ constructor(
                 }
             }
         }
-        if (shouldSkipToNextEpisode(segment)) {
+        if (shouldSkipToNextEpisode(segment) && !isLocalSyncActive) {
             skipToNextItem()
+        } else if (isLocalSyncActive) {
+            localSyncCoordinator?.onUserSkipIntro(segment.endTicks)
         } else {
             player.seekTo(segment.endTicks)
         }

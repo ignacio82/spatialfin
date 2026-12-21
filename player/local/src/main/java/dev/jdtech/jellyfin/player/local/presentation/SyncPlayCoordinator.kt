@@ -171,7 +171,7 @@ internal class SyncPlayCoordinator(
 
     fun joinGroup(groupId: UUID) {
         val currentItem = host.currentPlayerItem()
-        if (currentItem?.contentSource != PlayerContentSource.JELLYFIN) {
+        if (currentItem != null && currentItem.contentSource != PlayerContentSource.JELLYFIN) {
             _state.update {
                 it.copy(statusMessage = "SyncPlay is only available for Jellyfin playback")
             }
@@ -181,6 +181,9 @@ internal class SyncPlayCoordinator(
         scope.launch {
             _state.update { it.copy(isLoading = true, statusMessage = null) }
             runCatching {
+                    if (currentItem == null) {
+                        ensureRemotePlaybackSessionReady(force = true)
+                    }
                     repository.joinSyncPlayGroup(groupId)
                     repository.getSyncPlayGroups().firstOrNull { it.id == groupId }
                 }

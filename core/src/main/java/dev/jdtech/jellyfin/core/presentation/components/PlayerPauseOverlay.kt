@@ -58,6 +58,8 @@ fun PlayerPauseOverlay(
     /** Optional logo rendered top-left in place of the title text. Caller owns
      *  image loading (Coil lives in platform modules, not in :core). */
     logoSlot: (@Composable () -> Unit)? = null,
+    /** Optional Watch Together attribution badge rendered beneath the subtitle/clock. */
+    statusBadge: String? = null,
     /** When true, drops the dimming gradient and the top-left title/logo so only
      *  the top-right wall-clock remains. Used while the full player controls
      *  overlay is on-screen — the controls already show the logo and we don't
@@ -116,6 +118,18 @@ fun PlayerPauseOverlay(
                                 ),
                         )
                     }
+                    if (!statusBadge.isNullOrBlank()) {
+                        androidx.compose.foundation.text.BasicText(
+                            text = statusBadge,
+                            modifier = Modifier.padding(top = 6.dp),
+                            style =
+                                TextStyle(
+                                    color = Color(0xFF4FC3F7),
+                                    fontSize = subtitleFontSize,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                        )
+                    }
                 }
             }
             PauseClockContent(
@@ -125,6 +139,7 @@ fun PlayerPauseOverlay(
                 modifier = Modifier.align(Alignment.TopEnd),
                 clockFontSize = clockFontSize,
                 etaFontSize = etaFontSize,
+                statusBadge = if (minimal) statusBadge else null,
             )
         }
     }
@@ -148,6 +163,7 @@ fun PauseClockContent(
     modifier: Modifier = Modifier,
     clockFontSize: TextUnit = 18.sp,
     etaFontSize: TextUnit = 14.sp,
+    statusBadge: String? = null,
 ) {
     var tick by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(visible) {
@@ -182,6 +198,18 @@ fun PauseClockContent(
                     fontSize = etaFontSize,
                 ),
         )
+        if (!statusBadge.isNullOrBlank()) {
+            androidx.compose.foundation.text.BasicText(
+                text = statusBadge,
+                modifier = Modifier.padding(top = 4.dp),
+                style =
+                    TextStyle(
+                        color = Color(0xFF4FC3F7),
+                        fontSize = etaFontSize,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+            )
+        }
     }
 }
 

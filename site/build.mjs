@@ -595,6 +595,11 @@ export function buildSite({ rootDir = process.cwd(), outDir = '_site' } = {}) {
     copyDirRecursive(imagesSrc, path.resolve(absOut, 'images'));
   }
 
+  const wellKnownSrc = path.resolve(absRoot, 'site/well-known');
+  if (fs.existsSync(wellKnownSrc)) {
+    copyDirRecursive(wellKnownSrc, path.resolve(absOut, '.well-known'));
+  }
+
   copyDirRecursive(docsWebSrc, path.resolve(absOut, 'web'));
   fs.copyFileSync(docsCnameSrc, path.resolve(absOut, 'CNAME'));
 

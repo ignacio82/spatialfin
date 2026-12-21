@@ -28,6 +28,7 @@ TASKS=(
   ":shell:beam:compileDebugKotlin"
   ":shell:tv:compileDebugKotlin"
   ":core:ui:compileDebugKotlin"
+  ":localsync:compileDebugKotlin"
   ":settings:compileDebugKotlin"
 )
 

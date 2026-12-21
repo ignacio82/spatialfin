@@ -125,7 +125,7 @@ class XrPlayerSessionCoordinator @Inject constructor(
                 var previousCount = systemModalGraceState.activeCount.value
                 systemModalGraceState.activeCount.collectLatest { count ->
                     if (count > 0 && previousCount == 0) {
-                        armModalWatchdog(MODAL_GRACE_MAX_MS)
+                        armModalWatchdog(systemModalGraceState.requestedMaxGraceMs.value)
                     } else if (count == 0 && previousCount > 0) {
                         // Shorten remaining watchdog deadline to a 2 s handoff window so
                         // onActivityResult arriving before onStart() never self-locks.
@@ -304,6 +304,14 @@ class XrPlayerSessionCoordinator @Inject constructor(
         } else {
             armModalWatchdog(HANDOFF_GRACE_MS)
         }
+    }
+
+    fun setExtendedModalGracePending(clientToken: IBinder, maxGraceMs: Long) {
+        if (!appPreferences.isMainProcess) return
+        synchronized(lock) {
+            activeClients[clientToken]?.permissionPromptPending = true
+        }
+        armModalWatchdog(maxGraceMs.coerceIn(MODAL_GRACE_MAX_MS, 60_000L))
     }
 
     fun notifyMainSessionUpdated(newSessionEpoch: Long, newBaseUrl: String?) {
@@ -659,7 +667,12 @@ class XrPlayerSessionService : Service() {
                     data.enforceInterface(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
                     val token = data.readStrongBinder()
                     val pending = data.readInt() != 0
-                    coordinator.setPermissionPromptPending(token, pending)
+                    val maxGraceMs = if (data.dataAvail() >= 8) data.readLong() else 0L
+                    if (pending && maxGraceMs > 0L) {
+                        coordinator.setExtendedModalGracePending(token, maxGraceMs)
+                    } else {
+                        coordinator.setPermissionPromptPending(token, pending)
+                    }
                     reply?.writeNoException()
                     true
                 }
@@ -885,7 +898,9 @@ object XrPlayerSessionClient {
     }
 
     internal fun shouldForwardDiagnosticsLine(priority: Int, message: String): Boolean =
-        priority >= android.util.Log.WARN || message.startsWith("subtitle:")
+        priority >= android.util.Log.WARN ||
+            message.startsWith("subtitle:") ||
+            message.startsWith("LocalSyncPlay:")
 
     fun forwardDiagnosticsLine(priority: Int, tag: String?, message: String) {
         if (mainProcessCoordinator != null) return
@@ -1127,7 +1142,7 @@ object XrPlayerSessionClient {
         }
     }
 
-    fun setPermissionPromptPending(pending: Boolean) {
+    fun setPermissionPromptPending(pending: Boolean, maxGraceMs: Long = 0L) {
         val token = activeClientToken ?: return
         enqueueOrSend { binder ->
             val data = Parcel.obtain()
@@ -1136,6 +1151,9 @@ object XrPlayerSessionClient {
                 data.writeInterfaceToken(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
                 data.writeStrongBinder(token)
                 data.writeInt(if (pending) 1 else 0)
+                if (pending && maxGraceMs > 0L) {
+                    data.writeLong(maxGraceMs)
+                }
                 binder.transact(XrPlayerSessionCoordinator.TX_SET_PERMISSION_PROMPT_PENDING, data, reply, 0)
                 reply.readException()
             } finally {

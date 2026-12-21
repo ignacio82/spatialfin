@@ -149,6 +149,7 @@ internal fun TvNavigationRail(
     onSignInClick: () -> Unit,
     theaterRoomLabel: String?,
     onTheaterAudioClick: (() -> Unit)?,
+    onWatchTogetherClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val expandProgress by
@@ -160,9 +161,10 @@ internal fun TvNavigationRail(
     val density = LocalDensity.current
     val slideOffsetPx = with(density) { (TV_RAIL_EXPANDED_WIDTH - TV_RAIL_COLLAPSED_WIDTH).toPx() }
 
+    val hasWatchTogetherUtility = onWatchTogetherClick != null
     val hasTheaterUtility = onTheaterAudioClick != null
     val hasAccountUtility = showSignInAction || showUserSwitcher
-    val totalFooterRows = (if (hasTheaterUtility) 1 else 0) + (if (hasAccountUtility) 1 else 0)
+    val totalFooterRows = (if (hasWatchTogetherUtility) 1 else 0) + (if (hasTheaterUtility) 1 else 0) + (if (hasAccountUtility) 1 else 0)
     val totalRows = navItems.size + totalFooterRows
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -280,6 +282,20 @@ internal fun TvNavigationRail(
                                 .padding(vertical = 4.dp, horizontal = 8.dp)
                                 .height(1.dp)
                                 .background(Color.White.copy(alpha = 0.12f))
+                    )
+                }
+
+                if (hasWatchTogetherUtility) {
+                    val isLastRow = !hasTheaterUtility && !hasAccountUtility
+                    TvRailRow(
+                        label = "Watch Together",
+                        icon = androidx.compose.material.icons.Icons.Rounded.People,
+                        selected = false,
+                        expandProgress = expandProgress,
+                        isFirst = navItems.isEmpty(),
+                        isLast = isLastRow,
+                        contentFocusRequester = contentFocusRequester,
+                        onClick = { onWatchTogetherClick.invoke() },
                     )
                 }
 

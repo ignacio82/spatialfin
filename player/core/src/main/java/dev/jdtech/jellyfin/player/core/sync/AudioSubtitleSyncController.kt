@@ -31,6 +31,13 @@ class AudioSubtitleSyncController {
     private val _audioOffsetMs = MutableStateFlow(0L)
     val audioOffsetMs: StateFlow<Long> = _audioOffsetMs.asStateFlow()
 
+    private val _isCurrentFormatPcm = MutableStateFlow(true)
+    val isCurrentFormatPcm: StateFlow<Boolean> = _isCurrentFormatPcm.asStateFlow()
+
+    fun setCurrentFormatPcm(isPcm: Boolean) {
+        _isCurrentFormatPcm.value = isPcm
+    }
+
     fun setSubtitleOffsetMs(offsetMs: Long): Long {
         val clamped = offsetMs.coerceIn(MIN_SUBTITLE_OFFSET_MS, MAX_SUBTITLE_OFFSET_MS)
         currentSubtitleOffsetMsValue = clamped

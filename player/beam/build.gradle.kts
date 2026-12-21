@@ -40,6 +40,7 @@ dependencies {
     api(projects.player.xr)
     implementation(projects.fcast)
     implementation(projects.glasses)
+    implementation(projects.localsync)
 
     implementation(libs.jellyfin.core)
     implementation(projects.core)
@@ -69,6 +70,10 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.androidx.media3.exoplayer.dash)
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
     implementation(libs.hilt.android)
     implementation(libs.okhttp)
     implementation(libs.timber)

@@ -1,0 +1,4 @@
+SpatialFin 3.0.0:
+- Local Watch Together (Offline & LAN SyncPlay): download once and watch in sync across up to 5 devices (Phone, XR, TV) with no internet or Jellyfin server needed.
+- Unified Watch Together hub: pick Host from This Device or Jellyfin SyncPlay, or join via Android Quick Share, fast compact QR, or Same Wi-Fi discovery.
+- Independent audio/subtitle tracks, bidirectional pause/seek, ephemeral RAM-only TLS security, and ±500 ms per-Guest Bluetooth Sync Nudge.

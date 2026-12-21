@@ -28,6 +28,26 @@ data class GlassesPlaybackTelemetry(
 )
 
 /**
+ * Compact Watch Together telemetry owned by `:player:local` (mirroring [GlassesPlaybackTelemetry])
+ * so `:player:xr`, `:player:beam`, and `:player:tv` render live sync metrics without tight coupling.
+ */
+data class LocalSyncPlaybackTelemetry(
+    val role: String,
+    val underlay: String,
+    val endpointLabel: String,
+    val peerCount: Int,
+    val rttMs: Long? = null,
+    val clockOffsetMs: Long? = null,
+    val smoothedDriftMs: Long? = null,
+    val playbackSpeed: Float = 1.0f,
+    val hardSeekCount30s: Int = 0,
+    val httpBytesTransferred: Long = 0L,
+    val httpErrorCount: Long = 0L,
+    val guestRamBufferMs: Long = 0L,
+    val lastPauseCause: String? = null,
+)
+
+/**
  * Immutable snapshot of real-time playback diagnostics ("Stats for Nerds") across XR, Beam, and TV.
  */
 data class PlaybackStatsSnapshot(
@@ -54,6 +74,7 @@ data class PlaybackStatsSnapshot(
     val audioOffsetMs: Long,
     val theaterAudioTelemetry: TheaterAudioTelemetry? = null,
     val glassesTelemetry: GlassesPlaybackTelemetry? = null,
+    val localSyncTelemetry: LocalSyncPlaybackTelemetry? = null,
 )
 
 /**
@@ -189,6 +210,7 @@ class PlaybackStatsCollector : AnalyticsListener {
         audioModeSummaryOverride: String? = null,
         subtitleEngineSummaryOverride: String? = null,
         glassesTelemetryOverride: GlassesPlaybackTelemetry? = null,
+        localSyncTelemetryOverride: LocalSyncPlaybackTelemetry? = null,
     ): PlaybackStatsSnapshot {
         val exoPlayer = player as? ExoPlayer
         val videoFormat = exoPlayer?.videoFormat ?: latestVideoFormat ?: findSelectedTrackFormat(player, C.TRACK_TYPE_VIDEO)
@@ -240,6 +262,7 @@ class PlaybackStatsCollector : AnalyticsListener {
             exoDroppedFrames = exoDropped,
             theaterAudioTelemetry = resolveTheaterTelemetry(),
             glassesTelemetry = glassesTelemetryOverride,
+            localSyncTelemetry = localSyncTelemetryOverride ?: viewModel.localSyncCoordinator?.currentTelemetryOrNull(),
         )
     }
 
@@ -272,6 +295,7 @@ class PlaybackStatsCollector : AnalyticsListener {
         exoDroppedFrames: Long = 0L,
         theaterAudioTelemetry: TheaterAudioTelemetry? = null,
         glassesTelemetry: GlassesPlaybackTelemetry? = null,
+        localSyncTelemetry: LocalSyncPlaybackTelemetry? = null,
     ): PlaybackStatsSnapshot {
         val videoCodecLabel = formatVideoCodec(videoFormat)
         val resolutionLabel = if (videoFormat != null && videoFormat.width > 0 && videoFormat.height > 0) {
@@ -312,6 +336,7 @@ class PlaybackStatsCollector : AnalyticsListener {
             audioOffsetMs = audioOffsetMs,
             theaterAudioTelemetry = theaterAudioTelemetry,
             glassesTelemetry = glassesTelemetry,
+            localSyncTelemetry = localSyncTelemetry,
         )
     }
 
@@ -351,6 +376,9 @@ class PlaybackStatsCollector : AnalyticsListener {
             contentSource: PlayerContentSource?,
             mediaUri: String?,
         ): String {
+            if (contentSource == PlayerContentSource.LOCAL_SYNC_GUEST) {
+                return "Watch Together (Guest)"
+            }
             if (contentSource == PlayerContentSource.LOCAL ||
                 mediaUri?.startsWith("file://") == true ||
                 mediaUri?.startsWith("content://") == true

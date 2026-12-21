@@ -32,6 +32,9 @@ class SystemModalGraceState @Inject constructor() : SystemModalGraceHook {
     private val _activeCount = MutableStateFlow(0)
     val activeCount: StateFlow<Int> = _activeCount.asStateFlow()
 
+    private val _requestedMaxGraceMs = MutableStateFlow(DEFAULT_MODAL_GRACE_MAX_MS)
+    val requestedMaxGraceMs: StateFlow<Long> = _requestedMaxGraceMs.asStateFlow()
+
     override fun setSystemModalActive(active: Boolean) {
         val next =
             if (active) {
@@ -39,7 +42,30 @@ class SystemModalGraceState @Inject constructor() : SystemModalGraceHook {
             } else {
                 counter.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
             }
+        if (next == 0) {
+            _requestedMaxGraceMs.value = DEFAULT_MODAL_GRACE_MAX_MS
+        }
         _activeCount.value = next
+    }
+
+    /**
+     * Brackets a long-lived OS modal (such as Android's `WifiNetworkSpecifier` picker) with a
+     * scoped extended App Lock grace ceiling while preserving SAM compatibility on
+     * [SystemModalGraceHook].
+     */
+    fun acquireExtendedGrace(maxGraceMs: Long = EXTENDED_WIFI_PICKER_GRACE_MS) {
+        _requestedMaxGraceMs.value = maxOf(_requestedMaxGraceMs.value, maxGraceMs.coerceIn(DEFAULT_MODAL_GRACE_MAX_MS, MAX_ALLOWED_GRACE_MS))
+        setSystemModalActive(true)
+    }
+
+    fun releaseExtendedGrace() {
+        setSystemModalActive(false)
+    }
+
+    companion object {
+        const val DEFAULT_MODAL_GRACE_MAX_MS: Long = 20_000L
+        const val EXTENDED_WIFI_PICKER_GRACE_MS: Long = 45_000L
+        private const val MAX_ALLOWED_GRACE_MS: Long = 60_000L
     }
 }
 

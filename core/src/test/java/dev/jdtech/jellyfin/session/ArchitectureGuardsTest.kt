@@ -163,6 +163,7 @@ class ArchitectureGuardsTest {
             "fcast/session-ui",
             "glasses",
             "glasses/render",
+            "localsync",
             "modes/audio",
             "modes/film",
             "modes/music",
@@ -235,6 +236,36 @@ class ArchitectureGuardsTest {
 
         assertTrue(
             "Found forbidden dev.spatialfin.glasses imports in TV/XR modules:\n${violations.joinToString("\n")}",
+            violations.isEmpty(),
+        )
+    }
+
+    @Test
+    fun `localsync module stays free of Play Services, ML Kit, media3-database, and jmdns`() {
+        val root = findRepoRoot()
+        val buildGradle = File(root, "localsync/build.gradle.kts")
+        assertTrue("Missing localsync/build.gradle.kts", buildGradle.isFile)
+        val buildText = buildGradle.readText()
+        val forbiddenDeps = listOf("play-services", "mlkit", "media3.database", "media3-database", "jmdns", "zxing")
+        for (token in forbiddenDeps) {
+            assertFalse("localsync/build.gradle.kts must not depend on '$token'", buildText.contains(token, ignoreCase = true))
+        }
+        val srcDir = File(root, "localsync/src/main/java")
+        assertTrue("Missing localsync/src/main/java", srcDir.isDirectory)
+        val violations = mutableListOf<String>()
+        val forbiddenImport = Regex("""^\s*import\s+(com\.google\.android\.gms|com\.google\.mlkit|javax\.jmdns)\b""")
+        srcDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                val relPath = file.relativeTo(root).path
+                file.readLines().forEachIndexed { idx, line ->
+                    if (forbiddenImport.containsMatchIn(line)) {
+                        violations.add("$relPath:${idx + 1} -> ${line.trim()}")
+                    }
+                }
+            }
+        assertTrue(
+            "Found forbidden imports in :localsync:\n${violations.joinToString("\n")}",
             violations.isEmpty(),
         )
     }

@@ -53,6 +53,18 @@
   <figcaption>Downloaded titles stored cleanly for offline playback without network connectivity.</figcaption>
 </figure>
 
+<h2 id="local-watch-together">Local Watch Together (Offline &amp; LAN SyncPlay)</h2>
+<p>
+  Watch a downloaded or local movie or TV show together in tight synchronization across up to 5 SpatialFin devices (<strong>Android Phone / Beam Pro</strong>, <strong>Android XR</strong>, and <strong>Android TV</strong>) without downloading the file twice and without an active internet or Jellyfin server connection.
+</p>
+<ul>
+  <li><strong>Unified Watch Together Hub:</strong> Tap <strong>Watch Together</strong> from the sidebar/bottom bar (or the top-bar icon inside any player) to either <strong>Start a Watch Party</strong> or <strong>Join a Watch Party</strong>. When starting, pick clearly between <strong>Host from This Device</strong> (streams a downloaded, local, or USB-C vault video directly from the Host with no server required) and <strong>Jellyfin SyncPlay</strong> (streams from your Jellyfin server to each viewer).</li>
+  <li><strong>Instant Pairing via Quick Share, QR, or Same Wi-Fi:</strong> Tap <strong>Share via Quick Share</strong> (Android proximity / tap-to-share) to send a client-only App Link (<code>https://spatialfin.martinez.fyi/watch-together#sfwt:...</code> — invite parameters stay in the URL fragment and never leave your devices) that opens SpatialFin straight into the party. You can also scan the Host&apos;s compact <code>sfwt:</code> QR code (for <strong>Same Wi-Fi</strong> or <strong>Direct Offline Connection</strong> Local-Only Hotspot on cruises and planes) or tap a discovered Same Wi-Fi Host and approve the 6-character pairing code on the Host.</li>
+  <li><strong>RAM-Only Ephemeral Security:</strong> Every local session generates an in-memory EC P-256 TLS identity pinned by SPKI hash, requires a per-peer session token, and keeps all Guest media buffers strictly in bounded RAM (never writing copies to Guest storage).</li>
+  <li><strong>Shared Controls &amp; Independent Tracks:</strong> Host and Guests can all pause, resume, seek, or skip intros with live pause-cause attribution (such as headphone disconnect or screen lock). Each viewer picks their own audio language and styled <code>libass</code> subtitle track (with embedded MKV fonts streamed over <code>/fonts.bundle</code>) and can fine-tune Bluetooth headphone sync via the Guest <strong>Sync Nudge</strong> (<code>±500 ms</code> in <code>25 ms</code> steps).</li>
+  <li><strong>No Server Required on Guest Devices:</strong> Guests can tap <strong>Watch Together</strong> from the sidebar, bottom bar, or initial welcome screen to accept a Quick Share invite, scan a QR code, pick an active nearby or Jellyfin party, or paste a Host address/invite and start watching immediately — even before connecting to a Jellyfin server.</li>
+</ul>
+
 <h2 id="security-and-encryption">App Lock, AES-256-CTR Downloads &amp; Threat Model</h2>
 <ul>
   <li><strong>App Lock Modes:</strong> Lock access to SpatialFin (including switching away from protected screens) using device <strong>Biometrics</strong> or a local <strong>PBKDF2 PIN</strong>.</li>
@@ -70,5 +82,6 @@
 <ul>
   <li><strong>Subtitle timing drifts by a fixed offset:</strong> Open in-player Subtitle Sync and shift by <code>-10 s</code> to <code>+10 s</code> per track.</li>
   <li><strong>Local/downloaded file fails to decode offline:</strong> Accept the in-player <strong>Transcode for Offline Playback</strong> recovery prompt (Media3 <code>Transformer</code>) to produce an H.264/AAC copy locally.</li>
+  <li><strong>Same Wi-Fi Watch Together blocked on hotel or cruise Wi-Fi:</strong> Guest Wi-Fi networks often enable client isolation. Switch the phone Host to <strong>Direct Offline Connection</strong> and scan the Host's QR code instead.</li>
   <li><strong>SMB/NFS movie shows filename only:</strong> Enable TMDB metadata lookup in the network share source configuration.</li>
 </ul>

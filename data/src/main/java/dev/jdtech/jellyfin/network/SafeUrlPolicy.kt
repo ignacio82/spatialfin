@@ -71,6 +71,7 @@ object SafeUrlPolicy {
         "x-mediabrowser-token",
         "x-setup-token",
         "x-pairing-token",
+        "x-syncplay-token",
         "x-api-key",
         "proxy-authorization",
         "cookie",
@@ -622,6 +623,49 @@ object SafeUrlPolicy {
         return false
     }
 
+    /**
+     * Strict RFC 1918 / IPv6 ULA check for Local Watch Together peer targets.
+     * Unlike [isPrivateLanAddress], this explicitly rejects CGNAT `100.64.0.0/10` as well as
+     * loopback, link-local (`169.254.0.0/16`, `fe80::/10`), multicast, and public addresses.
+     */
+    fun isStrictPrivateLanOrUlaAddress(address: InetAddress): Boolean {
+        if (isLoopbackAddress(address) || isUniversallyProhibitedNonLoopback(address)) return false
+        val v4 = unwrapEmbeddedIpv4(address) ?: if (address.address.size == 4) address.address else null
+        if (v4 != null) {
+            val a = v4[0].toInt() and 0xFF
+            val b = v4[1].toInt() and 0xFF
+            if (a == 10) return true
+            if (a == 172 && b in 16..31) return true
+            if (a == 192 && b == 168) return true
+            return false
+        }
+        val b = address.address
+        if (b.size == 16) {
+            val b0 = b[0].toInt() and 0xFF
+            return (b0 and 0xFE) == 0xFC
+        }
+        return false
+    }
+
+    /**
+     * Parses [host] as a literal IPv4/IPv6 address and enforces [isStrictPrivateLanOrUlaAddress]
+     * (optionally allowing loopback only in tests when [allowLoopbackForTests] is true).
+     */
+    fun validateStrictPrivateLanHostIp(
+        host: String,
+        allowLoopbackForTests: Boolean = false,
+    ): InetAddress {
+        val address = parseIpLiteralOrNull(host)
+            ?: throw SafeUrlBlockedException("Local Watch Together host must be a literal IP address: $host")
+        if (allowLoopbackForTests && isLoopbackAddress(address)) {
+            return address
+        }
+        if (!isStrictPrivateLanOrUlaAddress(address)) {
+            throw SafeUrlBlockedException("Address $host is outside strict RFC 1918 / IPv6 ULA ranges")
+        }
+        return address
+    }
+
     internal fun normalizedAddressString(address: InetAddress): String {
         val unwrapped = unwrapEmbeddedIpv4(address)
         if (unwrapped != null) {
@@ -957,6 +1001,7 @@ internal class GuardedSocketFactory(
     private val loopbackAllowlistProvider: (() -> Set<Pair<String, Int>>)?,
     private val dns: GuardedDns,
     private val delegate: SocketFactory = SocketFactory.getDefault(),
+    private val networkBinder: ((Socket) -> Unit)? = null,
 ) : SocketFactory() {
 
     private fun validateEndpoint(address: InetAddress, port: Int) {
@@ -1000,6 +1045,7 @@ internal class GuardedSocketFactory(
                 throw SafeUrlBlockedException("Unresolved or non-InetSocketAddress blocked: $endpoint")
             }
             validateEndpoint(endpoint.address, endpoint.port)
+            networkBinder?.invoke(this)
             super.connect(endpoint, timeout)
         }
     }
@@ -1046,7 +1092,8 @@ internal class GuardedSocketFactory(
         return policy == other.policy &&
             allowLoopbackForTests == other.allowLoopbackForTests &&
             loopbackAllowlistProvider === other.loopbackAllowlistProvider &&
-            dns == other.dns
+            dns == other.dns &&
+            networkBinder === other.networkBinder
     }
 
     override fun hashCode(): Int {
@@ -1054,6 +1101,7 @@ internal class GuardedSocketFactory(
         result = 31 * result + allowLoopbackForTests.hashCode()
         result = 31 * result + System.identityHashCode(loopbackAllowlistProvider)
         result = 31 * result + dns.hashCode()
+        result = 31 * result + System.identityHashCode(networkBinder)
         return result
     }
 }
@@ -1325,6 +1373,7 @@ fun OkHttpClient.newBuilderWithSsrfGuard(
     loopbackAllowlistProvider: (() -> Set<Pair<String, Int>>)? = null,
     allowCrossOriginRedirects: Boolean = (policy == UrlTargetPolicy.PUBLIC_OR_LAN),
     maxRedirects: Int = 5,
+    networkBinder: ((Socket) -> Unit)? = null,
 ): OkHttpClient.Builder {
     val inheritedTestLoopback =
         policy != UrlTargetPolicy.PUBLIC_INTERNET_ONLY &&
@@ -1342,6 +1391,7 @@ fun OkHttpClient.newBuilderWithSsrfGuard(
         maxRedirects = maxRedirects,
         baseProxySelector = unwrappedProxySelector,
         baseEventListenerFactory = unwrappedEventListenerFactory,
+        networkBinder = networkBinder,
     )
 }
 
@@ -1353,6 +1403,7 @@ fun OkHttpClient.Builder.withSsrfGuard(
     maxRedirects: Int = 5,
     baseProxySelector: ProxySelector? = ProxySelector.getDefault(),
     baseEventListenerFactory: EventListener.Factory = EventListener.Factory { EventListener.NONE },
+    networkBinder: ((Socket) -> Unit)? = null,
 ): OkHttpClient.Builder {
     interceptors().removeAll { it is SafeRedirectInterceptor }
     networkInterceptors().removeAll { it is GuardedNetworkInterceptor }
@@ -1372,6 +1423,7 @@ fun OkHttpClient.Builder.withSsrfGuard(
         allowLoopbackForTests = effectiveAllowLoopback,
         loopbackAllowlistProvider = effectiveAllowlistProvider,
         dns = guardedDns,
+        networkBinder = networkBinder,
     )
 
     followRedirects(false)

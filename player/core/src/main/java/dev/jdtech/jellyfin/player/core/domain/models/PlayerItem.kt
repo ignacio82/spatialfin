@@ -57,4 +57,8 @@ data class PlayerItem(
     val audioStreamIndex: Int? = null,
     val subtitleStreamIndex: Int? = null,
     val video3DFormat: String? = null,
+    /** Opaque per-session media ID for Local Watch Together Guest playback (`:player:core`-owned). */
+    val localSyncOpaqueId: String? = null,
+    /** Authenticated HTTPS `/v1/media/{opaqueId}/fonts.bundle` URL for memory-only ASS font loading. */
+    val localSyncFontBundleUrl: String? = null,
 ) : Parcelable

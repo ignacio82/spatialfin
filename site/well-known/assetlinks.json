@@ -1,0 +1,22 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "dev.spatialfin",
+      "sha256_cert_fingerprints": [
+        "1A:80:FA:67:0B:52:E6:B8:29:7C:39:23:AE:88:8C:96:A5:EC:DF:BC:C7:14:54:74:C6:0B:FC:1B:00:44:B4:F0"
+      ]
+    }
+  },
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "dev.spatialfin.debug",
+      "sha256_cert_fingerprints": [
+        "39:9B:67:51:0A:BC:F5:DF:7D:36:98:AF:47:4C:55:6A:E7:FE:18:8D:9A:3A:26:53:EF:40:DE:0F:11:22:CB:39"
+      ]
+    }
+  }
+]

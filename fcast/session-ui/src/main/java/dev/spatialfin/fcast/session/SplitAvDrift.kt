@@ -104,61 +104,9 @@ class DriftEstimator(
 }
 
 /**
- * NTP clock-offset estimator (FCast v4). Fed the four Ping/Pong timestamps; estimates θ such
- * that `receiver_monotonic ≈ sender_monotonic + θ`, so the sender can map a beacon's
- * `monotonicSampleMs` precisely onto its own clock instead of guessing the path delay as
- * `RTT/2`.
- *
- * ```
- * θ = ((t2 − t1) + (t3 − t4)) / 2          // clock offset
- * δ = (t4 − t1) − (t3 − t2)                // round-trip delay
- * ```
- *
- * NTP "clock filter": the θ from the round trip with the **lowest δ** is the least
- * asymmetry-biased, so we keep the minimum-δ sample over a sliding window rather than
- * averaging (averaging blends in the very Wi-Fi asymmetry we're trying to remove). Samples
- * with δ < 0 or absurdly large δ are rejected outright.
+ * Shared monotonic NTP-style clock-offset estimator (moved to `:data` for reuse by `:localsync`).
  */
-class ClockOffsetEstimator(
-    private val windowSize: Int = DEFAULT_WINDOW,
-    private val maxDelayMs: Long = DEFAULT_MAX_DELAY_MS,
-) {
-    private data class Sample(val deltaMs: Long, val thetaMs: Long)
-
-    private val recent = ArrayDeque<Sample>()
-
-    /** Feed one NTP four-timestamp set. Returns true if accepted. */
-    fun record(t1: Long, t2: Long, t3: Long, t4: Long): Boolean {
-        val delta = (t4 - t1) - (t3 - t2)
-        if (delta < 0L || delta > maxDelayMs) return false
-        val theta = ((t2 - t1) + (t3 - t4)) / 2
-        recent.addLast(Sample(delta, theta))
-        while (recent.size > windowSize) recent.removeFirst()
-        return true
-    }
-
-    /**
-     * Best θ (ms): the offset from the lowest-delay round trip in the window; null if empty.
-     *
-     * MUST be `Long`. θ is the offset between the two devices' `elapsedRealtime` clocks,
-     * whose epochs differ by *each device's uptime difference* — easily tens of days
-     * (>2^31 ms) between, say, an always-on Google TV Streamer and a recently-booted
-     * headset. Truncating to `Int` here wrapped a real ~4.3e9 ms offset to ~8.3e7, which
-     * corrupted `expectedXrPositionMs`, produced a spurious multi-gigasecond drift, and made
-     * the policy hard-seek every beacon → drift-cap → degrade → pause cascaded to the XR
-     * master.
-     */
-    fun offsetMs(): Long? = recent.minByOrNull { it.deltaMs }?.thetaMs
-
-    fun hasEstimate(): Boolean = recent.isNotEmpty()
-
-    fun reset() = recent.clear()
-
-    companion object {
-        const val DEFAULT_WINDOW: Int = 8
-        const val DEFAULT_MAX_DELAY_MS: Long = 2_000L
-    }
-}
+typealias ClockOffsetEstimator = dev.jdtech.jellyfin.sync.ClockOffsetEstimator
 
 /**
  * PI(+feed-forward) speed-trim controller. Produces the ExoPlayer playback-speed multiplier

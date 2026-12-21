@@ -48,6 +48,7 @@ dependencies {
     implementation(projects.data)
     implementation(projects.settings)
     implementation(projects.fcast)
+    implementation(projects.localsync)
 
     // Android core
     implementation(libs.androidx.activity.compose)

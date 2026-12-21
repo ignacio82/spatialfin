@@ -156,8 +156,11 @@ class SideloadedSubtitleMediaSourceFactory(
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val localConfig = mediaItem.localConfiguration
         val uri = localConfig?.uri
+        val replacesEmbeddedSubtitles =
+            mediaItem.mediaMetadata.extras?.getBoolean(EXTRA_REPLACES_EMBEDDED_SUBTITLES, true) ?: true
         val hasSideloadedSubtitles =
             stripEmbeddedSubtitlesWhenSideloaded &&
+                replacesEmbeddedSubtitles &&
                 localConfig?.subtitleConfigurations?.isNotEmpty() == true
 
         val isHttp = uri != null &&
@@ -188,6 +191,16 @@ class SideloadedSubtitleMediaSourceFactory(
         } else {
             localDefaultFactory.createMediaSource(mediaItem)
         }
+    }
+
+    companion object {
+        /**
+         * Boolean extra inside `MediaItem.mediaMetadata.extras`. Defaults to `true` (remote
+         * Jellyfin sideloaded streams replace embedded MKV tracks). Local Watch Together Hosts
+         * set `false` so embedded MKV ASS subtitles coexist with local `.srt` sidecars.
+         */
+        const val EXTRA_REPLACES_EMBEDDED_SUBTITLES: String =
+            "dev.spatialfin.extra.REPLACES_EMBEDDED_SUBTITLES"
     }
 }
 

@@ -172,6 +172,19 @@
     "ogImage": "/images/og-card.png"
   },
   {
+    "kind": "page",
+    "slug": "/watch-together/",
+    "outputPath": "watch-together/index.html",
+    "zone": "guides",
+    "layout": "landing",
+    "title": "Join a SpatialFin Watch Together Party",
+    "description": "Open a SpatialFin Watch Together invite directly in the Android app over local Wi-Fi or offline hotspot with zero server tracking.",
+    "schemaType": "WebSite",
+    "navLabel": "Watch Together Invite",
+    "fragmentPath": "site/pages/watch-together/index.html",
+    "ogImage": "/images/og-card.png"
+  },
+  {
     "kind": "redirect",
     "slug": "/smart.html",
     "outputPath": "smart.html",

@@ -437,6 +437,44 @@ export async function verifySite({ rootDir = process.cwd(), outDir = '_site', br
     }
   }
 
+  const sourceAssetLinks = path.resolve(absRoot, 'site/well-known/assetlinks.json');
+  if (fs.existsSync(sourceAssetLinks)) {
+    const builtAssetLinks = path.join(absOut, '.well-known/assetlinks.json');
+    if (!fs.existsSync(builtAssetLinks)) {
+      failures.push(
+        formatFailure(
+          `${outDir}/.well-known/assetlinks.json`,
+          0,
+          'Missing built Android App Links statement list',
+          'Ensure site/build.mjs copies site/well-known into _site/.well-known.',
+        ),
+      );
+    } else {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(builtAssetLinks, 'utf8'));
+        if (!Array.isArray(parsed) || parsed.length === 0) {
+          failures.push(
+            formatFailure(
+              `${outDir}/.well-known/assetlinks.json`,
+              0,
+              'assetlinks.json must be a non-empty JSON array',
+              'Add at least one delegate_permission/common.handle_all_urls statement.',
+            ),
+          );
+        }
+      } catch (err) {
+        failures.push(
+          formatFailure(
+            `${outDir}/.well-known/assetlinks.json`,
+            0,
+            `Invalid assetlinks.json JSON: ${err.message}`,
+            'Fix JSON syntax in site/well-known/assetlinks.json.',
+          ),
+        );
+      }
+    }
+  }
+
   const robotsPath = path.join(absOut, 'robots.txt');
   if (fs.existsSync(robotsPath)) {
     const robotsTxt = fs.readFileSync(robotsPath, 'utf8');

@@ -43,6 +43,7 @@ internal class EncryptedLocalDataSource(
     private var uri: Uri? = null
     private var bytesRemaining: Long = 0L
     private var skipBytesInNextBlock: Int = 0
+    private var ctBuffer: ByteArray? = null
 
     override fun open(dataSpec: DataSpec): Long {
         if (!task.isEncrypted) {
@@ -95,17 +96,16 @@ internal class EncryptedLocalDataSource(
     override fun read(buffer: ByteArray, offset: Int, readLength: Int): Int {
         if (readLength == 0) return 0
         if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
-        val want = minOf(readLength.toLong(), bytesRemaining).toInt()
-        val ct = ByteArray(want)
+        val want = minOf(readLength.toLong(), bytesRemaining, MAX_CHUNK_BYTES.toLong()).toInt()
+        val ct = ctBuffer?.takeIf { it.size >= want } ?: ByteArray(want).also { ctBuffer = it }
         val raf = raf ?: return C.RESULT_END_OF_INPUT
         val cipher = cipher ?: return C.RESULT_END_OF_INPUT
         val n = raf.read(ct, 0, want)
         if (n <= 0) return C.RESULT_END_OF_INPUT
-        val pt = cipher.update(ct, 0, n) ?: ByteArray(0)
-        System.arraycopy(pt, 0, buffer, offset, pt.size)
-        bytesRemaining -= pt.size
-        bytesTransferred(pt.size)
-        return pt.size
+        val written = cipher.update(ct, 0, n, buffer, offset)
+        bytesRemaining -= written
+        bytesTransferred(written)
+        return written
     }
 
     override fun getUri(): Uri? = uri
@@ -117,6 +117,8 @@ internal class EncryptedLocalDataSource(
         cipher = null
         uri = null
         dataSpec = null
+        ctBuffer?.fill(0)
+        ctBuffer = null
         dek.fill(0)
         if (hadSpec) transferEnded()
     }
@@ -134,6 +136,7 @@ internal class EncryptedLocalDataSource(
     companion object {
         private const val TRANSFORMATION = "AES/CTR/NoPadding"
         private const val BLOCK_SIZE = 16
+        private const val MAX_CHUNK_BYTES = 128 * 1024
     }
 }
 

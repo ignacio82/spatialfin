@@ -97,6 +97,7 @@ jobs:
           :core:ui:testDebugUnitTest \
           :data:testDebugUnitTest \
           :fcast:testDebugUnitTest \
+          :localsync:testDebugUnitTest \
           :modes:film:testDebugUnitTest \
           :player:beam:testDebugUnitTest \
           :player:core:testDebugUnitTest \

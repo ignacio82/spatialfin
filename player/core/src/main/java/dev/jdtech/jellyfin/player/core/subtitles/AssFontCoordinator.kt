@@ -336,8 +336,20 @@ class AssFontCoordinator(
             serverId: String?,
             fetchAttachment: suspend (UUID, String, Int) -> ByteArray?,
             localExtractor: (suspend (String) -> List<Pair<String, ByteArray>>)? = null,
+            localSyncFontBundleFetcher: (suspend (String) -> List<Pair<String, ByteArray>>)? = null,
         ): AssFontSourceSpec {
             if (item == null) return AssFontSourceSpec.None
+            if (item.contentSource == PlayerContentSource.LOCAL_SYNC_GUEST) {
+                val bundleUrl = item.localSyncFontBundleUrl
+                if (localSyncFontBundleFetcher != null && !bundleUrl.isNullOrBlank()) {
+                    return AssFontSourceSpec.LocalMatroska(
+                        uriString = bundleUrl,
+                        isEncryptedOrProtected = true,
+                        extractFonts = localSyncFontBundleFetcher,
+                    )
+                }
+                return AssFontSourceSpec.None
+            }
             val uri = item.mediaSourceUri
             val isRemoteHttp = uri.startsWith("http://", ignoreCase = true) ||
                 uri.startsWith("https://", ignoreCase = true)

@@ -71,6 +71,10 @@ internal fun ControlPanelUI(
     theaterSnapshot: TheaterSessionSnapshot? = null,
     onFoldBackToLocal: (() -> Unit)? = null,
     onTriggerAutoSync: (() -> Unit)? = null,
+    onTogglePlayPause: (() -> Unit)? = null,
+    onSeekBack: (() -> Unit)? = null,
+    onSeekForward: (() -> Unit)? = null,
+    onSeekTo: ((Long) -> Unit)? = null,
 ) {
     Surface(
         shape = RoundedCornerShape(48.dp),
@@ -610,6 +614,7 @@ internal fun ControlPanelUI(
                 duration = duration,
                 resetAutoHide = resetAutoHide,
                 isLocked = isLocked,
+                onSeekTo = onSeekTo,
             )
 
             Spacer(Modifier.height(48.dp))
@@ -621,7 +626,10 @@ internal fun ControlPanelUI(
             ) {
                 if (!isLocked) {
                     IconButton(
-                        onClick = { player.seekBack(); resetAutoHide() },
+                        onClick = {
+                            if (onSeekBack != null) onSeekBack() else player.seekBack()
+                            resetAutoHide()
+                        },
                         modifier = Modifier.size(140.dp),
                     ) {
                         Icon(
@@ -640,7 +648,9 @@ internal fun ControlPanelUI(
                             resetAutoHide()
                             return@FilledIconButton
                         }
-                        if (isPlaying) {
+                        if (onTogglePlayPause != null) {
+                            onTogglePlayPause()
+                        } else if (isPlaying) {
                             timber.log.Timber.tag("SplitAvPauseTrace").w("pause source=PlayerControlPanel button")
                             player.pause()
                         } else {
@@ -680,7 +690,10 @@ internal fun ControlPanelUI(
                         Spacer(Modifier.width(32.dp))
                     }
                     IconButton(
-                        onClick = { player.seekForward(); resetAutoHide() },
+                        onClick = {
+                            if (onSeekForward != null) onSeekForward() else player.seekForward()
+                            resetAutoHide()
+                        },
                         modifier = Modifier.size(140.dp),
                     ) {
                         Icon(

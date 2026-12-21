@@ -1,0 +1,65 @@
+<section class="hero">
+  <p class="eyebrow">Local Watch Together · Offline &amp; LAN SyncPlay</p>
+  <h1>Join a SpatialFin Watch Party</h1>
+  <p class="lead" id="wt-status">
+    Watch Together invites open directly in the SpatialFin app on Android Phone, Android XR, and Android TV. Your invite details stay in the URL fragment on your device and are never sent to a server.
+  </p>
+  <div class="hero-actions">
+    <a class="btn btn-primary" id="wt-open-app" href="/guides/playback-offline/#local-watch-together">How Watch Together Works</a>
+    <button type="button" class="btn btn-secondary" id="wt-copy-invite" hidden>Copy Invite Code</button>
+    <a class="btn btn-secondary" href="https://play.google.com/store/apps/details?id=dev.spatialfin" rel="noopener noreferrer">Install SpatialFin</a>
+    <a class="btn btn-secondary" href="/guides/playback-offline/#local-watch-together">Read the Guide</a>
+  </div>
+</section>
+
+<section class="section">
+  <h2>Did the App Not Open Automatically?</h2>
+  <ol>
+    <li>Make sure <strong>SpatialFin</strong> is installed on this device and that both devices are on the same Wi-Fi network (or connected to the Host&apos;s Direct Offline Hotspot).</li>
+    <li>Tap <strong>Open in SpatialFin</strong> above, or tap <strong>Copy Invite Code</strong> and paste it into <strong>SpatialFin → Watch Together → Host IP:Port or Invite</strong>.</li>
+    <li>You can also scan the Host&apos;s QR code directly from <strong>SpatialFin → Watch Together → Scan QR Code</strong>.</li>
+  </ol>
+</section>
+
+<script>
+  (function () {
+    var rawHash = (window.location.hash || '').replace(/^#/, '');
+    var params = new URLSearchParams(window.location.search || '');
+    var rawPayload = rawHash || params.get('p') || '';
+    try {
+      rawPayload = decodeURIComponent(rawPayload).trim();
+    } catch (_err) {
+      rawPayload = rawPayload.trim();
+    }
+    if (!rawPayload || !rawPayload.startsWith('sfwt:')) {
+      return;
+    }
+
+    var deepLink = 'spatialfin://watch-together?p=' + encodeURIComponent(rawPayload);
+    var statusEl = document.getElementById('wt-status');
+    var openBtn = document.getElementById('wt-open-app');
+    var copyBtn = document.getElementById('wt-copy-invite');
+
+    if (statusEl) {
+      statusEl.textContent = 'Watch Together invite ready. Opening SpatialFin on this device…';
+    }
+    if (openBtn) {
+      openBtn.setAttribute('href', deepLink);
+      openBtn.textContent = 'Open in SpatialFin';
+    }
+    if (copyBtn) {
+      copyBtn.hidden = false;
+      copyBtn.addEventListener('click', function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(rawPayload).then(function () {
+            copyBtn.textContent = 'Invite Copied';
+          }).catch(function () {
+            copyBtn.textContent = 'Copy Failed';
+          });
+        }
+      });
+    }
+
+    window.location.href = deepLink;
+  })();
+</script>
