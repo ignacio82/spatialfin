@@ -1653,8 +1653,8 @@ fun NavigationRoot(
                         onClick = { showXrJoinWatchTogether = true },
                         icon = {
                             Icon(
-                                painter = painterResource(CoreR.drawable.ic_tv),
-                                contentDescription = "Join Watch Together",
+                                painter = painterResource(CoreR.drawable.ic_watch_together),
+                                contentDescription = "Watch Together",
                             )
                         },
                         label = { Text(text = "Watch") },
@@ -1925,6 +1925,7 @@ fun NavigationRoot(
                     jellyfinRepository = xrLocalSyncEntry.jellyfinRepository(),
                     localMediaRepository = xrLocalSyncEntry.localMediaRepository(),
                     canQueryServer = canQueryServer,
+                    isXrFullSpace = xrSpaceMode == XrSpaceMode.FULL,
                     onStartPartyForVideo = { option, mode ->
                         showXrJoinWatchTogether = false
                         val intent = when {
@@ -1973,6 +1974,7 @@ private fun XrWatchTogetherHubDialog(
     jellyfinRepository: dev.jdtech.jellyfin.repository.JellyfinRepository,
     localMediaRepository: dev.jdtech.jellyfin.repository.LocalMediaRepository,
     canQueryServer: Boolean,
+    isXrFullSpace: Boolean,
     onStartPartyForVideo: (dev.spatialfin.localsync.service.WatchTogetherVideoOption, dev.spatialfin.localsync.service.WatchTogetherPreferredMode) -> Unit,
     onJoinJellyfinGroup: (UUID) -> Unit,
     onJoinedGuest: () -> Unit,
@@ -2061,12 +2063,12 @@ private fun XrWatchTogetherHubDialog(
     }
     DisposableEffect(Unit) { onDispose { sessionManager.stopLanDiscovery() } }
 
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+    val dialogContent: @Composable (Modifier) -> Unit = { surfaceModifier ->
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = Color(0xFF141923),
             tonalElevation = 8.dp,
-            modifier = Modifier.widthIn(min = 420.dp, max = 560.dp).heightIn(max = 680.dp),
+            modifier = surfaceModifier,
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
@@ -2309,25 +2311,40 @@ private fun XrWatchTogetherHubDialog(
                             androidx.compose.material3.OutlinedTextField(
                                 value = manualHostText,
                                 onValueChange = { manualHostText = it },
-                                label = { Text("Host address (IP:Port)") },
+                                label = { Text("Host IP:Port or Invite Link") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f),
                             )
                             androidx.compose.material3.Button(
                                 onClick = {
-                                    val parts = manualHostText.trim().split(":")
-                                    val ip = parts.getOrNull(0).orEmpty().trim()
-                                    val port = parts.getOrNull(1)?.toIntOrNull() ?: 0
-                                    if (ip.isNotEmpty() && port in 1..65535) {
-                                        busyMessage = "Requesting to join $ip:$port…"
+                                    val rawInput = manualHostText.trim()
+                                    val invitePayload =
+                                        dev.spatialfin.localsync.transport.WatchTogetherInviteShare.extractInviteFromText(rawInput)
+                                    if (invitePayload != null) {
+                                        busyMessage = "Connecting to Watch Party…"
                                         scope.launch {
-                                            val res = sessionManager.joinViaLanCommitReveal(
-                                                hostIp = ip,
-                                                httpPort = port,
+                                            val res = sessionManager.joinViaQrText(
+                                                rawQr = invitePayload,
                                                 formFactor = dev.spatialfin.localsync.protocol.LocalSyncFormFactor.XR,
                                             )
                                             busyMessage = null
                                             if (res.isSuccess) onJoinedGuest()
+                                        }
+                                    } else {
+                                        val parts = rawInput.split(":")
+                                        val ip = parts.getOrNull(0).orEmpty().trim()
+                                        val port = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                                        if (ip.isNotEmpty() && port in 1..65535) {
+                                            busyMessage = "Requesting to join $ip:$port…"
+                                            scope.launch {
+                                                val res = sessionManager.joinViaLanCommitReveal(
+                                                    hostIp = ip,
+                                                    httpPort = port,
+                                                    formFactor = dev.spatialfin.localsync.protocol.LocalSyncFormFactor.XR,
+                                                )
+                                                busyMessage = null
+                                                if (res.isSuccess) onJoinedGuest()
+                                            }
                                         }
                                     }
                                 },
@@ -2346,6 +2363,16 @@ private fun XrWatchTogetherHubDialog(
                     }
                 }
             }
+        }
+    }
+
+    if (isXrFullSpace) {
+        SpatialDialog(onDismissRequest = onDismiss) {
+            dialogContent(Modifier.widthIn(min = 560.dp, max = 560.dp).heightIn(max = 680.dp))
+        }
+    } else {
+        androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+            dialogContent(Modifier.widthIn(min = 420.dp, max = 560.dp).heightIn(max = 680.dp))
         }
     }
 }

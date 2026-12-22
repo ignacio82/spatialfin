@@ -57,6 +57,8 @@ object WatchTogetherInviteShare {
         }
     }
 
+    private const val SAMSUNG_QUICK_SHARE_PACKAGE = "com.samsung.android.app.sharelive"
+
     /**
      * Builds an Android Sharesheet chooser (`Intent.ACTION_SEND`, `text/plain`) carrying the
      * Watch Together App Link so Quick Share recognizes it as a Link (with a 1-tap **Open** button
@@ -67,17 +69,56 @@ object WatchTogetherInviteShare {
         qrPayloadText: String,
         title: String? = null,
     ): Intent {
+        val sendIntent = buildShareSendIntent(qrPayloadText, title)
+        return Intent.createChooser(sendIntent, "Share Watch Party via Quick Share")
+    }
+
+    /**
+     * Builds an XR-safe Quick Share launch intent.
+     *
+     * Inside an Android XR Full Space Activity (`XrPlayerActivity`), `Subspace` disables the task's
+     * 2D `mainPanelEntity`, so launching a share target inside the same task renders on an
+     * invisible surface. Adding [Intent.FLAG_ACTIVITY_NEW_TASK] launches Quick Share in its own
+     * visible floating XR window; when Samsung Quick Share (`com.samsung.android.app.sharelive`) is
+     * installed, we target it directly to skip the generic Android Sharesheet.
+     */
+    fun createXrQuickShareIntent(
+        context: Context,
+        qrPayloadText: String,
+        title: String? = null,
+    ): Intent {
+        val directQuickShare = buildShareSendIntent(qrPayloadText, title).apply {
+            setPackage(SAMSUNG_QUICK_SHARE_PACKAGE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val resolved = runCatching {
+            context.packageManager.resolveActivity(directQuickShare, 0)
+        }.getOrNull()
+        if (resolved != null) {
+            return directQuickShare
+        }
+        return Intent.createChooser(
+            buildShareSendIntent(qrPayloadText, title),
+            "Share Watch Party via Quick Share",
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+    private fun buildShareSendIntent(
+        qrPayloadText: String,
+        title: String?,
+    ): Intent {
         val inviteUrl = buildInviteUrl(qrPayloadText)
         val shareTitle = title?.takeIf { it.isNotBlank() }?.let { "Watch Together: $it" }
             ?: "SpatialFin Watch Party"
 
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        return Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, inviteUrl)
             putExtra(Intent.EXTRA_TITLE, shareTitle)
             putExtra(Intent.EXTRA_SUBJECT, shareTitle)
         }
-        return Intent.createChooser(sendIntent, "Share Watch Party via Quick Share")
     }
 
     /**

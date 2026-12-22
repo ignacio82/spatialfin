@@ -344,7 +344,9 @@ internal fun SyncPlayDialogContent(
     onLeaveLocalSync: (() -> Unit)? = null,
 ) {
     var manualHostText by remember { mutableStateOf("") }
+    var shareFeedback by remember { mutableStateOf<String?>(null) }
     var autoStartTriggered by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     val isActiveAny = localSyncUiState.active || state.activeGroup != null
     val hostOptions = remember(currentMediaUriString, isCurrentItemJellyfin, canUseServerFeatures) {
         dev.spatialfin.localsync.service.WatchTogetherRoutingPolicy.evaluateHostOptions(
@@ -478,28 +480,94 @@ internal fun SyncPlayDialogContent(
                         }
                     }
                     localSyncUiState.qrPayloadText?.let { qrText ->
-                        val qrBitmap = dev.jdtech.jellyfin.core.util.rememberQrBitmap(
-                            content = qrText,
-                            size = 640,
-                            backgroundColor = 0xFFF0F0F0.toInt(),
-                            margin = 4,
-                        )
-                        if (qrBitmap != null) {
-                            androidx.compose.foundation.Image(
-                                bitmap = qrBitmap,
-                                contentDescription = "Watch Together Host QR",
-                                filterQuality = androidx.compose.ui.graphics.FilterQuality.None,
-                                modifier = Modifier.size(220.dp),
-                            )
-                        }
-                        localSyncUiState.hostEndpointIp?.let { ip ->
-                            Text(
-                                "Address: $ip:${localSyncUiState.hostHttpPort ?: 0}",
-                                color = Color.White.copy(alpha = 0.78f),
-                            )
-                        }
-                        if (onRotateLocalQr != null) {
-                            TextButton(onClick = onRotateLocalQr) { Text("New QR Code") }
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.White.copy(alpha = 0.06f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    "Invite people to join",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    "Send an invite with Quick Share to a nearby phone, tablet, or headset — or have them pick this headset from Watch Together on the same Wi-Fi.",
+                                    color = Color.White.copy(alpha = 0.74f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                Button(
+                                    onClick = {
+                                        runCatching {
+                                            val shareIntent =
+                                                dev.spatialfin.localsync.transport.WatchTogetherInviteShare.createXrQuickShareIntent(
+                                                    context = context,
+                                                    qrPayloadText = qrText,
+                                                    title = localSyncUiState.activeItem?.title,
+                                                )
+                                            timber.log.Timber.i(
+                                                "LocalSyncPlay: launching XR Quick Share (pkg=%s, action=%s)",
+                                                shareIntent.`package`,
+                                                shareIntent.action,
+                                            )
+                                            context.startActivity(shareIntent)
+                                            shareFeedback = null
+                                        }.onFailure { err ->
+                                            timber.log.Timber.w(err, "LocalSyncPlay: XR Quick Share launch failed")
+                                            shareFeedback = "Unable to open Quick Share: ${err.localizedMessage ?: "error"}"
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Share via Quick Share")
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            val inviteUrl =
+                                                dev.spatialfin.localsync.transport.WatchTogetherInviteShare.buildInviteUrl(qrText)
+                                            val clipboard =
+                                                context.getSystemService(android.content.ClipboardManager::class.java)
+                                            clipboard?.setPrimaryClip(
+                                                android.content.ClipData.newPlainText("SpatialFin Watch Together", inviteUrl),
+                                            )
+                                            shareFeedback = "Invite link copied"
+                                        },
+                                    ) {
+                                        Text("Copy Invite Link")
+                                    }
+                                    if (onRotateLocalQr != null) {
+                                        TextButton(
+                                            onClick = {
+                                                shareFeedback = null
+                                                onRotateLocalQr()
+                                            },
+                                        ) {
+                                            Text("New Invite Link")
+                                        }
+                                    }
+                                }
+                                shareFeedback?.let { msg ->
+                                    Text(
+                                        msg,
+                                        color = Color(0xFF4FC3F7),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                localSyncUiState.hostEndpointIp?.let { ip ->
+                                    Text(
+                                        "Same Wi-Fi address: $ip:${localSyncUiState.hostHttpPort ?: 0}",
+                                        color = Color.White.copy(alpha = 0.68f),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                            }
                         }
                     }
                     Button(onClick = { onLeaveLocalSync?.invoke() }) {

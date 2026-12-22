@@ -1,0 +1,4 @@
+SpatialFin 3.0.1:
+- Fixed the Watch Together hub dialog not appearing in Android XR Immersive (Full Space) mode by rendering it in a SpatialDialog.
+- Updated the Android XR navigation rail Watch Together icon to the two-people icon matching Phone and players.
+- Replaced the unscannable QR code in the XR player Host dialog with direct Samsung Quick Share (and Copy Invite Link) in a visible XR window, restoring Full Space on return.

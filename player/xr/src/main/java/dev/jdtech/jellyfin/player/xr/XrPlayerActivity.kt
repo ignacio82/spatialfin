@@ -1037,6 +1037,17 @@ class XrPlayerActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (initialSessionVerified && !finishRequested && !homeSpaceRequestIssued) {
+            val hasSpatialUi = runCatching {
+                xrSession?.scene?.spatialCapabilities?.contains(
+                    androidx.xr.scenecore.SpatialCapability.SPATIAL_UI,
+                ) == true
+            }.getOrDefault(true)
+            if (!hasSpatialUi) {
+                runCatching { xrSession?.scene?.requestFullSpace() }
+                    .onFailure { Timber.w(it, "XrPlayer: resume full space restore failed") }
+            }
+        }
         maybeRestorePlayback()
     }
 

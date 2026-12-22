@@ -81,4 +81,16 @@ class WatchTogetherInviteShareTest {
         assertNull(WatchTogetherInviteShare.extractInvitePayload(context, intent))
         file.delete()
     }
+
+    @Test
+    fun `createXrQuickShareIntent sets FLAG_ACTIVITY_NEW_TASK for visible XR window`() {
+        val context = RuntimeEnvironment.getApplication()
+        val intent = WatchTogetherInviteShare.createXrQuickShareIntent(
+            context = context,
+            qrPayloadText = samplePayload,
+            title = "Dune",
+        )
+        assertTrue((intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+        assertEquals(Intent.ACTION_CHOOSER, intent.action)
+    }
 }
