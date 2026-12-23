@@ -22,7 +22,8 @@ dependencies {
     implementation(projects.modes.film)
     implementation(projects.modes.music)
     implementation(projects.modes.audio)
-    implementation(projects.plugins)
+    implementation(projects.plugins.contract)
+    implementation(projects.plugins.ui)
     implementation(projects.sendspin)
     implementation(projects.fcast)
     // FCast session/cast UI (CastSessionManager, LocalFCastSession, pickers) —

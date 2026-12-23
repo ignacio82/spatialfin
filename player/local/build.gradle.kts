@@ -33,7 +33,7 @@ dependencies {
     implementation(projects.player.core)
     implementation(projects.data)
     implementation(projects.settings)
-    implementation(projects.plugins)
+    implementation(projects.plugins.contract)
     implementation(projects.localsync)
     implementation(libs.androidx.lifecycle.runtime)
     implementation(libs.androidx.lifecycle.viewmodel)

@@ -1592,6 +1592,14 @@ class SettingsViewModel @Inject constructor(
                             iconDrawableId = R.drawable.ic_microphone,
                             backendPreference = appPreferences.voiceControlEnabled,
                         ),
+                        PreferenceSwitch(
+                            nameStringResource = R.string.voice_gesture_enabled,
+                            descriptionStringRes = R.string.voice_gesture_enabled_summary,
+                            iconDrawableId = R.drawable.ic_microphone,
+                            backendPreference = appPreferences.voiceGestureEnabled,
+                            supportedDeviceTypes = listOf(DeviceType.XR),
+                            dependencies = listOf(appPreferences.voiceControlEnabled),
+                        ),
                         PreferenceSelect(
                             nameStringResource = R.string.voice_gesture_hand,
                             descriptionStringRes = R.string.voice_gesture_hand_summary,
@@ -1600,7 +1608,11 @@ class SettingsViewModel @Inject constructor(
                             options = R.array.voice_gesture_hand_options,
                             optionValues = R.array.voice_gesture_hand_values,
                             value = appPreferences.getValue(appPreferences.voiceGestureHand),
-                            dependencies = listOf(appPreferences.voiceControlEnabled),
+                            supportedDeviceTypes = listOf(DeviceType.XR),
+                            dependencies = listOf(
+                                appPreferences.voiceControlEnabled,
+                                appPreferences.voiceGestureEnabled,
+                            ),
                         ),
                         PreferenceSelect(
                             nameStringResource = R.string.voice_assistant_verbosity,

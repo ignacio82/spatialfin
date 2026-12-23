@@ -313,12 +313,18 @@ class BeamPlayerActivity : AppCompatActivity() {
             videoUrl: String,
             title: String,
             video3DFormat: String? = null,
+            playbackSessionId: String? = null,
+            isDrmProtected: Boolean = false,
+            isAudioOnly: Boolean = false,
         ): Intent =
             Intent(context, BeamPlayerActivity::class.java).apply {
                 putExtra("universalPluginId", pluginId)
                 putExtra("universalItemId", itemId)
                 putExtra("universalVideoUrl", videoUrl)
                 putExtra("universalTitle", title)
+                playbackSessionId?.let { putExtra("universalPlaybackSessionId", it) }
+                if (isDrmProtected) putExtra("universalIsDrmProtected", true)
+                if (isAudioOnly) putExtra("universalIsAudioOnly", true)
                 video3DFormat?.let { putExtra(EXTRA_VIDEO_3D_FORMAT, it) }
             }
 
@@ -365,7 +371,7 @@ class BeamPlayerActivity : AppCompatActivity() {
                         audioStreamIndex = audioStreamIndex,
                         video3DFormat = resolved3D,
                     )
-                is dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem ->
+                is dev.jdtech.jellyfin.plugins.contract.UniversalSpatialFinItem ->
                     createIntentForUniversalMedia(
                         context = context,
                         pluginId = item.universalMediaItem.pluginId,
@@ -722,12 +728,17 @@ class BeamPlayerActivity : AppCompatActivity() {
                 )
             }
             !universalPluginId.isNullOrBlank() && !universalItemId.isNullOrBlank() && !universalVideoUrl.isNullOrBlank() -> {
-                Timber.e("BeamPlayerActivity: Launching Universal Media - plugin=%s id=%s", universalPluginId, universalItemId)
+                Timber.i("BeamPlayerActivity: Launching Universal Media - plugin=%s id=%s", universalPluginId, universalItemId)
+                if (intent.getBooleanExtra("universalIsDrmProtected", false)) {
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                }
                 viewModel.initializePlayerForUniversal(
                     pluginId = universalPluginId,
                     itemId = universalItemId,
                     videoUrl = universalVideoUrl,
                     title = universalTitle ?: "Unknown",
+                    playbackSessionId = intent.getStringExtra("universalPlaybackSessionId"),
+                    activeLibass = libassRenderer != null,
                 )
             }
             !itemIdString.isNullOrBlank() && !itemKind.isNullOrBlank() -> {
@@ -764,9 +775,10 @@ class BeamPlayerActivity : AppCompatActivity() {
      */
     private fun updatePipParams(allowAutoEnter: Boolean = !glassesDisplayStateMachine.isProjectingExternally() && viewModel.player.isPlaying) {
         val localSyncActive = localSyncSessionManager.uiState.value.active
+        val isUniversal = viewModel.uiState.value.isUniversalPlayback || intent.hasExtra("universalPluginId")
         val params = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
-            .setAutoEnterEnabled(allowAutoEnter && !localSyncActive)
+            .setAutoEnterEnabled(allowAutoEnter && !localSyncActive && !isUniversal)
             .build()
         setPictureInPictureParams(params)
     }
@@ -1031,10 +1043,12 @@ class BeamPlayerActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        val isUniversal = viewModel.uiState.value.isUniversalPlayback || intent.hasExtra("universalPluginId")
         val projectingExternal = glassesDisplayStateMachine.isProjectingExternally()
         val hasMultiDisplaySession = BeamGlassesExternalSession.isActive()
         val keepExternalPlayback =
-            !isFinishing &&
+            !isUniversal &&
+                !isFinishing &&
                 !isChangingConfigurations &&
                 !isInPictureInPictureMode &&
                 !isAppLocked() &&
@@ -1051,8 +1065,8 @@ class BeamPlayerActivity : AppCompatActivity() {
         super.onStop()
         unregisterLocalSyncAudioInterruptions()
         applyTouchpadBrightness(false)
-        // Keep playback running while the user has us docked as a PiP window.
-        if (isInPictureInPictureMode) {
+        // Google Play foreground-only compliance: universal plugin streams NEVER continue in PiP or background.
+        if (isInPictureInPictureMode && !isUniversal) {
             glassesUsbPermissionCoordinator.releaseReceiver()
             return
         }
@@ -1917,6 +1931,23 @@ private fun BeamPlayerScreen(
                     }
                 }
                 is PlayerEvents.IsPlayingChanged -> Unit
+                is PlayerEvents.RelaunchUniversalForDrmChange -> {
+                    val p = event.prepared
+                    context.startActivity(
+                        BeamPlayerActivity.createIntentForUniversalMedia(
+                            context = context,
+                            pluginId = p.pluginId,
+                            itemId = p.playbackSessionId,
+                            videoUrl = p.videoUrl,
+                            title = p.title,
+                            playbackSessionId = p.playbackSessionId,
+                            isDrmProtected = p.isDrmProtected,
+                            isAudioOnly = p.isAudioOnly,
+                        ),
+                    )
+                    onBackClick()
+                }
+                is PlayerEvents.UniversalInteractionRequired -> onBackClick()
             }
         }
     }

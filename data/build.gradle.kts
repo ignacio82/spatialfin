@@ -73,6 +73,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.jcifs.ng) { exclude(group = "org.bouncycastle", module = "bcprov-jdk15on") }
     implementation(libs.bcprov.jdk18on)
+    implementation(libs.bcpkix.jdk18on)
     implementation(libs.nfs4j) {
         // The read-only client does not use nfs4j's embedded server database.
         exclude(group = "com.sleepycat", module = "je")

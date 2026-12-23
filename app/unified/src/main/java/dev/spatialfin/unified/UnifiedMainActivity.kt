@@ -59,6 +59,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -110,7 +111,7 @@ import dev.jdtech.jellyfin.player.xr.voice.RecommendationContext
 import dev.jdtech.jellyfin.player.xr.voice.SecondaryHandPinchDetector
 import dev.jdtech.jellyfin.player.xr.voice.VoiceControlOverlay
 import dev.jdtech.jellyfin.player.xr.voice.VoiceState
-import dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem
+import dev.jdtech.jellyfin.plugins.contract.UniversalSpatialFinItem
 import dev.jdtech.jellyfin.presentation.utils.LocalOfflineMode
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import dev.jdtech.jellyfin.sendspin.receiver.SendspinReceiverSession
@@ -249,7 +250,14 @@ class UnifiedMainActivity : AppCompatActivity(), EmbeddedHostMode.EmbeddedHostSt
     @Inject
     lateinit var systemModalGraceState: dev.spatialfin.unified.applock.SystemModalGraceState
 
+    @Inject
+    lateinit var pluginInteractionBroker: dev.jdtech.jellyfin.plugins.contract.PluginInteractionBroker
+
+    @Inject
+    lateinit var pluginRepository: dev.jdtech.jellyfin.plugins.contract.PluginRepository
+
     private val pendingWatchTogetherInvite = MutableStateFlow<String?>(null)
+    private val pendingPluginInstallUrl = MutableStateFlow<String?>(null)
 
     private val llmModelManager: LlmModelManager by lazy(LazyThreadSafetyMode.NONE) {
         modelManager.get()
@@ -509,8 +517,15 @@ class UnifiedMainActivity : AppCompatActivity(), EmbeddedHostMode.EmbeddedHostSt
         ingestSearchIntent(intent, fromOnCreate = false)
         ingestMaDeepLink(intent, fromOnCreate = false)
         ingestRemoteDeepLink(intent, fromOnCreate = false)
+        ingestPluginDeepLink(intent)
         ingestUsbTrampolineExtras(intent)
         ingestIncomingViewOrPlayIntent(intent, finishAfterLaunch = false)
+    }
+
+    private fun ingestPluginDeepLink(incoming: Intent?) {
+        val raw = incoming?.dataString ?: return
+        val manifestUrl = dev.jdtech.jellyfin.plugins.ui.install.PluginUriParser.parseOsDeepLink(raw) ?: return
+        pendingPluginInstallUrl.value = manifestUrl
     }
 
     private fun ingestUsbTrampolineExtras(incoming: Intent?) {
@@ -700,6 +715,7 @@ class UnifiedMainActivity : AppCompatActivity(), EmbeddedHostMode.EmbeddedHostSt
         ingestSearchIntent(intent, fromOnCreate = true)
         ingestMaDeepLink(intent, fromOnCreate = true)
         ingestRemoteDeepLink(intent, fromOnCreate = true)
+        ingestPluginDeepLink(intent)
         ingestUsbTrampolineExtras(intent)
 
         // Scope Wear browsing and idle remote media launcher strictly to RESUMED + unlocked + authenticated.
@@ -885,6 +901,74 @@ class UnifiedMainActivity : AppCompatActivity(), EmbeddedHostMode.EmbeddedHostSt
                 }
 
                 val showUsbInitPrompt by pendingOpenUsbInitDialog.collectAsStateWithLifecycle()
+
+                // Unlocked third-party plugin auth WebView host (Phone/Beam & XR; never mounted on TV)
+                val pendingAuthCapture by pluginInteractionBroker.pendingRequest.collectAsStateWithLifecycle()
+                val activeAuthReq = pendingAuthCapture
+                if (activeAuthReq != null && deviceClass != DeviceClass.TV) {
+                    dev.jdtech.jellyfin.plugins.ui.webview.EphemeralWebViewHost(
+                        request = activeAuthReq,
+                        onResult = { res ->
+                            pluginInteractionBroker.submitAuthResult(activeAuthReq.requestId, res)
+                        },
+                        onPreemptHeadless = dev.jdtech.jellyfin.plugins.runtime.browser.PluginWebViewCookieCoordinator::enterInteractiveAuth,
+                        onAcquireExtendedModalGrace = {
+                            systemModalGraceHook.setSystemModalActive(true)
+                            val release: () -> Unit = { systemModalGraceHook.setSystemModalActive(false) }
+                            release
+                        },
+                    )
+                }
+
+                // Unlocked `spatialfin://plugin?url=...` install review dialog (buffered behind App Lock)
+                val deepLinkPluginUrl by pendingPluginInstallUrl.collectAsStateWithLifecycle()
+                var deepLinkPreview by remember { mutableStateOf<dev.jdtech.jellyfin.plugins.contract.PluginInstallPreview?>(null) }
+                var deepLinkCommitting by remember { mutableStateOf(false) }
+                val deepLinkScope = rememberCoroutineScope()
+                LaunchedEffect(deepLinkPluginUrl) {
+                    val url = deepLinkPluginUrl ?: return@LaunchedEffect
+                    pendingPluginInstallUrl.value = null
+                    pluginRepository.fetchInstallPreview(url, allowLanInstall = false)
+                        .onSuccess { preview -> deepLinkPreview = preview }
+                        .onFailure { err ->
+                            android.widget.Toast.makeText(
+                                this@UnifiedMainActivity,
+                                err.message ?: "Failed to load plugin manifest",
+                                android.widget.Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                }
+                deepLinkPreview?.let { activePreview ->
+                    dev.jdtech.jellyfin.plugins.ui.install.PluginInstallReviewDialog(
+                        preview = activePreview,
+                        isCommitting = deepLinkCommitting,
+                        onDismiss = { deepLinkPreview = null },
+                        onConfirm = { allowLan, consent ->
+                            deepLinkScope.launch {
+                                deepLinkCommitting = true
+                                pluginRepository.commitInstall(
+                                    preview = activePreview,
+                                    allowLanAccess = allowLan,
+                                    consentUnsignedOrEval = consent,
+                                ).onSuccess { cfg ->
+                                    deepLinkPreview = null
+                                    android.widget.Toast.makeText(
+                                        this@UnifiedMainActivity,
+                                        "Installed ${cfg.name ?: cfg.id}",
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                }.onFailure { err ->
+                                    android.widget.Toast.makeText(
+                                        this@UnifiedMainActivity,
+                                        err.message ?: "Plugin installation failed",
+                                        android.widget.Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                                deepLinkCommitting = false
+                            }
+                        },
+                    )
+                }
                 val usbState by usbVolumeManager.state.collectAsStateWithLifecycle()
                 var usbInitError by remember { mutableStateOf<String?>(null) }
                 val usbInitScope = rememberCoroutineScope()
@@ -1387,9 +1471,13 @@ class UnifiedMainActivity : AppCompatActivity(), EmbeddedHostMode.EmbeddedHostSt
         val voiceControlEnabled by appPreferences.rememberPrefState(appPreferences.voiceControlEnabled) {
             appPreferences.getValue(appPreferences.voiceControlEnabled)
         }
+        val voiceGestureEnabled by appPreferences.rememberPrefState(appPreferences.voiceGestureEnabled) {
+            appPreferences.getValue(appPreferences.voiceGestureEnabled)
+        }
         val voiceGestureHand by appPreferences.rememberPrefState(appPreferences.voiceGestureHand) {
             appPreferences.getValue(appPreferences.voiceGestureHand) ?: "left"
         }
+        val voiceGestureActive = !isEmbeddedHost && voiceControlEnabled && voiceGestureEnabled
         val assistantSpokenReplies by appPreferences.rememberPrefState(
             appPreferences.voiceAssistantSpokenReplies
         ) {
@@ -1448,26 +1536,51 @@ class UnifiedMainActivity : AppCompatActivity(), EmbeddedHostMode.EmbeddedHostSt
                 hasHandTrackingPermission = granted
             }
 
-        val pinchDetector = remember(session, voiceGestureHand) {
-            SecondaryHandPinchDetector(
-                session = session,
-                activity = this@UnifiedMainActivity,
-                preferredHand = voiceGestureHand,
-                shouldDetectActivation = {
-                    isVoiceAllowed(latestSessionMode.value, latestOfflineBrowseEntered.value) &&
-                        voiceControlEnabled &&
-                        hasHandTrackingPermission &&
-                        hasAudioPermission &&
-                        voiceController.voiceService.isAvailable() &&
-                        !voiceController.isVoiceTurnBusy(voiceState, isTtsSpeaking)
-                },
-                shouldDetectInterrupt = {
-                    isVoiceAllowed(latestSessionMode.value, latestOfflineBrowseEntered.value) &&
-                        voiceControlEnabled &&
-                        hasHandTrackingPermission &&
-                        voiceController.isVoiceTurnBusy(voiceState, isTtsSpeaking)
-                },
-            )
+        DisposableEffect(lifecycleOwner, context) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    hasAudioPermission =
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO,
+                        ) == PackageManager.PERMISSION_GRANTED
+                    hasHandTrackingPermission =
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            HAND_TRACKING_PERMISSION,
+                        ) == PackageManager.PERMISSION_GRANTED
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+
+        val pinchDetector = remember(session, voiceGestureHand, voiceGestureActive) {
+            if (!voiceGestureActive) {
+                null
+            } else {
+                SecondaryHandPinchDetector(
+                    session = session,
+                    activity = this@UnifiedMainActivity,
+                    preferredHand = voiceGestureHand,
+                    shouldDetectActivation = {
+                        isVoiceAllowed(latestSessionMode.value, latestOfflineBrowseEntered.value) &&
+                            voiceControlEnabled &&
+                            voiceGestureEnabled &&
+                            hasHandTrackingPermission &&
+                            hasAudioPermission &&
+                            voiceController.voiceService.isAvailable() &&
+                            !voiceController.isVoiceTurnBusy(voiceState, isTtsSpeaking)
+                    },
+                    shouldDetectInterrupt = {
+                        isVoiceAllowed(latestSessionMode.value, latestOfflineBrowseEntered.value) &&
+                            voiceControlEnabled &&
+                            voiceGestureEnabled &&
+                            hasHandTrackingPermission &&
+                            voiceController.isVoiceTurnBusy(voiceState, isTtsSpeaking)
+                    },
+                )
+            }
         }
 
         val voiceCoroutineScope = rememberCoroutineScope()
@@ -1650,21 +1763,55 @@ class UnifiedMainActivity : AppCompatActivity(), EmbeddedHostMode.EmbeddedHostSt
             )
         }
 
-        LaunchedEffect(session, hasHandTrackingPermission, isEmbeddedHost) {
-            if (isEmbeddedHost || !hasHandTrackingPermission) return@LaunchedEffect
+        var previousVoiceGestureActive by remember { mutableStateOf(voiceGestureActive) }
+        LaunchedEffect(voiceGestureActive, hasHandTrackingPermission) {
+            val turnedOn = voiceGestureActive && !previousVoiceGestureActive
+            previousVoiceGestureActive = voiceGestureActive
+            if (!voiceGestureActive || hasHandTrackingPermission) return@LaunchedEffect
+            val granted =
+                ContextCompat.checkSelfPermission(
+                    context,
+                    HAND_TRACKING_PERMISSION,
+                ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                hasHandTrackingPermission = true
+            } else if (turnedOn && !startupPermissionModalActive) {
+                val prefs = getSharedPreferences(PERMISSIONS_PREFS, MODE_PRIVATE)
+                prefs.edit { putBoolean(HAND_TRACKING_PERMISSION_REQUESTED_KEY, true) }
+                if (!handModalActive) {
+                    handModalActive = true
+                    graceHook.setSystemModalActive(true)
+                }
+                handTrackingPermissionLauncher.launch(HAND_TRACKING_PERMISSION)
+            }
+        }
+
+        LaunchedEffect(session, hasHandTrackingPermission, voiceGestureActive, isEmbeddedHost) {
+            if (isEmbeddedHost) return@LaunchedEffect
+            val desiredMode =
+                if (voiceGestureActive && hasHandTrackingPermission) {
+                    HandTrackingMode.BOTH
+                } else {
+                    HandTrackingMode.DISABLED
+                }
+            if (session.config.handTracking == desiredMode) return@LaunchedEffect
             runCatching {
                 session.configure(
                     androidx.xr.runtime.Config.Builder(session.config)
-                        .setHandTracking(HandTrackingMode.BOTH)
+                        .setHandTracking(desiredMode)
                         .build()
                 )
-            }.onFailure { Timber.w(it, "VOICE: Hand tracking not available") }
+            }.onFailure { Timber.w(it, "VOICE: Hand tracking not available (mode=%s)", desiredMode) }
         }
 
-        LaunchedEffect(pinchDetector, hasHandTrackingPermission, isEmbeddedHost, lifecycleOwner) {
-            if (isEmbeddedHost || !hasHandTrackingPermission) return@LaunchedEffect
+        LaunchedEffect(pinchDetector, hasHandTrackingPermission, voiceGestureActive, lifecycleOwner) {
+            val detector = pinchDetector
+            if (detector == null || !voiceGestureActive || !hasHandTrackingPermission) {
+                voiceController.clearGestureHintIfIdle(voiceState)
+                return@LaunchedEffect
+            }
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                pinchDetector.gestureStates.collect { event ->
+                detector.gestureStates.collect { event ->
                     when (event) {
                         is SecondaryHandPinchDetector.GestureState.Arming -> {
                             voiceController.onGestureUpdate(event.progress, event.hint)
@@ -2307,7 +2454,11 @@ class UnifiedMainActivity : AppCompatActivity(), EmbeddedHostMode.EmbeddedHostSt
         val baseRequested = prefs.getBoolean(STARTUP_PERMISSIONS_REQUESTED_KEY, false)
         val handTrackingRequested = prefs.getBoolean(HAND_TRACKING_PERMISSION_REQUESTED_KEY, false)
         val shouldRequestBase = !baseRequested
-        val shouldRequestHandTracking = !isEmbeddedHost && !handTrackingRequested
+        val shouldRequestHandTracking =
+            !isEmbeddedHost &&
+                !handTrackingRequested &&
+                appPreferences.getValue(appPreferences.voiceControlEnabled) &&
+                appPreferences.getValue(appPreferences.voiceGestureEnabled)
         if (!shouldRequestBase && !shouldRequestHandTracking) return
 
         // Drop CAMERA from startup permissions; request XR audio/hand-tracking/local-video only.

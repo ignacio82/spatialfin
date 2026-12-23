@@ -21,6 +21,8 @@ import dev.jdtech.jellyfin.network.UrlTargetPolicy
 import dev.jdtech.jellyfin.onboarding.OnboardingFailureCode
 import dev.jdtech.jellyfin.onboarding.OnboardingFailureException
 import dev.jdtech.jellyfin.onboarding.toOnboardingFailureCode
+import dev.jdtech.jellyfin.plugins.contract.LanPluginHandoffHandler
+import dev.jdtech.jellyfin.plugins.contract.PluginUrlHandoffResult
 import dev.jdtech.jellyfin.quickconnect.QuickConnectClient
 import dev.jdtech.jellyfin.quickconnect.QuickConnectInitiated
 import dev.jdtech.jellyfin.session.ActivationResult
@@ -75,6 +77,7 @@ class LanSetupController internal constructor(
     private val setupPageHtmlProvider: (() -> String)? = null,
     private val deviceNameOverride: String? = null,
     private val deviceClassOverride: String? = null,
+    private val lanPluginHandoffHandler: LanPluginHandoffHandler? = null,
 ) {
     @Inject
     constructor(
@@ -85,6 +88,7 @@ class LanSetupController internal constructor(
         quickConnectControllerFactory: QuickConnectController.Factory,
         sessionActivationCoordinator: SessionActivationCoordinator,
         appLockObserver: AppLockObserver,
+        lanPluginHandoffHandler: LanPluginHandoffHandler,
     ) : this(
         context = context,
         companionConfigImporter = companionConfigImporter,
@@ -101,6 +105,7 @@ class LanSetupController internal constructor(
         setupPageHtmlProvider = null,
         deviceNameOverride = null,
         deviceClassOverride = null,
+        lanPluginHandoffHandler = lanPluginHandoffHandler,
     )
 
     private data class ActiveSetupSession(
@@ -240,6 +245,13 @@ class LanSetupController internal constructor(
                 ): LanSetupHttpResult<CancelSessionResponse> =
                     handleCancelSession(sessionId, force, capturedSecretsEpoch, usedManualCode)
 
+                override suspend fun onPluginInstallSubmitted(
+                    manifestUrl: String,
+                    capturedSecretsEpoch: Long,
+                    usedManualCode: Boolean,
+                ): LanSetupHttpResult<PluginInstallSubmitResponse> =
+                    handlePluginInstallSubmitted(manifestUrl, capturedSecretsEpoch, usedManualCode)
+
                 override fun onStatusRequested(sessionId: String): SetupStatusResponse? =
                     handleStatusRequested(sessionId)
 
@@ -272,6 +284,42 @@ class LanSetupController internal constructor(
                     handleAppLocked()
                 }
             }
+        }
+    }
+
+    private suspend fun handlePluginInstallSubmitted(
+        manifestUrl: String,
+        capturedSecretsEpoch: Long,
+        usedManualCode: Boolean,
+    ): LanSetupHttpResult<PluginInstallSubmitResponse> {
+        val secretCheck = stateLock.withLock {
+            server.checkSecretsValidLocked(
+                capturedSecretsEpoch = capturedSecretsEpoch,
+                usedManualCode = usedManualCode,
+                nowElapsedMs = elapsedRealtimeClock(),
+            )
+        }
+        when (secretCheck) {
+            SecretCheckResult.REJECTED ->
+                return LanSetupHttpResult.Error(409, "pairing_cancelled", "Device is locked or pairing rejected")
+            SecretCheckResult.EXPIRED ->
+                return LanSetupHttpResult.Error(409, "pairing_code_expired", "Pairing code has expired")
+            SecretCheckResult.VALID -> Unit
+        }
+        val handler = lanPluginHandoffHandler
+            ?: return LanSetupHttpResult.Error(404, "plugin_install_unavailable", "Plugin install handler unavailable")
+        // Deliberately NEVER calls server.enterCompletedDrainLocked(...) so multiple plugins can be sent in one session.
+        return when (val res = handler.submitManifestUrl(manifestUrl)) {
+            is PluginUrlHandoffResult.Accepted ->
+                LanSetupHttpResult.Ok(PluginInstallSubmitResponse(ok = true, manifestUrl = res.manifestUrl))
+            is PluginUrlHandoffResult.InvalidUrl ->
+                LanSetupHttpResult.Error(400, "invalid_plugin_url", res.reason)
+            PluginUrlHandoffResult.ReviewInProgress ->
+                LanSetupHttpResult.Error(409, "review_in_progress", "Finish reviewing the current plugin on your device first")
+            is PluginUrlHandoffResult.UnsupportedScheme ->
+                LanSetupHttpResult.Error(422, "unsupported_scheme", "Only https:// plugin manifest URLs are supported (got ${res.scheme})")
+            PluginUrlHandoffResult.RateLimited ->
+                LanSetupHttpResult.Error(429, "rate_limited", "Too many plugin URL submissions; try again shortly")
         }
     }
 

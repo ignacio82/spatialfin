@@ -1,0 +1,2 @@
+SpatialFin for Android TV 3.1.0:
+- Added clean-room Grayjay-compatible QuickJS source plugin support with RSA/Ed25519 signature pinning, encrypted auth vault with phone QR handoff, and synthetic DASH/UnMux/JSON3/Widevine Media3 playback.

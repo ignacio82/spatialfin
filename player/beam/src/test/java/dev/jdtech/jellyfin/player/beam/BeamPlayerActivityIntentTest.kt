@@ -1,7 +1,7 @@
 package dev.jdtech.jellyfin.player.beam
 
-import dev.jdtech.jellyfin.plugins.model.UniversalMediaItem
-import dev.jdtech.jellyfin.plugins.model.toSpatialFinItem
+import dev.jdtech.jellyfin.plugins.contract.UniversalMediaItem
+import dev.jdtech.jellyfin.plugins.contract.toSpatialFinItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test

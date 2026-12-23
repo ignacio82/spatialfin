@@ -63,7 +63,7 @@ import dev.jdtech.jellyfin.models.SpatialFinMovie
 import dev.jdtech.jellyfin.models.SpatialFinPhoto
 import dev.jdtech.jellyfin.models.SpatialFinSeason
 import dev.jdtech.jellyfin.models.SpatialFinShow
-import dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem
+import dev.jdtech.jellyfin.plugins.contract.UniversalSpatialFinItem
 import dev.jdtech.jellyfin.presentation.film.components.ImageSlotSize
 import dev.jdtech.jellyfin.presentation.film.components.rememberSizedImageRequest
 

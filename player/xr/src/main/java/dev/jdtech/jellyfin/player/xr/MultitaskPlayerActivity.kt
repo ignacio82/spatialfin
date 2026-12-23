@@ -176,12 +176,18 @@ class MultitaskPlayerActivity : AppCompatActivity() {
             itemId: String,
             videoUrl: String,
             title: String,
+            playbackSessionId: String? = null,
+            isDrmProtected: Boolean = false,
+            isAudioOnly: Boolean = false,
         ): Intent {
             return Intent(context, MultitaskPlayerActivity::class.java).apply {
                 putExtra("universalPluginId", pluginId)
                 putExtra("universalItemId", itemId)
                 putExtra("universalVideoUrl", videoUrl)
                 putExtra("universalTitle", title)
+                playbackSessionId?.let { putExtra("universalPlaybackSessionId", it) }
+                if (isDrmProtected) putExtra("universalIsDrmProtected", true)
+                if (isAudioOnly) putExtra("universalIsAudioOnly", true)
             }
         }
 
@@ -234,6 +240,11 @@ class MultitaskPlayerActivity : AppCompatActivity() {
         val universalItemId = intent.extras?.getString("universalItemId")
         val universalVideoUrl = intent.extras?.getString("universalVideoUrl")
         val universalTitle = intent.extras?.getString("universalTitle")
+        val universalPlaybackSessionId = intent.extras?.getString("universalPlaybackSessionId")
+        val universalIsDrmProtected = intent.getBooleanExtra("universalIsDrmProtected", false)
+        if (universalIsDrmProtected) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
         val mediaUri = intent.data ?: intent.extras?.getString("mediaUri")?.let { runCatching { Uri.parse(it) }.getOrNull() }
         val mediaTitle = intent.extras?.getString("mediaTitle") ?: mediaUri?.let { VideoUriHelper.resolveDisplayName(this, it) }
 
@@ -360,7 +371,8 @@ class MultitaskPlayerActivity : AppCompatActivity() {
                 pluginId = universalPluginId,
                 itemId = universalItemId,
                 videoUrl = universalVideoUrl,
-                title = universalTitle ?: "External Video"
+                title = universalTitle ?: "External Video",
+                playbackSessionId = universalPlaybackSessionId,
             )
         }
 
@@ -382,6 +394,23 @@ class MultitaskPlayerActivity : AppCompatActivity() {
                             is dev.jdtech.jellyfin.player.local.presentation.PlayerEvents.NavigateBack,
                             -> finish()
                             is dev.jdtech.jellyfin.player.local.presentation.PlayerEvents.IsPlayingChanged -> Unit
+                            is dev.jdtech.jellyfin.player.local.presentation.PlayerEvents.RelaunchUniversalForDrmChange -> {
+                                val p = event.prepared
+                                startActivity(
+                                    createIntentForUniversalMedia(
+                                        context = this@MultitaskPlayerActivity,
+                                        pluginId = p.pluginId,
+                                        itemId = p.playbackSessionId,
+                                        videoUrl = p.videoUrl,
+                                        title = p.title,
+                                        playbackSessionId = p.playbackSessionId,
+                                        isDrmProtected = p.isDrmProtected,
+                                        isAudioOnly = p.isAudioOnly,
+                                    ),
+                                )
+                                finish()
+                            }
+                            is dev.jdtech.jellyfin.player.local.presentation.PlayerEvents.UniversalInteractionRequired -> finish()
                         }
                     }
                 }

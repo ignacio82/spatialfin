@@ -285,12 +285,18 @@ class TvPlayerActivity : AppCompatActivity() {
             itemId: String,
             videoUrl: String,
             title: String,
+            playbackSessionId: String? = null,
+            isDrmProtected: Boolean = false,
+            isAudioOnly: Boolean = false,
         ): Intent =
             Intent(context, TvPlayerActivity::class.java).apply {
                 putExtra(EXTRA_UNIVERSAL_PLUGIN_ID, pluginId)
                 putExtra(EXTRA_UNIVERSAL_ITEM_ID, itemId)
                 putExtra(EXTRA_UNIVERSAL_VIDEO_URL, videoUrl)
                 putExtra(EXTRA_UNIVERSAL_TITLE, title)
+                playbackSessionId?.let { putExtra("universalPlaybackSessionId", it) }
+                if (isDrmProtected) putExtra("universalIsDrmProtected", true)
+                if (isAudioOnly) putExtra("universalIsAudioOnly", true)
             }
 
         fun createIntentForSpatialItem(
@@ -502,11 +508,16 @@ class TvPlayerActivity : AppCompatActivity() {
             !universalPluginId.isNullOrBlank() &&
                 !universalItemId.isNullOrBlank() &&
                 !universalVideoUrl.isNullOrBlank() -> {
+                if (intent.getBooleanExtra("universalIsDrmProtected", false)) {
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                }
                 viewModel.initializePlayerForUniversal(
                     pluginId = universalPluginId,
                     itemId = universalItemId,
                     videoUrl = universalVideoUrl,
                     title = universalTitle ?: "Unknown",
+                    playbackSessionId = intent.getStringExtra("universalPlaybackSessionId"),
+                    activeLibass = libassRenderer != null,
                 )
             }
             !itemIdString.isNullOrBlank() && !itemKind.isNullOrBlank() -> {
@@ -739,7 +750,8 @@ class TvPlayerActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        if (isInPictureInPictureMode) return
+        val isUniversal = viewModel.uiState.value.isUniversalPlayback || intent.hasExtra(EXTRA_UNIVERSAL_PLUGIN_ID)
+        if (isInPictureInPictureMode && !isUniversal) return
         viewModel.capturePlaybackSnapshot()
         if (isFinishing) {
             viewModel.prepareForProcessTermination()
@@ -754,7 +766,8 @@ class TvPlayerActivity : AppCompatActivity() {
             runCatching { unregisterReceiver(receiver) }
         }
         localSyncNoisyReceiver = null
-        if (isInPictureInPictureMode) return
+        val isUniversal = viewModel.uiState.value.isUniversalPlayback || intent.hasExtra(EXTRA_UNIVERSAL_PLUGIN_ID)
+        if (isInPictureInPictureMode && !isUniversal) return
         if (!isChangingConfigurations && localSyncSessionManager.uiState.value.active) {
             localSyncCoordinator?.onInterruption(
                 dev.spatialfin.localsync.protocol.PauseReason.BACKGROUNDED,
@@ -1202,6 +1215,23 @@ private fun TvPlayerScreen(
                 is PlayerEvents.ForceClose -> latestOnBack()
                 is PlayerEvents.NavigateBack -> latestOnBack()
                 is PlayerEvents.IsPlayingChanged -> Unit
+                is PlayerEvents.RelaunchUniversalForDrmChange -> {
+                    val p = event.prepared
+                    context.startActivity(
+                        TvPlayerActivity.createIntentForUniversalMedia(
+                            context = context,
+                            pluginId = p.pluginId,
+                            itemId = p.playbackSessionId,
+                            videoUrl = p.videoUrl,
+                            title = p.title,
+                            playbackSessionId = p.playbackSessionId,
+                            isDrmProtected = p.isDrmProtected,
+                            isAudioOnly = p.isAudioOnly,
+                        ),
+                    )
+                    latestOnBack()
+                }
+                is PlayerEvents.UniversalInteractionRequired -> latestOnBack()
             }
         }
     }

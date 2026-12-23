@@ -26,7 +26,7 @@ dependencies {
     implementation(projects.settings)
     implementation(projects.setup)
     implementation(projects.player.core)
-    implementation(projects.plugins)
+    implementation(projects.plugins.contract)
     implementation(libs.timber)
 
     implementation(libs.androidx.core)

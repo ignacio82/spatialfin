@@ -8,9 +8,8 @@ import androidx.test.core.app.ApplicationProvider
 import org.robolectric.Robolectric
 import dev.jdtech.jellyfin.data.musicassistant.api.ServiceClient
 import dev.jdtech.jellyfin.data.musicassistant.repository.MaSessionRepository
-import dev.jdtech.jellyfin.plugins.bridge.HttpBridge
-import dev.jdtech.jellyfin.plugins.repository.PluginContentRepository
-import dev.jdtech.jellyfin.plugins.repository.PluginRepository
+import dev.jdtech.jellyfin.plugins.contract.PluginRepository
+import dev.jdtech.jellyfin.plugins.runtime.PluginRuntimeManager
 import dev.jdtech.jellyfin.sendspin.receiver.SendspinMusicAssistantAuthState
 import dev.jdtech.jellyfin.sendspin.receiver.SendspinReceiverService
 import dev.jdtech.jellyfin.sendspin.receiver.SendspinReceiverSession
@@ -125,8 +124,7 @@ class SendspinReceiverWiringTest {
         val serviceClient = mockk<ServiceClient>(relaxed = true)
         val maSessionRepo = mockk<MaSessionRepository>(relaxed = true)
         val pluginRepo = mockk<PluginRepository>(relaxed = true)
-        val httpBridge = mockk<HttpBridge>(relaxed = true)
-        val pluginContentRepo = mockk<PluginContentRepository>(relaxed = true)
+        val pluginRuntimeManager = mockk<PluginRuntimeManager>(relaxed = true)
         val lockObserver = FakeLockObserver(AppLockManager.LockState.UNLOCKED)
 
         val applier =
@@ -138,8 +136,7 @@ class SendspinReceiverWiringTest {
                 appLockObserver = lockObserver,
                 serviceClient = serviceClient,
                 maSessionRepository = maSessionRepo,
-                httpBridge = httpBridge,
-                pluginContentRepository = pluginContentRepo,
+                pluginRuntimeManager = pluginRuntimeManager,
             )
 
         applier.refreshMusicAssistant(MusicAssistantUserScope.Authenticated(userId))

@@ -353,6 +353,7 @@ object SessionModule {
         theaterAvrTokenStore: dagger.Lazy<dev.jdtech.jellyfin.settings.domain.TheaterAvrTokenStore>,
         usbVolumeManager: dagger.Lazy<dev.jdtech.jellyfin.usb.UsbVolumeManager>,
         usbDeviceKeyStore: dagger.Lazy<dev.jdtech.jellyfin.usb.crypto.UsbDeviceKeyStore>,
+        pluginLifecycleCleanup: dagger.Lazy<dev.jdtech.jellyfin.plugins.contract.PluginLifecycleCleanup>,
         database: ServerDatabaseDao,
     ): PreWipeHook =
         PreWipeHook {
@@ -362,6 +363,7 @@ object SessionModule {
                     runCatching { theaterAvrTokenStore.get().wipeAll() }
                     runCatching { usbVolumeManager.get().lockAndDetachImmediate() }
                     runCatching { usbDeviceKeyStore.get().destroyDeviceKeys() }
+                    runCatching { pluginLifecycleCleanup.get().wipeAllPluginDataSync() }
                 }
                 runCatching { companionLiveSyncClient.get().stop() }
                 runCatching { companionConfigImporter.get().cancelPostCommitExtras() }
@@ -401,6 +403,7 @@ object SessionModule {
         activeDownloadRegistry: ActiveDownloadRegistry,
         downloadStorageManager: dagger.Lazy<DownloadStorageManager>,
         usbVolumeManager: dagger.Lazy<dev.jdtech.jellyfin.usb.UsbVolumeManager>,
+        pluginLifecycleCleanup: dagger.Lazy<dev.jdtech.jellyfin.plugins.contract.PluginLifecycleCleanup>,
         database: ServerDatabaseDao,
     ): EncryptedDownloadsPurgeHook =
         EncryptedDownloadsPurgeHook {
@@ -408,6 +411,7 @@ object SessionModule {
                 runCatching { workManager.get().cancelAllWorkByTag("download-primary") }
                 runCatching { workManager.get().cancelUniqueWork(DownloadIntegrityWorker.UNIQUE_WORK_NAME) }
                 runCatching { usbVolumeManager.get().purgeAllForDekRotation() }
+                runCatching { pluginLifecycleCleanup.get().onDekPurged() }
             }
             activeDownloadRegistry.cancelAll(timeoutMs = 2_000L)
             activeDownloadRegistry.commitMutex.withLock {

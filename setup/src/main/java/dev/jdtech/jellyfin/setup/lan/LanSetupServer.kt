@@ -490,6 +490,7 @@ class LanSetupServer(
                 PATH_SERVER,
                 PATH_COMPANION_HANDOFF,
                 PATH_CANCEL,
+                PATH_PLUGIN_INSTALL,
                 -> {
                     if (method != "POST") {
                         writeJsonError(socket, 405, "method_not_allowed", "Method not allowed")
@@ -1076,6 +1077,27 @@ class LanSetupServer(
                 }
                 writeHttpResult(socket, result) { json.encodeToString(it) }
             }
+
+            PATH_PLUGIN_INSTALL -> {
+                val req = runCatching { json.decodeFromString<PluginInstallSubmitRequest>(bodyText) }.getOrNull()
+                if (req == null || req.manifestUrl.isBlank()) {
+                    writeJsonError(socket, 400, "invalid_request", "Missing manifest_url")
+                    return
+                }
+                val preCheck = preDispatchP7Check(isHandoffRoute = false, auth = auth, matchFields = null)
+                if (preCheck != null) {
+                    writeJsonResponse(socket, preCheck.first, preCheck.second)
+                    return
+                }
+                val result = runBlocking {
+                    callbacks.onPluginInstallSubmitted(
+                        manifestUrl = req.manifestUrl.trim(),
+                        capturedSecretsEpoch = auth.capturedSecretsEpoch,
+                        usedManualCode = auth.usedManualCode,
+                    )
+                }
+                writeHttpResult(socket, result) { json.encodeToString(it) }
+            }
         }
     }
 
@@ -1541,6 +1563,7 @@ class LanSetupServer(
         const val PATH_COMPANION_HANDOFF: String = "/api/v1/device-setup/companion-handoff"
         const val PATH_STATUS: String = "/api/v1/device-setup/status"
         const val PATH_CANCEL: String = "/api/v1/device-setup/cancel"
+        const val PATH_PLUGIN_INSTALL: String = "/api/v1/plugin-install"
 
         private const val MAX_CONCURRENT_CONNECTIONS: Int = 8
         private const val MAX_CONCURRENT_PER_IP: Int = 3

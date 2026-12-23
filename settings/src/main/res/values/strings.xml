@@ -391,6 +391,8 @@
     <string name="companion_not_paired">No companion connection saved.</string>
     <string name="voice_controls">Voice controls</string>
     <string name="voice_controls_summary">Configure on-device XR voice commands, permissions, and diagnostics</string>
+    <string name="voice_gesture_enabled">Voice hand gesture</string>
+    <string name="voice_gesture_enabled_summary">Use the near-face open-palm gesture to start voice control and a closed fist to interrupt</string>
     <string name="voice_gesture_hand">Voice gesture hand</string>
     <string name="voice_gesture_hand_summary">Choose which hand performs the near-face open-palm voice gesture</string>
     <string name="voice_assistant_verbosity">Assistant verbosity</string>

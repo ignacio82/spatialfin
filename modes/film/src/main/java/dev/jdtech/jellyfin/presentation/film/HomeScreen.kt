@@ -304,7 +304,7 @@ private fun HomeScreenLayout(
             state.universalPluginSections.forEach { section ->
                 val firstItem =
                     section.homeSection.items.firstOrNull()
-                        as? dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem
+                        as? dev.jdtech.jellyfin.plugins.contract.UniversalSpatialFinItem
                 val pluginId = firstItem?.universalMediaItem?.pluginId
                 val rowId = firstItem?.universalMediaItem?.homeRowId
                 add(
@@ -316,7 +316,7 @@ private fun HomeScreenLayout(
                             onAction = { action ->
                                 if (
                                     action is HomeAction.OnItemClick &&
-                                        action.item is dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem
+                                        action.item is dev.jdtech.jellyfin.plugins.contract.UniversalSpatialFinItem
                                 ) {
                                     val uItem = action.item
                                     onPlay(

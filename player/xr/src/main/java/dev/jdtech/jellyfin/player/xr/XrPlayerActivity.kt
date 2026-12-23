@@ -142,6 +142,7 @@ class XrPlayerActivity : AppCompatActivity() {
     private var splitAvIpcClient: SplitAvBridgeIpcClient? = null
     private var splitAvStateTickerJob: kotlinx.coroutines.Job? = null
     private var splitAvSeekJob: kotlinx.coroutines.Job? = null
+    private var isUniversalLaunch: Boolean = false
 
     private val sessionCallbacks = object : XrPlayerSessionClient.SessionCallbacks {
         override fun onRegistered(result: RegisterSessionResult) {
@@ -165,7 +166,9 @@ class XrPlayerActivity : AppCompatActivity() {
                         }
                     }.onFailure { Timber.w(it, "XrPlayerActivity: syncAuthoritativeXrSession failed") }
 
-                    val dekResult = XrPlayerSessionClient.requestEphemeralDek()
+                    val dekResult = XrPlayerSessionClient.requestEphemeralDek(
+                        isOfflineLocalDownload = !isUniversalLaunch,
+                    )
                     when (dekResult) {
                         EphemeralDekResult.LockedRejected -> {
                             Timber.w("XrPlayerActivity: ephemeral DEK rejected (locked); failing closed")
@@ -378,20 +381,29 @@ class XrPlayerActivity : AppCompatActivity() {
             title: String,
             stereoMode: String? = null,
             projection: String? = null,
+            playbackSessionId: String? = null,
+            isDrmProtected: Boolean = false,
+            isAudioOnly: Boolean = false,
         ): android.content.Intent {
             // Plugins may declare projection / stereo explicitly (their content,
             // their call); otherwise fall back to detecting from the title + URL.
             // Plugin-streamed files (e.g. Pexels) usually carry no spherical
             // container metadata, so this is the only reliable signal.
-            val resolvedProjection = projection
-                ?: ProjectionModeDetector.asExtra(
+            val resolvedProjection = if (isDrmProtected) {
+                ProjectionModeDetector.PROJECTION_FLAT
+            } else {
+                projection ?: ProjectionModeDetector.asExtra(
                     ProjectionModeDetector.detect(title, listOf(videoUrl)),
                 )
+            }
             return android.content.Intent(context, XrPlayerActivity::class.java).apply {
                 putExtra("universalPluginId", pluginId)
                 putExtra("universalItemId", itemId)
                 putExtra("universalVideoUrl", videoUrl)
                 putExtra("universalTitle", title)
+                playbackSessionId?.let { putExtra("universalPlaybackSessionId", it) }
+                if (isDrmProtected) putExtra("universalIsDrmProtected", true)
+                if (isAudioOnly) putExtra("universalIsAudioOnly", true)
                 putExtra("stereoMode", stereoMode ?: "mono")
                 putExtra("projection", resolvedProjection)
             }
@@ -459,6 +471,13 @@ class XrPlayerActivity : AppCompatActivity() {
         val universalItemId = extras?.getString("universalItemId")
         val universalVideoUrl = extras?.getString("universalVideoUrl")
         val universalTitle = extras?.getString("universalTitle")
+        val universalPlaybackSessionId = extras?.getString("universalPlaybackSessionId")
+        val universalIsDrmProtected = intent.getBooleanExtra("universalIsDrmProtected", false)
+        val universalIsAudioOnly = intent.getBooleanExtra("universalIsAudioOnly", false)
+        isUniversalLaunch = !universalPluginId.isNullOrBlank() && !universalVideoUrl.isNullOrBlank()
+        if (universalIsDrmProtected) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
         val mediaUri = intent.data ?: extras?.getString("mediaUri")?.let { runCatching { Uri.parse(it) }.getOrNull() }
         val mediaTitle = extras?.getString("mediaTitle") ?: mediaUri?.let { VideoUriHelper.resolveDisplayName(this, it) }
         val isLocalSyncGuest = intent.getBooleanExtra(EXTRA_LOCAL_SYNC_GUEST, false)
@@ -777,6 +796,9 @@ class XrPlayerActivity : AppCompatActivity() {
                         universalItemId = universalItemId,
                         universalVideoUrl = universalVideoUrl,
                         universalTitle = universalTitle,
+                        universalPlaybackSessionId = universalPlaybackSessionId,
+                        universalIsDrmProtected = universalIsDrmProtected,
+                        universalIsAudioOnly = universalIsAudioOnly,
                         mediaUri = mediaUri,
                         mediaTitle = mediaTitle,
                         itemKind = itemKind,

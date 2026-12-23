@@ -29,6 +29,9 @@ TASKS=(
   ":shell:tv:compileDebugKotlin"
   ":core:ui:compileDebugKotlin"
   ":localsync:compileDebugKotlin"
+  ":plugins:contract:compileDebugKotlin"
+  ":plugins:runtime:compileDebugKotlin"
+  ":plugins:ui:compileDebugKotlin"
   ":settings:compileDebugKotlin"
 )
 

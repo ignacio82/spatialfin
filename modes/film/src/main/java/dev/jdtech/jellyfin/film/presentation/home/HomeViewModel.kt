@@ -56,9 +56,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
-import dev.jdtech.jellyfin.plugins.repository.PluginContentRepository
-import dev.jdtech.jellyfin.plugins.repository.PluginRepository
-import dev.jdtech.jellyfin.plugins.model.toSpatialFinItem
+import dev.jdtech.jellyfin.plugins.contract.PluginContentRepository
+import dev.jdtech.jellyfin.plugins.contract.PluginRepository
+import dev.jdtech.jellyfin.plugins.contract.toSpatialFinItem
 
 @HiltViewModel
 class HomeViewModel
@@ -773,23 +773,26 @@ constructor(
     private suspend fun loadUniversalPluginItems() {
         withContext(Dispatchers.Default) {
             try {
-                val pluginContents = pluginContentRepository.getHomeByPlugin()
-                val sections = pluginContents.mapNotNull { content ->
-                    val items = content.items.map { it.toSpatialFinItem() }
+                val accumulated = LinkedHashMap<String, HomeItem.Section>()
+                pluginContentRepository.getHomeByPlugin().collect { emission ->
+                    val items = emission.page.items.map { it.toSpatialFinItem() }
                     if (items.isNotEmpty()) {
-                        val pluginId = content.plugin.id ?: "unknown"
-                        HomeItem.Section(
+                        val rowKey = "${emission.pluginId}:${emission.row.id}"
+                        accumulated[rowKey] = HomeItem.Section(
                             dev.jdtech.jellyfin.models.HomeSection(
-                                id = UUID.nameUUIDFromBytes("universal:$pluginId:${content.rowId ?: "home"}".toByteArray()),
-                                name = UiText.DynamicString(content.rowName ?: content.plugin.name ?: "Unknown"),
+                                id = UUID.nameUUIDFromBytes("universal:$rowKey".toByteArray()),
+                                name = UiText.DynamicString(emission.row.name.ifBlank { emission.pluginName }),
                                 items = items,
-                                rowId = HomeRowIds.plugin(pluginId, content.rowId)
-                            )
+                                rowId = HomeRowIds.plugin(emission.pluginId, emission.row.id),
+                            ),
                         )
-                    } else null
+                        _state.update {
+                            it.copy(universalPluginSections = accumulated.values.toImmutableList())
+                        }
+                    }
                 }
-                _state.update {
-                    it.copy(universalPluginSections = sections.toImmutableList())
+                if (accumulated.isEmpty()) {
+                    _state.update { it.copy(universalPluginSections = persistentListOf()) }
                 }
             } catch (e: Exception) {
                 Timber.e(e, "Error loading plugin contents")

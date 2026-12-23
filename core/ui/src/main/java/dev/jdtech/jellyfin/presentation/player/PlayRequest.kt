@@ -2,6 +2,7 @@ package dev.jdtech.jellyfin.presentation.player
 
 import android.net.Uri
 import dev.jdtech.jellyfin.models.SpatialFinItem
+import dev.jdtech.jellyfin.plugins.contract.UniversalMediaItem
 import java.util.UUID
 
 /**
@@ -75,6 +76,10 @@ sealed interface PlayRequest {
         val name: String,
         val stereoMode: String? = null,
         val projection: String? = null,
+        val queueItems: List<UniversalMediaItem> = emptyList(),
+        val playbackSessionId: String? = null,
+        val isDrmProtected: Boolean = false,
+        val isAudioOnly: Boolean = false,
     ) : PlayRequest
 
     /** An arbitrary video Uri (from Open With, external app, or file manager). */

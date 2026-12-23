@@ -65,6 +65,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.navigation.NavDestination
@@ -105,7 +106,7 @@ import dev.jdtech.jellyfin.models.SpatialFinSeason
 import dev.jdtech.jellyfin.models.SpatialFinShow
 import dev.jdtech.jellyfin.models.User
 import dev.jdtech.jellyfin.onboarding.OnboardingFailureCode
-import dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem
+import dev.jdtech.jellyfin.plugins.contract.UniversalSpatialFinItem
 import dev.jdtech.jellyfin.plugins.ui.PluginBrowseScreen
 import dev.jdtech.jellyfin.plugins.ui.PluginSettingsScreen
 import dev.jdtech.jellyfin.presentation.cast.LocalCastButtonController
@@ -835,7 +836,13 @@ fun buildXrNavGraph(
 
         composable<UniversalPluginsRoute> {
             val bridge = LocalXrNavHostBridge.current
+            val pluginContext = androidx.compose.ui.platform.LocalContext.current
             var showMusicAssistantSettings by remember { mutableStateOf(false) }
+            var showPluginQrScanner by remember { mutableStateOf(false) }
+            var pendingScannedPluginUri by remember { mutableStateOf<String?>(null) }
+            val canScanPluginQr = remember(pluginContext) {
+                dev.jdtech.jellyfin.presentation.setup.welcome.isCompanionCameraAvailable(pluginContext)
+            }
 
             val sendspinState by SendspinReceiverSession.state.collectAsStateWithLifecycle()
             val musicAssistantSubtitle =
@@ -867,7 +874,30 @@ fun buildXrNavGraph(
                 onNetworkClick = {
                     navController.safeNavigate(NetworkRoute)
                 },
+                onScanQrCode = if (canScanPluginQr) {
+                    { showPluginQrScanner = true }
+                } else {
+                    null
+                },
+                initialInstallUrl = pendingScannedPluginUri,
+                onConsumeInitialInstallUrl = { pendingScannedPluginUri = null },
             )
+
+            if (showPluginQrScanner) {
+                dev.jdtech.jellyfin.presentation.setup.welcome.QrCodeScannerDialog(
+                    title = "Scan Plugin QR Code",
+                    subtitle = "Scan a Grayjay plugin QR, manifest URL, or TV/XR sign-in QR.",
+                    acceptRawValue = { raw ->
+                        dev.jdtech.jellyfin.plugins.ui.install.PluginUriParser.parse(raw) !is
+                            dev.jdtech.jellyfin.plugins.ui.install.ParsedPluginUri.Invalid
+                    },
+                    onQrScanned = { raw ->
+                        showPluginQrScanner = false
+                        pendingScannedPluginUri = raw
+                    },
+                    onDismiss = { showPluginQrScanner = false },
+                )
+            }
 
             if (showMusicAssistantSettings) {
                 SpatialDialog(onDismissRequest = { showMusicAssistantSettings = false }) {
@@ -2401,6 +2431,7 @@ private fun navigateToItem(navController: NavHostController, item: SpatialFinIte
                 title = item.name,
                 stereoMode = item.universalMediaItem.stereoMode,
                 projection = item.universalMediaItem.projection,
+                scope = (context as? androidx.lifecycle.LifecycleOwner)?.lifecycleScope,
             )
         }
         is SpatialFinBoxSet ->

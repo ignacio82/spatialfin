@@ -26,6 +26,7 @@ dependencies {
     // SpatialFin* domain models (SpatialFinItem/Episode/Season/Person) that the
     // shared browse primitives render. They live in :data (same as :core uses).
     implementation(projects.data)
+    implementation(projects.plugins.contract)
     // Shared on-device LLM management cards (presentation.ai) render the
     // download-manager + preference state defined in :settings.
     implementation(projects.settings)

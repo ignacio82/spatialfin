@@ -10,12 +10,20 @@ import android.content.ServiceConnection
 import android.os.Binder
 import android.os.IBinder
 import android.os.Parcel
+import android.os.ParcelFileDescriptor
+import android.os.Parcelable
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.jdtech.jellyfin.plugins.contract.PluginPlaybackPlan
+import dev.jdtech.jellyfin.plugins.contract.PreparedPluginSession
+import dev.jdtech.jellyfin.plugins.contract.XrPluginBinderStatus
+import dev.jdtech.jellyfin.plugins.contract.XrPluginSessionDelegate
 import dev.jdtech.jellyfin.security.ContentKeyManager
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import dev.jdtech.jellyfin.session.SessionActivationCoordinator
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import dev.jdtech.jellyfin.settings.domain.XrProcessPreferenceBridge
@@ -74,7 +82,28 @@ class XrPlayerSessionCoordinator @Inject constructor(
     private val appPreferences: AppPreferences,
     private val xrProcessPreferenceBridge: dagger.Lazy<XrProcessPreferenceBridge>,
     private val jellyfinApi: dagger.Lazy<dev.jdtech.jellyfin.api.JellyfinApi>,
+    private val pluginSessionDelegate: dagger.Lazy<XrPluginSessionDelegate>,
 ) {
+    constructor(
+        context: Context,
+        appLockManager: dagger.Lazy<AppLockManager>,
+        sessionActivationCoordinator: dagger.Lazy<SessionActivationCoordinator>,
+        contentKeyManager: dagger.Lazy<ContentKeyManager>,
+        systemModalGraceState: SystemModalGraceState,
+        appPreferences: AppPreferences,
+        xrProcessPreferenceBridge: dagger.Lazy<XrProcessPreferenceBridge>,
+        jellyfinApi: dagger.Lazy<dev.jdtech.jellyfin.api.JellyfinApi>,
+    ) : this(
+        context = context,
+        appLockManager = appLockManager,
+        sessionActivationCoordinator = sessionActivationCoordinator,
+        contentKeyManager = contentKeyManager,
+        systemModalGraceState = systemModalGraceState,
+        appPreferences = appPreferences,
+        xrProcessPreferenceBridge = xrProcessPreferenceBridge,
+        jellyfinApi = jellyfinApi,
+        pluginSessionDelegate = dagger.Lazy { NoOpXrPluginSessionDelegate },
+    )
     private data class ClientRegistration(
         val token: IBinder,
         val deathRecipient: IBinder.DeathRecipient,
@@ -249,6 +278,7 @@ class XrPlayerSessionCoordinator @Inject constructor(
             }
         }
         removedReg?.usbReaderSession?.closeAllHandles()
+        runCatching { pluginSessionDelegate?.get()?.revokeClientSessions(clientToken) }
         val shouldScheduleGraceLock = synchronized(lock) {
             activeClients.isEmpty() && startedMainActivities.isEmpty()
         }
@@ -265,7 +295,10 @@ class XrPlayerSessionCoordinator @Inject constructor(
         }
     }
 
-    fun requestEphemeralDek(clientToken: IBinder): EphemeralDekResult {
+    fun requestEphemeralDek(
+        clientToken: IBinder,
+        isOfflineLocalDownload: Boolean = true,
+    ): EphemeralDekResult {
         if (!appPreferences.isMainProcess) return EphemeralDekResult.LockedRejected
         val lockManager = appLockManager.get()
         lockManager.refreshState()
@@ -275,6 +308,11 @@ class XrPlayerSessionCoordinator @Inject constructor(
         val isRegistered = synchronized(lock) { activeClients.containsKey(clientToken) }
         if (!isRegistered) {
             return EphemeralDekResult.LockedRejected
+        }
+        // Only grant the ContentKeyManager DEK for offline encrypted local downloads;
+        // universal plugin / streaming sessions never need or receive the DEK in :xrplayer.
+        if (!isOfflineLocalDownload) {
+            return EphemeralDekResult.NotNeeded
         }
         val ckm = contentKeyManager.get()
         val storedMode = ckm.storedMode()
@@ -371,6 +409,7 @@ class XrPlayerSessionCoordinator @Inject constructor(
 
     fun forceCloseAllXrClients(expectedEpoch: Long) {
         if (!appPreferences.isMainProcess) return
+        runCatching { pluginSessionDelegate?.get()?.revokeAllSessions() }
         val snapshot = synchronized(lock) { activeClients.values.toList() }
         if (snapshot.isEmpty()) return
         for (reg in snapshot) {
@@ -518,6 +557,69 @@ class XrPlayerSessionCoordinator @Inject constructor(
         }
     }
 
+    internal fun isClientRegisteredAndUnlocked(clientToken: IBinder): Boolean {
+        if (!appPreferences.isMainProcess) return false
+        val lockManager = appLockManager.get()
+        lockManager.refreshState()
+        if (lockManager.lockState.value == AppLockManager.LockState.LOCKED) return false
+        return synchronized(lock) { activeClients.containsKey(clientToken) }
+    }
+
+    internal fun pluginFetchPlan(clientToken: IBinder, playbackSessionId: String): Pair<Int, PluginPlaybackPlan?> {
+        if (!isClientRegisteredAndUnlocked(clientToken)) return XrPluginBinderStatus.STATUS_LOCKED to null
+        val delegate = pluginSessionDelegate?.get() ?: return XrPluginBinderStatus.STATUS_PLUGIN_ERROR to null
+        return delegate.fetchPlanForClient(clientToken, playbackSessionId)
+    }
+
+    internal fun pluginResolveItem(
+        clientToken: IBinder,
+        pluginId: String,
+        videoUrl: String,
+        itemId: String,
+    ): Pair<Int, PreparedPluginSession?> {
+        if (!isClientRegisteredAndUnlocked(clientToken)) return XrPluginBinderStatus.STATUS_LOCKED to null
+        val delegate = pluginSessionDelegate?.get() ?: return XrPluginBinderStatus.STATUS_PLUGIN_ERROR to null
+        return delegate.resolveItemForClient(clientToken, pluginId, videoUrl, itemId)
+    }
+
+    internal fun pluginTickTracker(clientToken: IBinder, playbackSessionId: String, positionSeconds: Long): Int {
+        if (!isClientRegisteredAndUnlocked(clientToken)) return XrPluginBinderStatus.STATUS_LOCKED
+        val delegate = pluginSessionDelegate?.get() ?: return XrPluginBinderStatus.STATUS_PLUGIN_ERROR
+        return delegate.tickTracker(clientToken, playbackSessionId, positionSeconds)
+    }
+
+    internal fun pluginRefreshStream(
+        clientToken: IBinder,
+        playbackSessionId: String,
+        failedUrl: String,
+        httpCode: Int,
+    ): Pair<Int, PluginPlaybackPlan?> {
+        if (!isClientRegisteredAndUnlocked(clientToken)) return XrPluginBinderStatus.STATUS_LOCKED to null
+        val delegate = pluginSessionDelegate?.get() ?: return XrPluginBinderStatus.STATUS_PLUGIN_ERROR to null
+        return delegate.refreshStreamForClient(clientToken, playbackSessionId, failedUrl, httpCode)
+    }
+
+    internal fun pluginEndSession(clientToken: IBinder, playbackSessionId: String): Int {
+        if (!appPreferences.isMainProcess) return XrPluginBinderStatus.STATUS_LOCKED
+        val delegate = pluginSessionDelegate?.get() ?: return XrPluginBinderStatus.STATUS_PLUGIN_ERROR
+        return delegate.endSession(clientToken, playbackSessionId)
+    }
+
+    internal fun pluginExecuteWidevineDrm(
+        clientToken: IBinder,
+        playbackSessionId: String,
+        isProvisioning: Boolean,
+        url: String,
+        requestBody: ByteArray,
+    ): Triple<Int, Int, ByteArray> {
+        if (!isClientRegisteredAndUnlocked(clientToken)) {
+            return Triple(XrPluginBinderStatus.STATUS_LOCKED, 0, ByteArray(0))
+        }
+        val delegate = pluginSessionDelegate?.get()
+            ?: return Triple(XrPluginBinderStatus.STATUS_PLUGIN_ERROR, 0, ByteArray(0))
+        return delegate.executeWidevineDrm(clientToken, playbackSessionId, isProvisioning, url, requestBody)
+    }
+
     fun handleClientDiagnosticsLine(priority: Int, tag: String?, message: String) {
         if (!appPreferences.isMainProcess) return
         if (!appPreferences.getValue(appPreferences.loggingEnabled)) return
@@ -556,6 +658,54 @@ class XrPlayerSessionCoordinator @Inject constructor(
         internal const val TX_REPORT_STOP_AND_HYGIENE = IBinder.FIRST_CALL_TRANSACTION + 10
         internal const val TX_GET_USB_READER_BINDER = IBinder.FIRST_CALL_TRANSACTION + 11
         internal const val TX_FORWARD_DIAGNOSTICS_LINE = IBinder.FIRST_CALL_TRANSACTION + 12
+        internal const val TX_FETCH_PLUGIN_PLAYBACK_PLAN = IBinder.FIRST_CALL_TRANSACTION + 13
+        internal const val TX_RESOLVE_PLUGIN_ITEM = IBinder.FIRST_CALL_TRANSACTION + 14
+        internal const val TX_TICK_PLUGIN_PLAYBACK_TRACKER = IBinder.FIRST_CALL_TRANSACTION + 15
+        internal const val TX_REFRESH_PLUGIN_STREAM = IBinder.FIRST_CALL_TRANSACTION + 16
+        internal const val TX_END_PLUGIN_PLAYBACK_SESSION = IBinder.FIRST_CALL_TRANSACTION + 17
+        internal const val TX_EXECUTE_PLUGIN_WIDEVINE_DRM = IBinder.FIRST_CALL_TRANSACTION + 18
+
+        internal val pluginIpcJson = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+
+        private val pfdPipeExecutor = Executors.newCachedThreadPool { r ->
+            Thread(r, "XrBinderPfdPipe").apply { isDaemon = true }
+        }
+
+        internal fun writeFramedBytes(reply: Parcel?, bytes: ByteArray) {
+            if (reply == null) return
+            if (bytes.size <= XrPluginBinderStatus.INLINE_PAYLOAD_LIMIT_BYTES) {
+                reply.writeInt(XrPluginBinderStatus.PAYLOAD_INLINE)
+                reply.writeByteArray(bytes)
+            } else {
+                val pipe = ParcelFileDescriptor.createPipe()
+                val readPfd = pipe[0]
+                val writePfd = pipe[1]
+                pfdPipeExecutor.execute {
+                    runCatching {
+                        ParcelFileDescriptor.AutoCloseOutputStream(writePfd).use { os ->
+                            os.write(bytes)
+                            os.flush()
+                        }
+                    }
+                }
+                reply.writeInt(XrPluginBinderStatus.PAYLOAD_PFD)
+                readPfd.writeToParcel(reply, Parcelable.PARCELABLE_WRITE_RETURN_VALUE)
+            }
+        }
+
+        internal fun readFramedBytes(reply: Parcel): ByteArray {
+            return when (reply.readInt()) {
+                XrPluginBinderStatus.PAYLOAD_INLINE -> reply.createByteArray() ?: ByteArray(0)
+                XrPluginBinderStatus.PAYLOAD_PFD -> {
+                    val pfd = ParcelFileDescriptor.CREATOR.createFromParcel(reply)
+                    ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes() }
+                }
+                else -> ByteArray(0)
+            }
+        }
 
         internal const val TX_CLIENT_SESSION_UPDATED = IBinder.FIRST_CALL_TRANSACTION + 100
         internal const val TX_CLIENT_FORCE_CLOSE = IBinder.FIRST_CALL_TRANSACTION + 101
@@ -572,6 +722,34 @@ class XrPlayerSessionCoordinator @Inject constructor(
         private const val HANDOFF_GRACE_MS = 2_000L
         private const val FORCE_CLOSE_FALLBACK_MS = 500L
     }
+}
+
+private object NoOpXrPluginSessionDelegate : XrPluginSessionDelegate {
+    override fun fetchPlanForClient(clientToken: IBinder, playbackSessionId: String) =
+        XrPluginBinderStatus.STATUS_SESSION_NOT_FOUND to null
+
+    override fun resolveItemForClient(clientToken: IBinder, pluginId: String, videoUrl: String, itemId: String) =
+        XrPluginBinderStatus.STATUS_PLUGIN_ERROR to null
+
+    override fun tickTracker(clientToken: IBinder, playbackSessionId: String, positionSeconds: Long) =
+        XrPluginBinderStatus.STATUS_OK
+
+    override fun refreshStreamForClient(clientToken: IBinder, playbackSessionId: String, failedUrl: String, httpCode: Int) =
+        XrPluginBinderStatus.STATUS_SESSION_NOT_FOUND to null
+
+    override fun endSession(clientToken: IBinder, playbackSessionId: String) =
+        XrPluginBinderStatus.STATUS_OK
+
+    override fun executeWidevineDrm(
+        clientToken: IBinder,
+        playbackSessionId: String,
+        isProvisioning: Boolean,
+        url: String,
+        requestBody: ByteArray,
+    ) = Triple(XrPluginBinderStatus.STATUS_PLUGIN_ERROR, 0, ByteArray(0))
+
+    override fun revokeClientSessions(clientToken: IBinder) = Unit
+    override fun revokeAllSessions() = Unit
 }
 
 @AndroidEntryPoint
@@ -643,7 +821,8 @@ class XrPlayerSessionService : Service() {
                 XrPlayerSessionCoordinator.TX_REQUEST_EPHEMERAL_DEK -> {
                     data.enforceInterface(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
                     val token = data.readStrongBinder()
-                    val result = coordinator.requestEphemeralDek(token)
+                    val isOfflineLocal = if (data.dataAvail() >= 4) data.readInt() != 0 else true
+                    val result = coordinator.requestEphemeralDek(token, isOfflineLocal)
                     reply?.writeNoException()
                     when (result) {
                         EphemeralDekResult.LockedRejected ->
@@ -817,6 +996,90 @@ class XrPlayerSessionService : Service() {
                     val message = data.readString().orEmpty()
                     coordinator.handleClientDiagnosticsLine(priority, tag, message)
                     reply?.writeNoException()
+                    true
+                }
+                XrPlayerSessionCoordinator.TX_FETCH_PLUGIN_PLAYBACK_PLAN -> {
+                    data.enforceInterface(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
+                    val token = data.readStrongBinder()
+                    val sessionId = data.readString().orEmpty()
+                    val (status, plan) = coordinator.pluginFetchPlan(token, sessionId)
+                    reply?.writeNoException()
+                    reply?.writeInt(status)
+                    if (status == XrPluginBinderStatus.STATUS_OK && plan != null) {
+                        val bytes = XrPlayerSessionCoordinator.pluginIpcJson.encodeToString(plan).toByteArray(Charsets.UTF_8)
+                        XrPlayerSessionCoordinator.writeFramedBytes(reply, bytes)
+                    }
+                    true
+                }
+                XrPlayerSessionCoordinator.TX_RESOLVE_PLUGIN_ITEM -> {
+                    data.enforceInterface(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
+                    val token = data.readStrongBinder()
+                    val pluginId = data.readString().orEmpty()
+                    val videoUrl = data.readString().orEmpty()
+                    val itemId = data.readString().orEmpty()
+                    val (status, prepared) = coordinator.pluginResolveItem(token, pluginId, videoUrl, itemId)
+                    reply?.writeNoException()
+                    reply?.writeInt(status)
+                    if (status == XrPluginBinderStatus.STATUS_OK && prepared != null) {
+                        val bytes = XrPlayerSessionCoordinator.pluginIpcJson.encodeToString(prepared).toByteArray(Charsets.UTF_8)
+                        XrPlayerSessionCoordinator.writeFramedBytes(reply, bytes)
+                    }
+                    true
+                }
+                XrPlayerSessionCoordinator.TX_TICK_PLUGIN_PLAYBACK_TRACKER -> {
+                    data.enforceInterface(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
+                    val token = data.readStrongBinder()
+                    val sessionId = data.readString().orEmpty()
+                    val positionSeconds = data.readLong()
+                    val status = coordinator.pluginTickTracker(token, sessionId, positionSeconds)
+                    reply?.writeNoException()
+                    reply?.writeInt(status)
+                    true
+                }
+                XrPlayerSessionCoordinator.TX_REFRESH_PLUGIN_STREAM -> {
+                    data.enforceInterface(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
+                    val token = data.readStrongBinder()
+                    val sessionId = data.readString().orEmpty()
+                    val failedUrl = data.readString().orEmpty()
+                    val httpCode = data.readInt()
+                    val (status, plan) = coordinator.pluginRefreshStream(token, sessionId, failedUrl, httpCode)
+                    reply?.writeNoException()
+                    reply?.writeInt(status)
+                    if (status == XrPluginBinderStatus.STATUS_OK && plan != null) {
+                        val bytes = XrPlayerSessionCoordinator.pluginIpcJson.encodeToString(plan).toByteArray(Charsets.UTF_8)
+                        XrPlayerSessionCoordinator.writeFramedBytes(reply, bytes)
+                    }
+                    true
+                }
+                XrPlayerSessionCoordinator.TX_END_PLUGIN_PLAYBACK_SESSION -> {
+                    data.enforceInterface(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
+                    val token = data.readStrongBinder()
+                    val sessionId = data.readString().orEmpty()
+                    val status = coordinator.pluginEndSession(token, sessionId)
+                    reply?.writeNoException()
+                    reply?.writeInt(status)
+                    true
+                }
+                XrPlayerSessionCoordinator.TX_EXECUTE_PLUGIN_WIDEVINE_DRM -> {
+                    data.enforceInterface(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
+                    val token = data.readStrongBinder()
+                    val sessionId = data.readString().orEmpty()
+                    val isProvisioning = data.readInt() != 0
+                    val url = data.readString().orEmpty()
+                    val requestBody = data.createByteArray() ?: ByteArray(0)
+                    val (status, httpCode, respBody) = coordinator.pluginExecuteWidevineDrm(
+                        token,
+                        sessionId,
+                        isProvisioning,
+                        url,
+                        requestBody,
+                    )
+                    reply?.writeNoException()
+                    reply?.writeInt(status)
+                    if (status == XrPluginBinderStatus.STATUS_OK) {
+                        reply?.writeInt(httpCode)
+                        XrPlayerSessionCoordinator.writeFramedBytes(reply, respBody)
+                    }
                     true
                 }
                 else -> super.onTransact(code, data, reply, flags)
@@ -1114,7 +1377,7 @@ object XrPlayerSessionClient {
         }
     }
 
-    fun requestEphemeralDek(): EphemeralDekResult {
+    fun requestEphemeralDek(isOfflineLocalDownload: Boolean = true): EphemeralDekResult {
         val binder = activeBinder ?: return EphemeralDekResult.LockedRejected
         val token = activeClientToken ?: return EphemeralDekResult.LockedRejected
         val data = Parcel.obtain()
@@ -1122,6 +1385,7 @@ object XrPlayerSessionClient {
         return try {
             data.writeInterfaceToken(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
             data.writeStrongBinder(token)
+            data.writeInt(if (isOfflineLocalDownload) 1 else 0)
             binder.transact(XrPlayerSessionCoordinator.TX_REQUEST_EPHEMERAL_DEK, data, reply, 0)
             reply.readException()
             when (reply.readInt()) {
@@ -1136,6 +1400,187 @@ object XrPlayerSessionClient {
         } catch (t: Throwable) {
             Timber.w(t, "XrPlayerSessionClient: requestEphemeralDek failed")
             EphemeralDekResult.LockedRejected
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    fun fetchPluginPlaybackPlan(playbackSessionId: String): Pair<Int, PluginPlaybackPlan?> {
+        val binder = activeBinder ?: return XrPluginBinderStatus.STATUS_LOCKED to null
+        val token = activeClientToken ?: return XrPluginBinderStatus.STATUS_LOCKED to null
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
+            data.writeStrongBinder(token)
+            data.writeString(playbackSessionId)
+            binder.transact(XrPlayerSessionCoordinator.TX_FETCH_PLUGIN_PLAYBACK_PLAN, data, reply, 0)
+            reply.readException()
+            val status = reply.readInt()
+            if (status == XrPluginBinderStatus.STATUS_OK) {
+                val bytes = XrPlayerSessionCoordinator.readFramedBytes(reply)
+                val plan = XrPlayerSessionCoordinator.pluginIpcJson.decodeFromString<PluginPlaybackPlan>(
+                    String(bytes, Charsets.UTF_8),
+                )
+                status to plan
+            } else {
+                status to null
+            }
+        } catch (t: Throwable) {
+            Timber.w(t, "XrPlayerSessionClient: fetchPluginPlaybackPlan failed")
+            XrPluginBinderStatus.STATUS_PLUGIN_ERROR to null
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    fun resolvePluginItem(
+        pluginId: String,
+        videoUrl: String,
+        itemId: String,
+    ): Pair<Int, PreparedPluginSession?> {
+        val binder = activeBinder ?: return XrPluginBinderStatus.STATUS_LOCKED to null
+        val token = activeClientToken ?: return XrPluginBinderStatus.STATUS_LOCKED to null
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
+            data.writeStrongBinder(token)
+            data.writeString(pluginId)
+            data.writeString(videoUrl)
+            data.writeString(itemId)
+            binder.transact(XrPlayerSessionCoordinator.TX_RESOLVE_PLUGIN_ITEM, data, reply, 0)
+            reply.readException()
+            val status = reply.readInt()
+            if (status == XrPluginBinderStatus.STATUS_OK) {
+                val bytes = XrPlayerSessionCoordinator.readFramedBytes(reply)
+                val prepared = XrPlayerSessionCoordinator.pluginIpcJson.decodeFromString<PreparedPluginSession>(
+                    String(bytes, Charsets.UTF_8),
+                )
+                status to prepared
+            } else {
+                status to null
+            }
+        } catch (t: Throwable) {
+            Timber.w(t, "XrPlayerSessionClient: resolvePluginItem failed")
+            XrPluginBinderStatus.STATUS_PLUGIN_ERROR to null
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    fun tickPluginPlaybackTracker(playbackSessionId: String, positionSeconds: Long): Int {
+        val binder = activeBinder ?: return XrPluginBinderStatus.STATUS_LOCKED
+        val token = activeClientToken ?: return XrPluginBinderStatus.STATUS_LOCKED
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
+            data.writeStrongBinder(token)
+            data.writeString(playbackSessionId)
+            data.writeLong(positionSeconds)
+            binder.transact(XrPlayerSessionCoordinator.TX_TICK_PLUGIN_PLAYBACK_TRACKER, data, reply, 0)
+            reply.readException()
+            reply.readInt()
+        } catch (t: Throwable) {
+            Timber.d(t, "XrPlayerSessionClient: tickPluginPlaybackTracker failed")
+            XrPluginBinderStatus.STATUS_PLUGIN_ERROR
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    fun refreshPluginStream(
+        playbackSessionId: String,
+        failedUrl: String,
+        httpCode: Int,
+    ): Pair<Int, PluginPlaybackPlan?> {
+        val binder = activeBinder ?: return XrPluginBinderStatus.STATUS_LOCKED to null
+        val token = activeClientToken ?: return XrPluginBinderStatus.STATUS_LOCKED to null
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
+            data.writeStrongBinder(token)
+            data.writeString(playbackSessionId)
+            data.writeString(failedUrl)
+            data.writeInt(httpCode)
+            binder.transact(XrPlayerSessionCoordinator.TX_REFRESH_PLUGIN_STREAM, data, reply, 0)
+            reply.readException()
+            val status = reply.readInt()
+            if (status == XrPluginBinderStatus.STATUS_OK) {
+                val bytes = XrPlayerSessionCoordinator.readFramedBytes(reply)
+                val plan = XrPlayerSessionCoordinator.pluginIpcJson.decodeFromString<PluginPlaybackPlan>(
+                    String(bytes, Charsets.UTF_8),
+                )
+                status to plan
+            } else {
+                status to null
+            }
+        } catch (t: Throwable) {
+            Timber.w(t, "XrPlayerSessionClient: refreshPluginStream failed")
+            XrPluginBinderStatus.STATUS_PLUGIN_ERROR to null
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    fun endPluginPlaybackSession(playbackSessionId: String): Int {
+        val binder = activeBinder ?: return XrPluginBinderStatus.STATUS_LOCKED
+        val token = activeClientToken ?: return XrPluginBinderStatus.STATUS_LOCKED
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
+            data.writeStrongBinder(token)
+            data.writeString(playbackSessionId)
+            binder.transact(XrPlayerSessionCoordinator.TX_END_PLUGIN_PLAYBACK_SESSION, data, reply, 0)
+            reply.readException()
+            reply.readInt()
+        } catch (t: Throwable) {
+            Timber.d(t, "XrPlayerSessionClient: endPluginPlaybackSession failed")
+            XrPluginBinderStatus.STATUS_PLUGIN_ERROR
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    fun executePluginWidevineDrm(
+        playbackSessionId: String,
+        isProvisioning: Boolean,
+        url: String,
+        requestBody: ByteArray,
+    ): Triple<Int, Int, ByteArray> {
+        val binder = activeBinder ?: return Triple(XrPluginBinderStatus.STATUS_LOCKED, 0, ByteArray(0))
+        val token = activeClientToken ?: return Triple(XrPluginBinderStatus.STATUS_LOCKED, 0, ByteArray(0))
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(XrPlayerSessionCoordinator.DESCRIPTOR_SERVICE)
+            data.writeStrongBinder(token)
+            data.writeString(playbackSessionId)
+            data.writeInt(if (isProvisioning) 1 else 0)
+            data.writeString(url)
+            data.writeByteArray(requestBody)
+            binder.transact(XrPlayerSessionCoordinator.TX_EXECUTE_PLUGIN_WIDEVINE_DRM, data, reply, 0)
+            reply.readException()
+            val status = reply.readInt()
+            if (status == XrPluginBinderStatus.STATUS_OK) {
+                val httpCode = reply.readInt()
+                val bytes = XrPlayerSessionCoordinator.readFramedBytes(reply)
+                Triple(status, httpCode, bytes)
+            } else {
+                Triple(status, 0, ByteArray(0))
+            }
+        } catch (t: Throwable) {
+            Timber.w(t, "XrPlayerSessionClient: executePluginWidevineDrm failed")
+            Triple(XrPluginBinderStatus.STATUS_PLUGIN_ERROR, 0, ByteArray(0))
         } finally {
             data.recycle()
             reply.recycle()

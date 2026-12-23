@@ -21,6 +21,7 @@ android {
 dependencies {
     implementation(projects.data)
     implementation(projects.player.core)
+    implementation(projects.plugins.contract)
     implementation(projects.settings)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.compose.foundation)

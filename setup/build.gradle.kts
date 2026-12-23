@@ -18,6 +18,7 @@ dependencies {
     implementation(projects.core)
     implementation(projects.core.ui)
     implementation(projects.data)
+    implementation(projects.plugins.contract)
     implementation(projects.settings)
     implementation(projects.sendspin)
     // Network-share browse/management UI (presentation.network) uses the pure

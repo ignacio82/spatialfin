@@ -95,6 +95,12 @@ import dev.jdtech.jellyfin.network.SafeUrlPolicy
 import dev.jdtech.jellyfin.network.UrlTargetPolicy
 import dev.jdtech.jellyfin.network.withSsrfGuard
 import dev.jdtech.jellyfin.player.core.external.PluginHttpDataSourceFactory
+import dev.jdtech.jellyfin.player.local.domain.PluginPlaybackCoordinator
+import dev.jdtech.jellyfin.plugins.contract.PluginErrorCode
+import dev.jdtech.jellyfin.plugins.contract.PluginPlaybackSessionGateway
+import dev.jdtech.jellyfin.plugins.contract.PluginRuntimeException
+import dev.jdtech.jellyfin.plugins.contract.PreparedPluginSession
+import dev.jdtech.jellyfin.plugins.contract.UniversalMediaItem
 import java.io.ByteArrayInputStream
 import okhttp3.OkHttpClient
 
@@ -102,9 +108,7 @@ private const val ASSISTANT_SUBTITLE_HISTORY_WINDOW_MS = 20 * 60 * 1_000L
 private const val ASSISTANT_SUBTITLE_HISTORY_MAX_LINES = 400
 
 @HiltViewModel
-class PlayerViewModel
-@Inject
-constructor(
+class PlayerViewModel @Inject constructor(
     private val application: Application,
     private val playlistManager: PlaylistManager,
     val repository: JellyfinRepository,
@@ -118,6 +122,7 @@ constructor(
     val xrProcessPreferenceBridge: XrProcessPreferenceBridge,
     private val database: ServerDatabaseDao?,
     private val usbObjectReader: UsbObjectReader?,
+    private val pluginPlaybackSessionGateway: PluginPlaybackSessionGateway,
 ) : ViewModel(), Player.Listener {
 
     constructor(
@@ -133,6 +138,7 @@ constructor(
         xrProcessPreferenceBridge: XrProcessPreferenceBridge = XrProcessPreferenceBridge.NoOp,
         database: ServerDatabaseDao? = null,
         usbObjectReader: UsbObjectReader? = null,
+        pluginPlaybackSessionGateway: PluginPlaybackSessionGateway = NoOpPluginPlaybackSessionGateway,
     ) : this(
         application = application,
         playlistManager = playlistManager,
@@ -147,6 +153,7 @@ constructor(
         xrProcessPreferenceBridge = xrProcessPreferenceBridge,
         database = database,
         usbObjectReader = usbObjectReader,
+        pluginPlaybackSessionGateway = pluginPlaybackSessionGateway,
     )
 
     data class BoundSessionKey(
@@ -154,6 +161,7 @@ constructor(
         val userId: UUID?,
         @Volatile var sessionEpoch: Long,
         val isOfflineLocal: Boolean,
+        val isStandaloneUniversal: Boolean = false,
     )
 
     private val isMainProcess: Boolean =
@@ -386,6 +394,18 @@ constructor(
          * dependable language tag of its own.
          */
         val currentAudioStreamIndex: Int? = null,
+        val isUniversalPlayback: Boolean = false,
+        val isUniversalAudioOnly: Boolean = false,
+        val isUniversalDrmProtected: Boolean = false,
+        val universalPluginId: String? = null,
+        val universalAuthor: String? = null,
+        val universalThumbnailUrl: String? = null,
+        val unMuxVideoVariants: List<String> = emptyList(),
+        val unMuxAudioVariants: List<String> = emptyList(),
+        val selectedUnMuxVideoIndex: Int = 0,
+        val selectedUnMuxAudioIndex: Int = 0,
+        val hasUniversalNext: Boolean = false,
+        val hasUniversalPrevious: Boolean = false,
     )
 
     /**
@@ -604,6 +624,9 @@ constructor(
             activeSessionObserver.activeSessionState.collect { snap ->
                 if (snap.isLoading) return@collect
                 val bound = boundSessionKey ?: return@collect
+                if (bound.isStandaloneUniversal) {
+                    return@collect
+                }
                 if (bound.isOfflineLocal) {
                     if (snap.serverId != bound.serverId || snap.serverId == null) {
                         Timber.i("PlayerViewModel: offline-local server changed/deleted — tearing down")
@@ -1331,63 +1354,190 @@ constructor(
     }
 
     private var currentUniversalPluginId: String? = null
+    private var lastUniversalActiveLibass: Boolean = false
+    private val pluginPlaybackCoordinator: PluginPlaybackCoordinator? by lazy {
+        pluginPlaybackSessionGateway?.let { PluginPlaybackCoordinator(it) }
+    }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun initializePlayerForUniversal(
         pluginId: String,
         itemId: String,
         videoUrl: String,
         title: String,
         autoPlay: Boolean = true,
+        playbackSessionId: String? = null,
+        queueItems: List<UniversalMediaItem> = emptyList(),
+        activeLibass: Boolean = false,
     ) {
         if (isMainProcessLocked() || _forceClosed.value) return
         syncController.resetForNewItem()
         statsCollector.reset()
         activeMediaIdForSyncReset = itemId
         currentUniversalPluginId = pluginId
-        Timber.e("initializePlayerForUniversal: plugin=%s itemId=%s", pluginId, itemId)
+        lastUniversalActiveLibass = activeLibass
+        boundSessionKey = BoundSessionKey(
+            serverId = null,
+            userId = null,
+            sessionEpoch = 0L,
+            isOfflineLocal = false,
+            isStandaloneUniversal = true,
+        )
+        Timber.i("initializePlayerForUniversal: plugin=%s itemId=%s hasSession=%b", pluginId, itemId, !playbackSessionId.isNullOrBlank())
         currentItemKind = "Universal"
         player.removeListener(this)
         player.addListener(this)
 
-        viewModelScope.launch {
-            try {
-                Timber.d("Resolving universal media: %s", videoUrl.substringBefore('?'))
-                val startItem =
-                    playlistManager.getInitialItemForUniversal(
-                        pluginId = pluginId,
-                        itemId = itemId,
-                        videoUrl = videoUrl,
-                        title = title,
-                    )
-
-                items = mutableListOf(startItem)
-                currentMediaItemIndex = 0
-                _currentPlayerItemFlow.value = startItem
-
-                val exoPlayer = player as? ExoPlayer
-                    ?: throw IllegalStateException("Universal playback requires ExoPlayer")
-                val source = buildUniversalMediaSource(startItem)
-                exoPlayer.setMediaSource(source)
-
-                player.prepare()
-                armStartupWatchdog()
-                if (autoPlay) {
-                    player.play()
-                } else {
-                    player.pause()
-                }
+        initializeJob?.cancel()
+        initializeJob = viewModelScope.launch {
+            val coordinator = pluginPlaybackCoordinator
+            if (coordinator == null) {
                 _uiState.update {
                     it.copy(
-                        currentItemTitle = title,
-                        currentItemId = startItem.itemId.toString(),
-                        currentItemKind = "Universal",
-                        fileLoaded = true,
+                        playbackError = PlaybackError(
+                            message = "Plugin playback gateway unavailable",
+                            detail = PluginErrorCode.RESOLVE_EMPTY.name,
+                            canTranscodeOffline = false,
+                        ),
                     )
                 }
-                Timber.d("Player initialized for universal media")
-            } catch (e: Exception) {
-                Timber.d(e, "Failed to initialize universal player")
+                return@launch
             }
+            val loadedResult = coordinator.load(
+                pluginId = pluginId,
+                itemId = itemId,
+                videoUrl = videoUrl,
+                playbackSessionId = playbackSessionId,
+                queue = queueItems,
+                activeLibass = activeLibass,
+            )
+            loadedResult.fold(
+                onSuccess = { loaded ->
+                    applyLoadedUniversalSession(coordinator, loaded, autoPlay)
+                },
+                onFailure = { err ->
+                    Timber.w(err, "Failed to initialize universal player for plugin=%s", pluginId)
+                    val code = (err as? PluginRuntimeException)?.code
+                    if (!isMainProcess && (code == PluginErrorCode.LOGIN_REQUIRED || code == PluginErrorCode.CAPTCHA_REQUIRED)) {
+                        eventsChannel.trySend(
+                            PlayerEvents.UniversalInteractionRequired(
+                                pluginId = pluginId,
+                                videoUrl = videoUrl,
+                                itemId = itemId,
+                                title = title,
+                            ),
+                        )
+                        return@launch
+                    }
+                    _uiState.update {
+                        it.copy(
+                            currentItemTitle = title,
+                            currentItemKind = "Universal",
+                            isUniversalPlayback = true,
+                            universalPluginId = pluginId,
+                            playbackError = PlaybackError(
+                                message = err.message ?: "Unable to resolve plugin stream",
+                                detail = code?.name ?: err.javaClass.simpleName,
+                                canTranscodeOffline = false,
+                            ),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun applyLoadedUniversalSession(
+        coordinator: PluginPlaybackCoordinator,
+        loaded: PluginPlaybackCoordinator.LoadedUniversalSession,
+        autoPlay: Boolean,
+    ) {
+        val startItem = loaded.playerItem
+        val plan = loaded.plan
+        items = mutableListOf(startItem)
+        currentMediaItemIndex = 0
+        _currentPlayerItemFlow.value = startItem
+        currentUniversalPluginId = plan.pluginId
+
+        val exoPlayer = player as? ExoPlayer
+            ?: throw IllegalStateException("Universal playback requires ExoPlayer")
+        exoPlayer.setMediaSource(loaded.builtSource.mediaSource)
+        player.prepare()
+        armStartupWatchdog()
+        if (autoPlay) {
+            player.play()
+        } else {
+            player.pause()
+        }
+
+        coordinator.startPlaybackTracker(
+            scope = viewModelScope,
+            isPlayingProvider = { player.isPlaying },
+            positionMsProvider = { player.currentPosition.coerceAtLeast(0L) },
+        )
+
+        val videoLabels = if (loaded.builtSource.isUnMuxVariantSwitchable) {
+            plan.videoSources.mapIndexed { idx, src ->
+                src.name.ifBlank { listOfNotNull(src.height?.let { "${it}p" }, src.codec).joinToString(" ").ifBlank { "Video ${idx + 1}" } }
+            }
+        } else {
+            emptyList()
+        }
+        val audioLabels = if (loaded.builtSource.isUnMuxVariantSwitchable) {
+            plan.audioSources.mapIndexed { idx, src ->
+                src.name.ifBlank { listOfNotNull(src.language, src.codec).joinToString(" ").ifBlank { "Audio ${idx + 1}" } }
+            }
+        } else {
+            emptyList()
+        }
+
+        _uiState.update {
+            it.copy(
+                currentItemTitle = plan.title,
+                currentItemId = startItem.itemId.toString(),
+                currentItemKind = "Universal",
+                currentChapters = startItem.chapters,
+                fileLoaded = true,
+                playbackError = null,
+                isUniversalPlayback = true,
+                isUniversalAudioOnly = plan.isAudioOnly,
+                isUniversalDrmProtected = plan.isDrmProtected,
+                universalPluginId = plan.pluginId,
+                universalAuthor = plan.author,
+                universalThumbnailUrl = plan.thumbnailUrl,
+                unMuxVideoVariants = videoLabels,
+                unMuxAudioVariants = audioLabels,
+                selectedUnMuxVideoIndex = loaded.builtSource.selectedVideoIndex,
+                selectedUnMuxAudioIndex = loaded.builtSource.selectedAudioIndex,
+                hasUniversalNext = coordinator.hasNextInQueue(),
+                hasUniversalPrevious = coordinator.hasPreviousInQueue(),
+            )
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun selectUnMuxVariant(videoIndex: Int? = null, audioIndex: Int? = null) {
+        val coordinator = pluginPlaybackCoordinator ?: return
+        val exoPlayer = player as? ExoPlayer ?: return
+        val resumePos = player.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = player.playWhenReady
+        val rebuilt = coordinator.selectVariant(
+            videoIndex = videoIndex ?: coordinator.selectedVideoIndex,
+            audioIndex = audioIndex ?: coordinator.selectedAudioIndex,
+            activeLibass = lastUniversalActiveLibass,
+        ).getOrElse { err ->
+            Timber.w(err, "Failed to switch UnMux variant")
+            return
+        }
+        exoPlayer.setMediaSource(rebuilt.mediaSource, resumePos)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = wasPlaying
+        _uiState.update {
+            it.copy(
+                selectedUnMuxVideoIndex = rebuilt.selectedVideoIndex,
+                selectedUnMuxAudioIndex = rebuilt.selectedAudioIndex,
+            )
         }
     }
 
@@ -1960,6 +2110,7 @@ constructor(
 
     private fun releasePlayer() {
         prepareForProcessTermination()
+        pluginPlaybackCoordinator?.stopAndEndSession(viewModelScope)
         _uiState.update { it.copy(currentTrickplay = null) }
         playWhenReady = false
         playbackPosition = 0L
@@ -2181,9 +2332,9 @@ constructor(
         savedStateHandle["mediaItemIndex"] = player.currentMediaItemIndex
         viewModelScope.launch {
             try {
-                items
-                    .first { it.itemId.toString() == player.currentMediaItem?.mediaId }
-                    .let { item ->
+                (items.firstOrNull { it.itemId.toString() == player.currentMediaItem?.mediaId }
+                    ?: items.getOrNull(player.currentMediaItemIndex))
+                    ?.let { item ->
                         val itemTitle =
                             if (item.parentIndexNumber != null && item.indexNumber != null) {
                                 if (item.indexNumberEnd == null) {
@@ -2627,6 +2778,8 @@ constructor(
     }
 
     override fun onPlayerError(error: PlaybackException) {
+        startupWatchdogJob?.cancel()
+        startupWatchdogJob = null
         Timber.e(
             error,
             "Player error code=%s name=%s mediaId=%s posMs=%d",
@@ -2663,6 +2816,51 @@ constructor(
         }
 
         val currentItem = currentPlayerItem()
+        if (currentItemKind == "Universal" && pluginPlaybackCoordinator != null) {
+            val coordinator = pluginPlaybackCoordinator!!
+            val resumePos = player.currentPosition.coerceAtLeast(0L)
+            val wasPlaying = player.playWhenReady
+            viewModelScope.launch {
+                when (val recovery = coordinator.maybeRecoverFromError(error, lastUniversalActiveLibass)) {
+                    is PluginPlaybackCoordinator.ErrorRecoveryResult.RebuildAndSeek -> {
+                        val exoPlayer = player as? ExoPlayer
+                        if (exoPlayer != null) {
+                            Timber.i("Recovered universal playback via %s at %d ms", recovery.reason, resumePos)
+                            exoPlayer.setMediaSource(recovery.builtSource.mediaSource, resumePos)
+                            exoPlayer.prepare()
+                            exoPlayer.playWhenReady = wasPlaying
+                            _uiState.update { it.copy(playbackError = null) }
+                            return@launch
+                        }
+                    }
+                    PluginPlaybackCoordinator.ErrorRecoveryResult.NotHandled -> Unit
+                }
+                val httpErr = generateSequence<Throwable>(error) { it.cause }
+                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                    .firstOrNull()
+                val messageRes = playbackErrorMessageRes(error.errorCode)
+                val message = when {
+                    httpErr != null && (httpErr.responseCode == 404 || httpErr.responseCode == 410) ->
+                        "Stream unavailable (HTTP ${httpErr.responseCode}). This broadcast may have ended or been removed."
+                    httpErr != null ->
+                        "Stream error (HTTP ${httpErr.responseCode})."
+                    messageRes == R.string.player_error_generic ->
+                        application.getString(messageRes, error.errorCodeName)
+                    else ->
+                        application.getString(messageRes)
+                }
+                _uiState.update {
+                    it.copy(
+                        playbackError = PlaybackError(
+                            message = message,
+                            detail = httpErr?.let { e -> "HTTP_${e.responseCode}" } ?: error.errorCodeName,
+                            canTranscodeOffline = false,
+                        ),
+                    )
+                }
+            }
+            return
+        }
         val currentItemId = _uiState.value.currentItemId?.let { runCatching { UUID.fromString(it) }.getOrNull() }
         val currentItemKind = _uiState.value.currentItemKind
         // An AudioTrack that won't open or won't accept writes is the signature failure of a
@@ -2925,34 +3123,40 @@ constructor(
             } else {
                 val nextEpisode = _uiState.value.nextEpisode
 
-                if (currentItemKind == "Universal" && currentUniversalPluginId != null) {
-                    val currentItem = currentPlayerItem()
-                    if (currentItem != null) {
-                        try {
-                            playlistManager.loadNextUniversalItems(currentUniversalPluginId!!, currentItem.videoUrl ?: currentItem.mediaSourceUri)
-                            val nextUniversalItem = playlistManager.getNextPlayerItem()
-                            if (nextUniversalItem != null) {
-                                val resolvedItem = playlistManager.resolveUniversalItem(nextUniversalItem, currentUniversalPluginId!!)
-                                val exoPlayer = player as? ExoPlayer
-                                    ?: throw IllegalStateException("Universal playback requires ExoPlayer")
-                                val source = buildUniversalMediaSource(resolvedItem)
-                                exoPlayer.setMediaSource(source)
-                                player.prepare()
-                                player.play()
-                                playlistManager.currentItemIndex++
-                                _uiState.update {
-                                    it.copy(
-                                        currentItemTitle = resolvedItem.name,
-                                        currentItemId = resolvedItem.itemId.toString(),
-                                        fileLoaded = true,
-                                    )
-                                }
-                                return@launch
+                if (currentItemKind == "Universal" && pluginPlaybackCoordinator != null) {
+                    val coordinator = pluginPlaybackCoordinator!!
+                    when (val step = coordinator.stepQueue(delta = +1, activeLibass = lastUniversalActiveLibass, isXrFullSpaceProcess = !isMainProcess)) {
+                        is PluginPlaybackCoordinator.QueueStepResult.ReadyInPlace -> {
+                            applyLoadedUniversalSession(coordinator, step.loaded, autoPlay = true)
+                        }
+                        is PluginPlaybackCoordinator.QueueStepResult.RequiresDrmRelaunch -> {
+                            eventsChannel.trySend(PlayerEvents.RelaunchUniversalForDrmChange(step.prepared))
+                        }
+                        is PluginPlaybackCoordinator.QueueStepResult.RequiresInteraction -> {
+                            eventsChannel.trySend(
+                                PlayerEvents.UniversalInteractionRequired(
+                                    pluginId = step.pluginId,
+                                    videoUrl = step.videoUrl,
+                                    itemId = step.itemId,
+                                    title = step.title,
+                                ),
+                            )
+                        }
+                        PluginPlaybackCoordinator.QueueStepResult.NoAdjacentItem -> Unit
+                        is PluginPlaybackCoordinator.QueueStepResult.Failed -> {
+                            val code = (step.error as? PluginRuntimeException)?.code
+                            _uiState.update {
+                                it.copy(
+                                    playbackError = PlaybackError(
+                                        message = step.error.message ?: "Failed to load next plugin item",
+                                        detail = code?.name ?: step.error.javaClass.simpleName,
+                                        canTranscodeOffline = false,
+                                    ),
+                                )
                             }
-                        } catch (e: Exception) {
-                            Timber.d(e, "Failed to load next universal items")
                         }
                     }
+                    return@launch
                 }
 
                 val prevSnapshot = capturePlaybackSnapshotInternal()
@@ -3013,33 +3217,40 @@ constructor(
                         .onFailure { Timber.w(it, "Failed to request previous SyncPlay item") }
                 }
             } else {
-                if (currentItemKind == "Universal" && currentUniversalPluginId != null) {
-                    val currentItem = currentPlayerItem()
-                    if (currentItem != null) {
-                        try {
-                            val previousUniversalItem = playlistManager.getPreviousPlayerItem()
-                            if (previousUniversalItem != null) {
-                                val resolvedItem = playlistManager.resolveUniversalItem(previousUniversalItem, currentUniversalPluginId!!)
-                                val exoPlayer = player as? ExoPlayer
-                                    ?: throw IllegalStateException("Universal playback requires ExoPlayer")
-                                val source = buildUniversalMediaSource(resolvedItem)
-                                exoPlayer.setMediaSource(source)
-                                player.prepare()
-                                player.play()
-                                playlistManager.currentItemIndex--
-                                _uiState.update {
-                                    it.copy(
-                                        currentItemTitle = resolvedItem.name,
-                                        currentItemId = resolvedItem.itemId.toString(),
-                                        fileLoaded = true,
-                                    )
-                                }
-                                return@launch
+                if (currentItemKind == "Universal" && pluginPlaybackCoordinator != null) {
+                    val coordinator = pluginPlaybackCoordinator!!
+                    when (val step = coordinator.stepQueue(delta = -1, activeLibass = lastUniversalActiveLibass, isXrFullSpaceProcess = !isMainProcess)) {
+                        is PluginPlaybackCoordinator.QueueStepResult.ReadyInPlace -> {
+                            applyLoadedUniversalSession(coordinator, step.loaded, autoPlay = true)
+                        }
+                        is PluginPlaybackCoordinator.QueueStepResult.RequiresDrmRelaunch -> {
+                            eventsChannel.trySend(PlayerEvents.RelaunchUniversalForDrmChange(step.prepared))
+                        }
+                        is PluginPlaybackCoordinator.QueueStepResult.RequiresInteraction -> {
+                            eventsChannel.trySend(
+                                PlayerEvents.UniversalInteractionRequired(
+                                    pluginId = step.pluginId,
+                                    videoUrl = step.videoUrl,
+                                    itemId = step.itemId,
+                                    title = step.title,
+                                ),
+                            )
+                        }
+                        PluginPlaybackCoordinator.QueueStepResult.NoAdjacentItem -> Unit
+                        is PluginPlaybackCoordinator.QueueStepResult.Failed -> {
+                            val code = (step.error as? PluginRuntimeException)?.code
+                            _uiState.update {
+                                it.copy(
+                                    playbackError = PlaybackError(
+                                        message = step.error.message ?: "Failed to load previous plugin item",
+                                        detail = code?.name ?: step.error.javaClass.simpleName,
+                                        canTranscodeOffline = false,
+                                    ),
+                                )
                             }
-                        } catch (e: Exception) {
-                            Timber.d(e, "Failed to load previous universal items")
                         }
                     }
+                    return@launch
                 }
                 
                 if (player.hasPreviousMediaItem()) {
@@ -3551,12 +3762,60 @@ constructor(
     }
 }
 
+private object NoOpPluginPlaybackSessionGateway : PluginPlaybackSessionGateway {
+    override suspend fun preparePlayback(
+        pluginId: String,
+        videoUrl: String,
+        itemId: String,
+        queueItems: List<UniversalMediaItem>,
+    ) = Result.failure<PreparedPluginSession>(
+        PluginRuntimeException(PluginErrorCode.RESOLVE_EMPTY, "No plugin gateway configured", pluginId),
+    )
+
+    override suspend fun fetchPlan(playbackSessionId: String) =
+        Result.failure<dev.jdtech.jellyfin.plugins.contract.PluginPlaybackPlan>(
+            PluginRuntimeException(PluginErrorCode.RESOLVE_EMPTY, "No plugin gateway configured"),
+        )
+
+    override suspend fun resolveNextItem(pluginId: String, videoUrl: String, itemId: String) =
+        Result.failure<PreparedPluginSession>(
+            PluginRuntimeException(PluginErrorCode.RESOLVE_EMPTY, "No plugin gateway configured", pluginId),
+        )
+
+    override suspend fun refreshStream(playbackSessionId: String, failedUrl: String, httpCode: Int) =
+        Result.failure<dev.jdtech.jellyfin.plugins.contract.PluginPlaybackPlan>(
+            PluginRuntimeException(PluginErrorCode.RESOLVE_EMPTY, "No plugin gateway configured"),
+        )
+
+    override suspend fun tickPlaybackTracker(playbackSessionId: String, positionSeconds: Long) = Unit
+
+    override suspend fun executeWidevineDrm(
+        playbackSessionId: String,
+        isProvisioning: Boolean,
+        url: String,
+        requestBody: ByteArray,
+    ) = Result.failure<dev.jdtech.jellyfin.plugins.contract.DrmHttpResponse>(
+        PluginRuntimeException(PluginErrorCode.DRM_LICENSE_FAILED, "No plugin gateway configured"),
+    )
+
+    override suspend fun endSession(playbackSessionId: String) = Unit
+}
+
 sealed interface PlayerEvents {
     data object NavigateBack : PlayerEvents
 
     data object ForceClose : PlayerEvents
 
     data class IsPlayingChanged(val isPlaying: Boolean) : PlayerEvents
+
+    data class RelaunchUniversalForDrmChange(val prepared: PreparedPluginSession) : PlayerEvents
+
+    data class UniversalInteractionRequired(
+        val pluginId: String,
+        val videoUrl: String,
+        val itemId: String,
+        val title: String,
+    ) : PlayerEvents
 }
 
 /**

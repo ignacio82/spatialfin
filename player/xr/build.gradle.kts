@@ -46,6 +46,7 @@ dependencies {
     implementation(projects.player.local)
     implementation(projects.player.session)
     implementation(projects.data)
+    implementation(projects.plugins.contract)
     implementation(projects.settings)
     implementation(projects.fcast)
     implementation(projects.localsync)

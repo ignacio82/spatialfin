@@ -105,14 +105,18 @@ jobs:
           :player:session:testDebugUnitTest \
           :player:tv:testDebugUnitTest \
           :player:xr:testDebugUnitTest \
-          :plugins:testLibreDebugUnitTest \
+          :plugins:contract:testDebugUnitTest \
+          :plugins:runtime:testDebugUnitTest \
+          :plugins:ui:testDebugUnitTest \
           :settings:testDebugUnitTest \
           :setup:testDebugUnitTest \
           :shell:beam:testDebugUnitTest \
           :shell:tv:testDebugUnitTest
 
     - name: Verify libass JNI ABI parity, 16 KB alignment, and C blend unit tests
-      run: bash .github/scripts/verify-libass-jni.sh
+      run: |
+        bash .github/scripts/verify-libass-jni.sh
+        bash .github/scripts/verify-quickjs-elf.sh
 
     - name: Android Lint (gated on new issues via committed baseline)
       run: bash .github/scripts/run-gradle-with-retry.sh :player:core:lintDebug :player:xr:lintDebug :app:unified:lintLibreDebug

@@ -174,6 +174,9 @@ class ArchitectureGuardsTest {
             "player/tv",
             "player/xr",
             "plugins",
+            "plugins/contract",
+            "plugins/runtime",
+            "plugins/ui",
             "sendspin",
             "settings",
             "setup",
@@ -297,5 +300,86 @@ class ArchitectureGuardsTest {
                 isSyncableCompanionPreferenceKey(key),
             )
         }
+    }
+
+    @Test
+    fun `plugin module boundaries stay acyclic and isolate plugins-runtime and TV shell`() {
+        val root = findRepoRoot()
+        val projectRefRegex = Regex("""project\("(:[^"]+)"\)|projects\.([A-Za-z0-9_.]+)""")
+
+        fun directDeps(modulePath: String): Set<String> {
+            val gradleFile = File(root, "${modulePath.removePrefix(":").replace(':', '/')}/build.gradle.kts")
+            if (!gradleFile.isFile) return emptySet()
+            val text = gradleFile.readText()
+            val deps = mutableSetOf<String>()
+            for (m in projectRefRegex.findAll(text)) {
+                val explicit = m.groupValues[1]
+                if (explicit.isNotEmpty()) {
+                    deps += explicit
+                } else {
+                    val accessor = m.groupValues[2]
+                    if (accessor.isNotEmpty()) {
+                        deps += ":" + accessor.replace('.', ':')
+                    }
+                }
+            }
+            return deps
+        }
+
+        fun transitiveDeps(start: String): Set<String> {
+            val visited = mutableSetOf<String>()
+            val queue = ArrayDeque<String>()
+            queue.addAll(directDeps(start))
+            while (queue.isNotEmpty()) {
+                val next = queue.removeFirst()
+                if (visited.add(next)) {
+                    queue.addAll(directDeps(next))
+                }
+            }
+            return visited
+        }
+
+        // (a) No module outside :app:unified may depend directly or transitively on :plugins:runtime
+        val isolatedFromRuntime = listOf(
+            ":player:xr",
+            ":plugins:ui",
+            ":shell:beam",
+            ":shell:tv",
+            ":modes:film",
+            ":player:local",
+            ":player:core",
+            ":core",
+            ":setup",
+        )
+        for (mod in isolatedFromRuntime) {
+            assertFalse(
+                "$mod must have zero direct or transitive dependency on :plugins:runtime",
+                ":plugins:runtime" in transitiveDeps(mod),
+            )
+        }
+
+        // (b) No CameraX or ML Kit in contract/runtime/ui/player:core/player:local
+        val noCameraModules = listOf("plugins/contract", "plugins/runtime", "plugins/ui", "player/core", "player/local")
+        for (mod in noCameraModules) {
+            val buildText = File(root, "$mod/build.gradle.kts").readText()
+            assertFalse("$mod must not depend on CameraX", buildText.contains("camera", ignoreCase = true))
+            assertFalse("$mod must not depend on ML Kit", buildText.contains("mlkit", ignoreCase = true))
+        }
+
+        // (c) :shell:tv must not depend on :plugins:ui and must not import CameraX or WebView
+        assertFalse(":shell:tv must not depend on :plugins:ui", ":plugins:ui" in transitiveDeps(":shell:tv"))
+        val tvSrc = File(root, "shell/tv/src/main/java")
+        val forbiddenTvImport = Regex("""^\s*import\s+(androidx\.camera|android\.webkit)\b""")
+        val tvViolations = mutableListOf<String>()
+        tvSrc.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                file.readLines().forEachIndexed { idx, line ->
+                    if (forbiddenTvImport.containsMatchIn(line)) {
+                        tvViolations += "${file.relativeTo(root).path}:${idx + 1} -> ${line.trim()}"
+                    }
+                }
+            }
+        assertTrue("Forbidden CameraX/WebView imports in :shell:tv:\n${tvViolations.joinToString("\n")}", tvViolations.isEmpty())
     }
 }

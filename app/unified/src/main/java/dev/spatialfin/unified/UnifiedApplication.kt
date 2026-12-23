@@ -42,7 +42,6 @@ import dev.jdtech.jellyfin.core.util.XrPlayerSessionClient
 import dev.jdtech.jellyfin.core.util.XrPlayerSessionCoordinator
 import dev.jdtech.jellyfin.player.core.audio.FfmpegAudioDecoders
 import dev.jdtech.jellyfin.player.core.external.PluginHttpDataSourceFactory
-import dev.jdtech.jellyfin.plugins.bridge.HttpBridge
 import dev.jdtech.jellyfin.remote.RemoteControlSessionCoordinator
 import dev.jdtech.jellyfin.session.SessionActivationCoordinator
 import dev.jdtech.jellyfin.session.SessionMode
@@ -87,11 +86,12 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
     @Inject lateinit var wearTvPairingBroker: Lazy<dev.spatialfin.companion.host.WearTvPairingBroker>
     @Inject lateinit var appLockManager: Lazy<AppLockManager>
     @Inject lateinit var sessionActivationCoordinator: Lazy<SessionActivationCoordinator>
-    @Inject lateinit var httpBridge: Lazy<HttpBridge>
     @Inject lateinit var xrPlayerSessionCoordinator: Lazy<XrPlayerSessionCoordinator>
     @Inject lateinit var usbVolumeLifecycleCoordinator: Lazy<UsbVolumeLifecycleCoordinator>
     @Inject lateinit var remoteControlSessionCoordinator: Lazy<RemoteControlSessionCoordinator>
     @Inject lateinit var remoteMediaSessionController: Lazy<RemoteMediaSessionController>
+    @Inject lateinit var pluginInteractionBroker: Lazy<dev.jdtech.jellyfin.plugins.contract.PluginInteractionBroker>
+    @Inject lateinit var pluginRuntimeManager: Lazy<dev.jdtech.jellyfin.plugins.runtime.PluginRuntimeManager>
 
     private val usbBroadcastReceiver = object : BroadcastReceiver() {
         @Suppress("DEPRECATION")
@@ -174,12 +174,25 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
                 }
                 xrPlayerSessionCoordinator.get().onMainActivityStarted(activity)
             }
-            override fun onActivityResumed(activity: Activity) = Unit
-            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) {
+                if (isMainProcess) {
+                    pluginInteractionBroker.get().setMainActivityResumed(true)
+                }
+            }
+            override fun onActivityPaused(activity: Activity) {
+                if (isMainProcess) {
+                    pluginInteractionBroker.get().setMainActivityResumed(false)
+                }
+            }
             override fun onActivityStopped(activity: Activity) {
                 val count = startedActivityCount.updateAndGet { (it - 1).coerceAtLeast(0) }
                 _isAppInForeground.value = count > 0
                 startedEmbeddedActivityIds.remove(System.identityHashCode(activity))
+                if (isMainProcess && count == 0) {
+                    deferredStartupScope.launch {
+                        runCatching { pluginRuntimeManager.get().checkpointAllStates() }
+                    }
+                }
                 xrPlayerSessionCoordinator.get().onMainActivityStopped(activity)
             }
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
@@ -210,9 +223,6 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
 
         appPreferences.sharedPreferences.registerOnSharedPreferenceChangeListener(preferenceListener)
 
-        httpBridge.get().setAppLockLockedProvider {
-            appLockManager.get().lockState.value == AppLockManager.LockState.LOCKED
-        }
         XrPlayerSessionClient.installMainProcessCoordinator(xrPlayerSessionCoordinator.get())
         registerActivityLifecycleCallbacks(mainProcessActivityLifecycleCallbacks)
 
@@ -250,6 +260,18 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
             deferredStartupFallback,
             DEFERRED_STARTUP_FALLBACK_MS,
         )
+
+        if (!capabilities.isTv && packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WEBVIEW)) {
+            mainHandler.post {
+                runCatching {
+                    android.webkit.CookieManager.getInstance().apply {
+                        removeAllCookies(null)
+                        flush()
+                    }
+                    android.webkit.WebStorage.getInstance().deleteAllData()
+                }.onFailure { Timber.d(it, "Cold-start WebView storage sweep skipped") }
+            }
+        }
     }
 
     fun startDeferredInitialization() {
@@ -356,6 +378,15 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (isMainProcess && level >= TRIM_MEMORY_BACKGROUND) {
+            deferredStartupScope.launch {
+                runCatching { pluginRuntimeManager.get().onTrimMemory() }
+            }
+        }
+    }
+
     override fun onTerminate() {
         super.onTerminate()
         mainHandler.removeCallbacks(deferredStartupFallback)
@@ -402,6 +433,7 @@ class UnifiedApplication : Application(), Configuration.Provider, SingletonImage
                     if (capabilities.isTv) {
                         add(dev.spatialfin.unified.imageloader.TvImageSizeClampInterceptor())
                     }
+                    add(dev.spatialfin.unified.images.PluginImageFetcher.Factory(okHttpClient))
                     add(
                         OkHttpNetworkFetcherFactory(
                             callFactory = { okHttpClient },

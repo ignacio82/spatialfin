@@ -49,7 +49,7 @@ dependencies {
     implementation(projects.player.session)
     implementation(projects.data)
     implementation(projects.settings)
-    implementation(projects.plugins)
+    implementation(projects.plugins.contract)
 
     implementation(libs.androidx.activity)
     implementation(libs.androidx.activity.compose)

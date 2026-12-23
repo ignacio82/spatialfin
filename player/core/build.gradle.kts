@@ -38,10 +38,12 @@ android {
 
 dependencies {
     implementation(projects.data)
+    implementation(projects.plugins.contract)
     implementation(projects.settings)
     implementation(projects.fcast)
     implementation(libs.timber)
     implementation(libs.okhttp)
+    implementation(libs.kotlinx.serialization.json)
 
     // Media3
     implementation(libs.androidx.media3.datasource.okhttp)

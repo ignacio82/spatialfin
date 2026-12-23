@@ -1,30 +1,31 @@
 <h1>SpatialFin QuickJS &amp; Grayjay Plugin Guide</h1>
 <p class="lead">
-  Build lightweight JavaScript source plugins or adapt Grayjay plugins to run directly inside SpatialFin's sandboxed QuickJS engine on Android XR, Phones, and Android TV.
+  Run clean-room Grayjay-compatible JavaScript source plugins natively inside SpatialFin's sandboxed QuickJS engine across Android XR, Phones, and Android TV—with zero bundled plugins, cryptographic signature pinning, and hardware-accelerated Media3 playback.
 </p>
 
-<div class="callout callout-warn">
-  <p class="callout-title">Security Warning: Unverified Third-Party Scripts</p>
+<div class="callout callout-info">
+  <p class="callout-title">Zero Bundled Plugins &amp; Explicit Trust Review</p>
   <p>
-    SpatialFin does <strong>not</strong> enforce cryptographic <code>scriptSignature</code> verification on installed plugins yet.
-    While runtime HTTP calls inside the QuickJS VM are restricted by <code>UrlTargetPolicy.PUBLIC_INTERNET_ONLY</code>, manual manifest/script URLs or QR codes entered under <strong>Sources → Plugins → Install Plugin</strong> can still download from LAN HTTP endpoints and execute arbitrary plugin logic within the sandbox. Only install scripts you wrote or audited yourself.
+    SpatialFin ships with <strong>zero built-in plugins</strong> and no built-in plugin directory. Before any third-party plugin is installed or updated, SpatialFin verifies its RSA-SHA512 / Ed25519 <code>scriptSignature</code> against <code>scriptPublicKey</code>, pins the signing key, checks <code>allowUrls</code> (highlighting wildcards), and displays a review dialog. Unsigned plugins and security-diff updates require explicit user consent, and LAN access is blocked by default unless opted in per plugin.
   </p>
 </div>
 
-<h2>Runtime Architecture &amp; Resource Caps</h2>
+<h2>Runtime Architecture &amp; Security Sandbox</h2>
 <p>
-  SpatialFin executes plugins natively inside Android using <code>quickjs-kt</code> (see <code>PluginEngine.kt</code> and <code>PluginClient.kt</code> in the <code>:plugins</code> module) without WebViews or background Node runtimes:
+  SpatialFin executes plugins natively in the <code>:main</code> process using <code>quickjs-kt</code> across three flavorless modules (<code>:plugins:contract</code>, <code>:plugins:runtime</code>, <code>:plugins:ui</code>):
 </p>
 <ul>
-  <li><strong>Fresh VM per call:</strong> Every home feed, search, or stream resolution call creates an isolated QuickJS runtime and disposes it when finished—do not rely on in-memory globals persisting across separate UI actions.</li>
-  <li><strong>Synchronous execution only:</strong> <code>http.GET(url, headers)</code> and <code>http.POST(...)</code> execute synchronously and return <code>{ isOk, code, body, headers }</code>. <code>async</code>/<code>await</code>, Promises across I/O boundaries, and browser <code>fetch()</code> are not supported.</li>
-  <li><strong>Hard resource limits:</strong> <code>20.1 s</code> (<code>20,100 ms</code>) HTTP execution timeout, <code>2 MiB</code> script download cap during install, and <code>4 MiB</code> HTTP response body cap in <code>RealHttpBridge</code>.</li>
-  <li><strong>Install Path:</strong> Install via <strong>Sources → Plugins → Install Plugin</strong> (paste a manifest JSON URL or scan a QR code) and update later using the same source settings panel.</li>
+  <li><strong>Pooled QuickJS Runtimes &amp; State Persistence:</strong> Up to 4 warm runtimes are pooled per active user scope with a <code>16 MiB</code> JS heap cap, <code>512 KiB</code> stack cap, and <code>20 s</code> execution timeout. <code>source.enable(config, settings, savedState)</code> restores persisted state and <code>source.saveState()</code> checkpoints safely on backgrounding or eviction.</li>
+  <li><strong>Disabled Dynamic Code Execution:</strong> <code>eval</code>, <code>Function</code>, and indirect dynamic constructors are neutralized in the JS sandbox regardless of manifest flags.</li>
+  <li><strong>Domain Allowlisting &amp; SSRF Protection:</strong> Every bridge HTTP call, headless browser navigation, Coil thumbnail fetch (<code>PluginImageModel</code>), and Media3 media request enforces <code>allowUrls</code> and <code>UrlTargetPolicy.PUBLIC_INTERNET_ONLY</code> (blocking loopback, link-local, and RFC 1918 LAN targets unless LAN access is explicitly enabled for that plugin).</li>
+  <li><strong>Encrypted Auth Vault &amp; Ephemeral Sign-In:</strong> Captured cookies and domain headers are encrypted per user scope in <code>PluginAuthVault</code> (HKDF-SHA256 + AES-256-GCM wrapped by <code>ContentKeyManager</code>, wiped on App Lock or user clear). Interactive sign-in and verification run in an ephemeral WebView on Phone and XR that wipes <code>CookieManager</code> and <code>WebStorage</code> before and after every session.</li>
+  <li><strong>Android TV &amp; XR Handoff:</strong> On Android TV (which ships without WebView or CameraX), install plugins over LAN via SpatialFin's <code>:41230</code> setup page (<code>POST /api/v1/plugin-install</code>) and complete plugin sign-in from your phone over an ephemeral SPKI-pinned TLS handoff (<code>sfauth://v1</code>). On Android XR, Full Space playback runs in <code>:xrplayer</code> over same-UID Binder IPC with origin-scoped stream headers—never instantiating QuickJS or exposing the auth vault in <code>:xrplayer</code>.</li>
+  <li><strong>Foreground-Only Streaming:</strong> Universal plugin playback is strictly foreground-only across video and audio streams (no downloads, no background playback, no background Picture-in-Picture).</li>
 </ul>
 
 <h2>Grayjay API Compatibility Matrix</h2>
 <p>
-  SpatialFin implements Grayjay's core source contract alongside explicit sandbox guards verified in <code>:plugins</code> unit tests:
+  SpatialFin's clean-room GPLv3 runtime implements the Grayjay plugin contract and is verified on every CI run against five author-written conformance plugins (federated HLS, stateful JSON-RPC, live GraphQL, UnMux adaptive ranges, and audio-only streams):
 </p>
 <div class="table-wrap">
   <table>
@@ -32,44 +33,44 @@
       <tr>
         <th scope="col">Surface / API</th>
         <th scope="col">SpatialFin Behavior</th>
-        <th scope="col">Source Reference</th>
+        <th scope="col">Module</th>
       </tr>
     </thead>
     <tbody>
       <tr>
-        <td><code>source.enable(config, settings, '')</code></td>
-        <td>Called before each call with configured <code>PluginSetting</code> map and empty <code>savedState</code> string (<code>source.saveState()</code> is not called).</td>
-        <td><code>PluginClient.kt</code></td>
+        <td><code>source.enable</code> / <code>saveState</code> / <code>disable</code></td>
+        <td>Pooled runtime lifecycle with persisted state JSON (<code>&lt;= 512 KiB</code>) scoped per Jellyfin user or standalone profile.</td>
+        <td><code>:plugins:runtime</code></td>
       </tr>
       <tr>
-        <td><code>http.GET</code> / <code>http.POST</code> (<code>usePlatformAuth = false</code>)</td>
-        <td>Synchronous GET/POST only; auth/cookies from platform web sessions are disabled.</td>
-        <td><code>RealHttpBridge.kt</code></td>
+        <td><code>http.GET</code> / <code>POST</code> / <code>request</code> / <code>batch</code></td>
+        <td>Synchronous and parallel-batch HTTP (up to 8 concurrent requests), <code>useAuth</code> vault injection strictly on <code>allowUrls</code>, cross-origin redirect credential stripping, and <code>4 MiB</code> body cap.</td>
+        <td><code>:plugins:runtime</code></td>
       </tr>
       <tr>
-        <td><code>UrlTargetPolicy.PUBLIC_INTERNET_ONLY</code></td>
-        <td>Blocks loopback (<code>127.0.0.1</code>), link-local, and RFC 1918 LAN targets inside script HTTP calls to mitigate SSRF.</td>
-        <td><code>RealHttpBridge.kt</code></td>
+        <td><code>domParser.parseFromString</code></td>
+        <td>Jsoup-backed HTML/XML DOM bridge with CSS selectors (<code>querySelector</code>/<code>querySelectorAll</code>), attribute/text traversal, and bounded handle lifecycle.</td>
+        <td><code>:plugins:runtime</code></td>
       </tr>
       <tr>
-        <td><code>bridge.isLoggedIn</code> / <code>getSettings</code> / <code>setSettings</code></td>
-        <td>Stubbed / read-only helpers; configure credentials or API keys via manifest <code>PluginSetting</code> inputs instead of runtime <code>setSettings</code> writes.</td>
-        <td><code>PluginEngine.kt</code></td>
+        <td><code>utility.*</code> &amp; <code>bridge.*</code></td>
+        <td>Base64, UTF-8 byte helpers, MD5/SHA-1/SHA-256/HMAC-SHA256, UUID/random bytes, secret-redacted <code>bridge.log</code>, and <code>bridge.isLoggedIn()</code>.</td>
+        <td><code>:plugins:runtime</code></td>
       </tr>
       <tr>
-        <td><code>new PlatformAuthorLink({ id, name, url })</code></td>
-        <td>Expects a single options object (passing positional arguments drops <code>author.name</code>).</td>
-        <td><code>PluginEngine.kt</code></td>
+        <td>Discovery &amp; Pagers</td>
+        <td><code>getHome</code>, <code>search</code> (with capabilities/sorts/filters), <code>getChannel</code>, <code>getChannelContents</code>, <code>getChannelPlaylists</code>, <code>getPlaylist</code>, <code>getUserPlaylists</code>, <code>isContentDetailsUrl</code>/<code>isChannelUrl</code>/<code>isPlaylistUrl</code>, and stateful <code>VideoPager.nextPage()</code>.</td>
+        <td><code>:plugins:runtime</code> &amp; <code>:plugins:ui</code></td>
       </tr>
       <tr>
-        <td><code>source.resolveVideoUrl(videoUrl)</code></td>
-        <td>Must return an object whose <code>url</code> resolves to the playable media stream strictly distinct from the input page <code>videoUrl</code>.</td>
-        <td><code>PluginContentRepository.kt</code></td>
+        <td>Media3 Sources, Subtitles &amp; DRM</td>
+        <td>HLS/DASH URLs, raw DASH XML, raw HLS with base-URL rewriting, codec-family-grouped synthetic DASH for <code>VideoUrlRangeSource</code>/<code>AudioUrlRangeSource</code>, non-range UnMux track switching, audio-only streams, chapters, <code>PlaybackTracker</code>, lazy JSON3 → WebVTT/ASS subtitles (with <code>libass</code>), and Widevine DRM with automatic L1→L3 retry.</td>
+        <td><code>:player:core</code> &amp; <code>:player:local</code></td>
       </tr>
       <tr>
-        <td><code>scriptSignature</code></td>
-        <td><strong>Not enforced:</strong> unsigned or third-party scripts load without signature rejection.</td>
-        <td><code>PluginModels.kt</code></td>
+        <td><code>scriptSignature</code> &amp; <code>scriptPublicKey</code></td>
+        <td>Verified via RSA-SHA512 / Ed25519 and public-key pinned on install; unsigned plugins and security-diff updates require explicit user consent.</td>
+        <td><code>:plugins:runtime</code></td>
       </tr>
     </tbody>
   </table>
@@ -77,18 +78,18 @@
 
 <h2>SpatialFin Manifest Extensions (<code>PluginConfig</code>)</h2>
 <p>
-  Beyond standard Grayjay fields (<code>id</code>, <code>name</code>, <code>author</code>, <code>description</code>, <code>version</code>, <code>scriptUrl</code>, <code>capabilities</code>, <code>settings</code>), <code>PluginModels.kt</code> supports spatial metadata extensions:
+  Beyond standard Grayjay fields (<code>id</code>, <code>name</code>, <code>author</code>, <code>description</code>, <code>version</code>, <code>scriptUrl</code>, <code>allowUrls</code>, <code>authentication</code>, <code>captcha</code>, <code>settings</code>), SpatialFin supports spatial metadata extensions:
 </p>
 <ul>
-  <li><code>homeRows</code> / <code>homeRowTemplates</code>: Custom category rails on the plugin Home tab.</li>
-  <li><code>presentation: "verticalVideoFeed"</code>: Enables vertical short-form swipe feeding when appropriate.</li>
-  <li><code>projection</code> &amp; <code>stereoMode</code>: Annotate VR180 / 360° or SBS/TAB stereoscopic feeds directly from plugin metadata.</li>
-  <li><code>isLive</code>: Flags live streams in card badges and player UI.</li>
+  <li><code>homeRows</code> / <code>homeRowTemplates</code>: Custom category rails on the Home screen.</li>
+  <li><code>presentation: "verticalVideoFeed"</code>: Enables vertical short-form queue navigation.</li>
+  <li><code>projection</code> &amp; <code>stereoMode</code>: Annotate VR180 / 360° or SBS/TAB stereoscopic feeds directly from plugin metadata (Widevine DRM streams stay pinned to a protected flat cinema surface).</li>
+  <li><code>isLive</code>: Flags live streams in card badges and player HUDs.</li>
 </ul>
 
 <h2>CI-Tested PeerTube Plugin Example</h2>
 <p>
-  The complete PeerTube plugin below is included directly from our repository fixtures and executed on every CI run inside real <code>quickjs-kt-jvm</code> via <code>DocsPeerTubeExampleTest.kt</code>.
+  SpatialFin preserves full backward compatibility with simple single-file SpatialFin plugins alongside Grayjay plugins. The PeerTube fixture below is verified on every CI run:
 </p>
 
 <h3><code>manifest.json</code></h3>
@@ -97,24 +98,23 @@
 <h3><code>script.js</code></h3>
 <pre><code>{{include:examples/peertube/script.js}}</code></pre>
 
-<h2>Verify It Works</h2>
+<h2>Installing &amp; Verifying a Plugin</h2>
 <ol>
-  <li>Host <code>manifest.json</code> and <code>script.js</code> at HTTPS URLs with <code>scriptUrl</code> pointing to your <code>script.js</code>.</li>
-  <li>Open SpatialFin and navigate to <strong>Sources → Plugins → Install Plugin</strong>, paste the manifest URL (or scan a QR code), and open Settings on the installed plugin to configure <code>instanceUrl</code>.</li>
-  <li>Open the plugin from Sources and verify Home rows, Search results, and video stream resolution play natively.</li>
+  <li>Host <code>manifest.json</code> and <code>script.js</code> at HTTPS URLs with <code>scriptUrl</code> pointing to your script (optionally signed with <code>scriptPublicKey</code> + <code>scriptSignature</code>).</li>
+  <li>On Phone or XR, open <strong>Sources → Install URL</strong> (or scan a QR code, or open a <code>spatialfin://plugin?url=...</code> link) and review the origin, signature status, and declared <code>allowUrls</code>.</li>
+  <li>On Android TV, open <strong>Sources → Install Plugin from Phone</strong> to submit the manifest URL over your local network via SpatialFin's <code>:41230</code> setup page and confirm the review prompt on your TV.</li>
 </ol>
 
 <h2>Troubleshooting &amp; Further Reading</h2>
 <ul>
-  <li><strong><code>author.name</code> renders blank or missing:</strong> Ensure you pass an object literal <code>new PlatformAuthorLink({ id, name, url })</code> rather than positional arguments.</li>
-  <li><strong>Stream resolution error even when URL exists:</strong> Ensure <code>source.resolveVideoUrl(videoUrl)</code> returns a direct stream URL strictly distinct from the page URL passed in.</li>
-  <li><strong>Local/LAN API test blocked inside script:</strong> <code>UrlTargetPolicy.PUBLIC_INTERNET_ONLY</code> rejects private IP ranges at runtime; test against a public HTTPS endpoint (or a Robolectric + MockWebServer unit test).</li>
-  <li><strong>Upstream Grayjay resources:</strong> Browse existing scripts on <a href="https://plugins.grayjay.app/" rel="noopener noreferrer">Grayjay Plugin Hub</a> and read the <a href="https://gitlab.futo.org/videostreaming/grayjay/-/blob/master/plugin-development.md" rel="noopener noreferrer">Grayjay Plugin Development Guide</a>.</li>
+  <li><strong>Local/LAN API test blocked inside script:</strong> <code>UrlTargetPolicy.PUBLIC_INTERNET_ONLY</code> rejects private IP ranges by default; enable <strong>Allow local network (LAN) access</strong> in the plugin's settings if targeting a self-hosted LAN server.</li>
+  <li><strong>Sign-in on Android TV:</strong> Choose <strong>Sign In (Phone)</strong> on the plugin row and scan the encrypted <code>sfauth://v1</code> handoff code with SpatialFin on your phone.</li>
+  <li><strong>Clean-room specification &amp; provenance:</strong> See <code>plugins/CLEAN_ROOM_PROVENANCE.md</code> and <code>docs/designs/clean-room-grayjay-plugin-compatibility.md</code> in the SpatialFin repository.</li>
 </ul>
 
 <div class="callout callout-info">
   <p class="callout-title">In-App QuickJS Plugins vs. FCast External Casting</p>
   <p>
-    QuickJS plugins run <em>inside</em> SpatialFin to browse and resolve online video sources natively. Sending playback between devices (XR, TV, Watch, WebXR) uses the external <a href="https://fcast.org/" rel="noopener noreferrer"><strong>FCast</strong></a> casting protocol—documented separately in the <a href="/guides/casting-music/">Casting &amp; Split-A/V Guide</a>.
+    QuickJS plugins run <em>inside</em> SpatialFin to browse and resolve online media sources natively. Sending playback between devices (XR, TV, Watch, WebXR) uses the external <a href="https://fcast.org/" rel="noopener noreferrer"><strong>FCast</strong></a> casting protocol—documented separately in the <a href="/guides/casting-music/">Casting &amp; Split-A/V Guide</a>.
   </p>
 </div>

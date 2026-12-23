@@ -61,4 +61,12 @@ data class PlayerItem(
     val localSyncOpaqueId: String? = null,
     /** Authenticated HTTPS `/v1/media/{opaqueId}/fonts.bundle` URL for memory-only ASS font loading. */
     val localSyncFontBundleUrl: String? = null,
+    /** Universal plugin identifier & pre-resolved playback session ID for Grayjay-compatible plugins. */
+    val pluginId: String? = null,
+    val playbackSessionId: String? = null,
+    val isDrmProtected: Boolean = false,
+    val isAudioOnly: Boolean = false,
+    val projection: String? = null,
+    val stereoMode: String? = null,
+    val pluginAuthor: String? = null,
 ) : Parcelable

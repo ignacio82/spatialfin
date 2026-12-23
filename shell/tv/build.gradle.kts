@@ -26,7 +26,7 @@ dependencies {
     implementation(projects.localsync)
     implementation(projects.fcast)
     implementation(projects.fcast.sessionUi)
-    implementation(projects.plugins)
+    implementation(projects.plugins.contract)
     implementation(projects.sendspin)
     implementation(libs.timber)
 

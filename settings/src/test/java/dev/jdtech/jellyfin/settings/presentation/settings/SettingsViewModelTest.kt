@@ -1,15 +1,20 @@
 package dev.jdtech.jellyfin.settings.presentation.settings
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.LocaleList
+import android.speech.SpeechRecognizer
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewModelScope
 import dev.jdtech.jellyfin.settings.R
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import dev.jdtech.jellyfin.settings.domain.FakeSharedPreferences
 import dev.jdtech.jellyfin.settings.domain.HomeRowIds
 import dev.jdtech.jellyfin.settings.domain.HomeRowPreferences
+import dev.jdtech.jellyfin.settings.domain.applyCompanionPreference
+import dev.jdtech.jellyfin.settings.domain.isSyncableCompanionPreferenceKey
 import dev.jdtech.jellyfin.settings.domain.llm.DownloadState
 import dev.jdtech.jellyfin.settings.domain.llm.LlmDownloadManager
 import dev.jdtech.jellyfin.settings.domain.llm.ModelState
@@ -20,6 +25,8 @@ import dev.jdtech.jellyfin.settings.presentation.models.PreferenceSwitch
 import dev.jdtech.jellyfin.settings.voice.VoiceTelemetryStore
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -258,5 +265,64 @@ class SettingsViewModelTest {
         // Default App Lock policy values are (false, 3)
         assertFalse(appPreferences.getValue(appPreferences.appLockWipeOnFail))
         assertEquals(3, appPreferences.getValue(appPreferences.appLockMaxAttempts))
+    }
+
+    @Test
+    fun `XR voice hand gesture defaults to off and can be enabled in settings`() = runTest {
+        assertTrue(appPreferences.getValue(appPreferences.voiceControlEnabled))
+        assertFalse(appPreferences.getValue(appPreferences.voiceGestureEnabled))
+        assertTrue(isSyncableCompanionPreferenceKey(appPreferences.voiceGestureEnabled.backendName))
+
+        mockkStatic(ContextCompat::class)
+        mockkStatic(SpeechRecognizer::class)
+        try {
+            every { ContextCompat.checkSelfPermission(any(), any()) } returns PackageManager.PERMISSION_DENIED
+            every { SpeechRecognizer.isRecognitionAvailable(any()) } returns true
+
+            val vm = createViewModel()
+            vm.loadPreferences(intArrayOf(R.string.voice_controls), DeviceType.XR, isServerAuthenticated = true)
+            val initialVoicePrefs = vm.awaitContaining(R.string.voice_gesture_enabled)
+                .preferenceGroups.flatMap { it.preferences }
+
+            val gestureSwitch = initialVoicePrefs
+                .find { it.nameStringResource == R.string.voice_gesture_enabled } as PreferenceSwitch
+            val gestureHand = initialVoicePrefs
+                .find { it.nameStringResource == R.string.voice_gesture_hand } as PreferenceSelect
+
+            assertFalse(gestureSwitch.value)
+            assertTrue(gestureSwitch.enabled)
+            assertFalse(gestureHand.enabled)
+
+            // Enabling the hand gesture toggle persists and unlocks the hand picker
+            vm.onAction(SettingsAction.OnUpdate(gestureSwitch.copy(value = true)))
+            assertTrue(appPreferences.getValue(appPreferences.voiceGestureEnabled))
+
+            val updatedVoicePrefs = vm.state.first { s ->
+                !s.isLoading &&
+                    s.preferenceGroups.flatMap { it.preferences }
+                        .filterIsInstance<PreferenceSwitch>()
+                        .any { it.nameStringResource == R.string.voice_gesture_enabled && it.value }
+            }.preferenceGroups.flatMap { it.preferences }
+            val updatedHand = updatedVoicePrefs
+                .find { it.nameStringResource == R.string.voice_gesture_hand } as PreferenceSelect
+            assertTrue(updatedHand.enabled)
+
+            // Companion sync can also update the preference
+            assertTrue(appPreferences.applyCompanionPreference(appPreferences.voiceGestureEnabled.backendName, "false"))
+            assertFalse(appPreferences.getValue(appPreferences.voiceGestureEnabled))
+
+            // Non-XR device types hide the XR-only hand gesture preferences
+            vm.loadPreferences(intArrayOf(R.string.voice_controls), DeviceType.PHONE, isServerAuthenticated = true)
+            val phoneVoicePrefs = vm.state.first { s ->
+                !s.isLoading &&
+                    s.preferenceGroups.flatMap { it.preferences }
+                        .none { it.nameStringResource == R.string.voice_gesture_enabled }
+            }.preferenceGroups.flatMap { it.preferences }
+            assertNull(phoneVoicePrefs.find { it.nameStringResource == R.string.voice_gesture_enabled })
+            assertNull(phoneVoicePrefs.find { it.nameStringResource == R.string.voice_gesture_hand })
+        } finally {
+            unmockkStatic(SpeechRecognizer::class)
+            unmockkStatic(ContextCompat::class)
+        }
     }
 }

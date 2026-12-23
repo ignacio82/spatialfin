@@ -716,7 +716,7 @@ fun BeamNavigationRoot(
     val navigation = remember(context, fcastSession, jellyfinAudioDispatcher, maPlayDispatcher) {
         object : HomeVoiceNavigation {
             override fun launchItem(item: SpatialFinItem): Boolean {
-                val isUniversal = item is dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem
+                val isUniversal = item is dev.jdtech.jellyfin.plugins.contract.UniversalSpatialFinItem
                 if (!isUniversal && latestSessionMode.value != SessionMode.SERVER_AUTHENTICATED) {
                     return false
                 }
@@ -733,7 +733,7 @@ fun BeamNavigationRoot(
                 ) { BeamPlayerActivity.createIntentForSpatialItem(context, item) }
                 if (routed) return true
                 return when (item) {
-                    is dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem -> {
+                    is dev.jdtech.jellyfin.plugins.contract.UniversalSpatialFinItem -> {
                         context.startActivity(
                             BeamPlayerActivity.createIntentForUniversalMedia(
                                 context = context,
@@ -1596,6 +1596,11 @@ fun BeamNavigationRoot(
                         )
                     }
                     topEntry is BeamNavEntry.Plugins -> {
+                        var showPluginQrScanner by remember { mutableStateOf(false) }
+                        var pendingScannedPluginUri by remember { mutableStateOf<String?>(null) }
+                        val canScanPluginQr = remember(context) {
+                            dev.jdtech.jellyfin.presentation.setup.welcome.isCompanionCameraAvailable(context)
+                        }
                         dev.jdtech.jellyfin.plugins.ui.PluginSettingsScreen(
                             onPluginClick = { pluginId ->
                                 pushEntry(BeamNavEntry.PluginBrowse(pluginId = pluginId, rowId = null))
@@ -1613,7 +1618,29 @@ fun BeamNavigationRoot(
                             musicAssistantSubtitle = musicAssistantSubtitle,
                             onLocalClick = { pushEntry(BeamNavEntry.Local) },
                             onNetworkClick = { pushEntry(BeamNavEntry.Network) },
+                            onScanQrCode = if (canScanPluginQr) {
+                                { showPluginQrScanner = true }
+                            } else {
+                                null
+                            },
+                            initialInstallUrl = pendingScannedPluginUri,
+                            onConsumeInitialInstallUrl = { pendingScannedPluginUri = null },
                         )
+                        if (showPluginQrScanner) {
+                            dev.jdtech.jellyfin.presentation.setup.welcome.QrCodeScannerDialog(
+                                title = "Scan Plugin QR Code",
+                                subtitle = "Scan a Grayjay plugin QR, manifest URL, or TV/XR sign-in QR.",
+                                acceptRawValue = { raw ->
+                                    dev.jdtech.jellyfin.plugins.ui.install.PluginUriParser.parse(raw) !is
+                                        dev.jdtech.jellyfin.plugins.ui.install.ParsedPluginUri.Invalid
+                                },
+                                onQrScanned = { raw ->
+                                    showPluginQrScanner = false
+                                    pendingScannedPluginUri = raw
+                                },
+                                onDismiss = { showPluginQrScanner = false },
+                            )
+                        }
                     }
                     topEntry is BeamNavEntry.NetworkShare -> {
                         BeamNetworkShareScreen(

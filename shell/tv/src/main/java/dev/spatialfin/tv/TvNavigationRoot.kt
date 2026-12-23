@@ -176,7 +176,7 @@ import dev.jdtech.jellyfin.models.SpatialFinShow
 import dev.jdtech.jellyfin.models.isDownloaded
 import dev.jdtech.jellyfin.models.toAudioQueueItem
 import dev.jdtech.jellyfin.models.versionChipLabel
-import dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem
+import dev.jdtech.jellyfin.plugins.contract.UniversalSpatialFinItem
 import dev.jdtech.jellyfin.player.tv.TvPlayerActivity
 import dev.jdtech.jellyfin.presentation.film.components.HomeSkeleton
 import dev.jdtech.jellyfin.presentation.film.components.RatingsRow
@@ -963,8 +963,12 @@ fun TvNavigationRoot(
                 (remoteController?.isSheetOpen?.collectAsStateWithLifecycle()
                     ?: remember { mutableStateOf(false) })
 
+            var showPluginModal by remember { mutableStateOf(false) }
+            var dismissPluginModalAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
             val hasActiveModal =
                 isRemoteSheetOpen ||
+                    showPluginModal ||
                     showTheaterAudioDialog ||
                     showUserSwitcher ||
                     showNowPlaying ||
@@ -991,6 +995,10 @@ fun TvNavigationRoot(
                     TvBackAction.DISMISS_MODAL -> {
                         when {
                             isRemoteSheetOpen -> remoteController?.closeSheet()
+                            showPluginModal -> {
+                                dismissPluginModalAction?.invoke()
+                                showPluginModal = false
+                            }
                             showPickerSheet -> showPickerSheet = false
                             showParty -> showParty = false
                             showJellyfinAudioNowPlaying -> showJellyfinAudioNowPlaying = false
@@ -1226,18 +1234,22 @@ fun TvNavigationRoot(
                                 )
                             }
                         }
-                        is TvNavEntry.Plugins -> TvSourcesScreen(
+                        is TvNavEntry.Plugins -> TvPluginManagementScreen(
                             sections = homeState.universalPluginSections,
                             onBackToHome = { replaceRoot(TvRoute.Home) },
                             onOpenItem = ::openItem,
                             onOpenPluginBrowse = ::openPluginBrowse,
+                            onPluginModalStateChanged = { active, dismiss ->
+                                showPluginModal = active
+                                dismissPluginModalAction = dismiss
+                            },
                         )
                         is TvNavEntry.PluginBrowse -> {
-                            dev.jdtech.jellyfin.plugins.ui.PluginBrowseScreen(
+                            TvPluginBrowseScreen(
                                 pluginId = topEntry.pluginId,
                                 rowId = topEntry.rowId,
                                 onBack = { popBack() },
-                                onItemClick = ::openItem,
+                                onOpenItem = ::openItem,
                             )
                         }
                         is TvNavEntry.Detail ->
@@ -1787,57 +1799,6 @@ private fun TvSettingsScreen(
                 onOpenUsers = onOpenUsers,
                 onLogout = onLogout,
             )
-        }
-    }
-}
-
-@Composable
-private fun TvSourcesScreen(
-    sections: List<HomeItem.Section>,
-    onBackToHome: () -> Unit,
-    onOpenItem: (SpatialFinItem) -> Unit,
-    onOpenPluginBrowse: (String, String?) -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
-        contentPadding = PaddingValues(top = 24.dp, bottom = 48.dp),
-    ) {
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TvHeroButton("Back home", Icons.Rounded.Home, false, onClick = onBackToHome)
-            }
-        }
-        item {
-            TvPageHeaderCard(
-                title = "Sources",
-                body = "Browse universal source plugins and rows from your connected services.",
-            )
-        }
-        if (sections.isEmpty()) {
-            item {
-                TvPlaceholderScreen(
-                    "No sources yet",
-                    "Install or enable a universal source plugin to show rows here.",
-                )
-            }
-        } else {
-            items(sections, key = { it.id }) { section ->
-                val firstItem = section.homeSection.items.firstOrNull() as? UniversalSpatialFinItem
-                val pluginId = firstItem?.universalMediaItem?.pluginId
-                val rowId = firstItem?.universalMediaItem?.homeRowId
-                TvContentShelf(
-                    title = section.homeSection.name.asString(),
-                    items = section.homeSection.items,
-                    onOpenItem = onOpenItem,
-                    actionLabel = if (pluginId != null) "See all" else null,
-                    onAction = if (pluginId != null) {
-                        { onOpenPluginBrowse(pluginId, rowId) }
-                    } else {
-                        null
-                    },
-                )
-            }
         }
     }
 }
@@ -2487,7 +2448,7 @@ private fun TvUserCard(
 internal fun TvMetadataPill(text: String) { MetadataPill { Text(text, style = MaterialTheme.typography.labelMedium, color = Color.White) } }
 
 @Composable
-private fun TvPageHeaderCard(title: String, body: String) {
+internal fun TvPageHeaderCard(title: String, body: String) {
     Surface(modifier = Modifier.fillMaxWidth(), colors = SurfaceDefaults.colors(containerColor = Color.White.copy(0.04f)), shape = RoundedCornerShape(30.dp)) {
         Column(Modifier.fillMaxWidth().padding(28.dp)) { Text(title, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold); Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }

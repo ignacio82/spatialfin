@@ -26,7 +26,6 @@ import dev.jdtech.jellyfin.repository.JellyfinRepository
 import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import dev.jdtech.jellyfin.usb.UsbObjectReader
 import dev.jdtech.jellyfin.usb.UsbVolumeUri
-import dev.jdtech.jellyfin.plugins.repository.PluginContentRepository
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +61,6 @@ class PlaylistManager @Inject internal constructor(
     @ApplicationContext private val context: Context,
     private val repository: JellyfinRepository,
     private val appPreferences: AppPreferences,
-    private val pluginContentRepository: PluginContentRepository,
     okHttpClient: OkHttpClient,
     private val usbObjectReader: UsbObjectReader?,
 ) {
@@ -70,13 +68,11 @@ class PlaylistManager @Inject internal constructor(
         context: Context,
         repository: JellyfinRepository,
         appPreferences: AppPreferences,
-        pluginContentRepository: PluginContentRepository,
         usbObjectReader: UsbObjectReader? = null,
     ) : this(
         context = context,
         repository = repository,
         appPreferences = appPreferences,
-        pluginContentRepository = pluginContentRepository,
         okHttpClient = OkHttpClient.Builder().withSsrfGuard(UrlTargetPolicy.PUBLIC_OR_LAN).build(),
         usbObjectReader = usbObjectReader,
     )
@@ -233,118 +229,6 @@ class PlaylistManager @Inject internal constructor(
         playerItems.add(playerItem)
 
         return playerItem
-    }
-
-    suspend fun getInitialItemForUniversal(
-        pluginId: String,
-        itemId: String,
-        videoUrl: String,
-        title: String,
-    ): PlayerItem {
-        Timber.d(
-            "Resolving universal item: %s from plugin: %s url=%s",
-            itemId,
-            pluginId,
-            videoUrl.substringBefore('?'),
-        )
-
-        val resolved = try {
-            pluginContentRepository.getVideoUrl(pluginId, videoUrl)
-        } catch (e: Exception) {
-            Timber.d(e, "Exception during universal URL resolution for %s", itemId)
-            null
-        }
-
-        requireNotNull(resolved) {
-            "Could not resolve playable stream for universal item $itemId"
-        }
-
-        val resolvedUrl = resolved.url
-        val mimeType =
-            if (
-                resolvedUrl.startsWith("data:application/dash+xml;base64,", ignoreCase = true) ||
-                resolvedUrl.substringBefore('?').endsWith(".mpd", ignoreCase = true) ||
-                resolvedUrl.contains("application/dash+xml", ignoreCase = true)
-            ) {
-                "application/dash+xml"
-            } else {
-                resolved.mimeType
-            }
-
-        Timber.d(
-            "Final resolved universal stream: scheme=%s mimeType=%s",
-            resolvedUrl.substringBefore(':'),
-            mimeType,
-        )
-
-        val playerItem =
-            PlayerItem(
-                name = title,
-                itemId = UUID.nameUUIDFromBytes(itemId.toByteArray()),
-                mediaSourceUri = resolvedUrl,
-                mediaSourceId = itemId,
-                contentSource = PlayerContentSource.UNIVERSAL,
-                playbackPosition = 0L,
-                mimeType = mimeType,
-                videoUrl = resolved.videoUrl,
-                audioUrl = resolved.audioUrl,
-                videoMimeType = resolved.videoMimeType,
-                audioMimeType = resolved.audioMimeType
-            )
-        playerItems.clear()
-        playerItems.add(playerItem)
-        currentItemIndex = 0
-        return playerItem
-    }
-
-    suspend fun loadNextUniversalItems(pluginId: String, currentVideoUrl: String) {
-        val newItems = pluginContentRepository.getPager(pluginId, currentVideoUrl)
-        newItems.forEach { item ->
-            val playerItem = PlayerItem(
-                name = item.title,
-                itemId = UUID.nameUUIDFromBytes(item.id.toByteArray()),
-                mediaSourceUri = item.videoUrl,
-                mediaSourceId = item.id,
-                contentSource = PlayerContentSource.UNIVERSAL,
-                playbackPosition = 0L,
-                mimeType = null,
-                videoUrl = item.videoUrl,
-                audioUrl = null,
-                videoMimeType = null,
-                audioMimeType = null,
-                isLive = item.isLive
-            )
-            playerItems.add(playerItem)
-        }
-    }
-
-    suspend fun resolveUniversalItem(playerItem: PlayerItem, pluginId: String): PlayerItem {
-        val resolved = try {
-            pluginContentRepository.getVideoUrl(pluginId, playerItem.videoUrl ?: playerItem.mediaSourceUri, playerItem.isLive)
-        } catch (e: Exception) {
-            Timber.d(e, "Exception during universal item resolution for %s", playerItem.mediaSourceId)
-            null
-        }
-        val resolvedUrl = resolved?.url ?: playerItem.mediaSourceUri
-        val mimeType =
-            if (
-                resolvedUrl.startsWith("data:application/dash+xml;base64,", ignoreCase = true) ||
-                resolvedUrl.substringBefore('?').endsWith(".mpd", ignoreCase = true) ||
-                resolvedUrl.contains("application/dash+xml", ignoreCase = true)
-            ) {
-                "application/dash+xml"
-            } else {
-                resolved?.mimeType
-            }
-
-        return playerItem.copy(
-            mediaSourceUri = resolvedUrl,
-            mimeType = mimeType,
-            videoUrl = resolved?.videoUrl,
-            audioUrl = resolved?.audioUrl,
-            videoMimeType = resolved?.videoMimeType,
-            audioMimeType = resolved?.audioMimeType
-        )
     }
 
     fun getStorySoFarContext(): String? {
@@ -752,7 +636,7 @@ class PlaylistManager @Inject internal constructor(
             },
             seriesName = if (this is SpatialFinEpisode) seriesName else null,
             seriesId = if (this is SpatialFinEpisode) seriesId else null,
-            isLive = if (this is dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem) this.universalMediaItem.isLive else false,
+            isLive = if (this is dev.jdtech.jellyfin.plugins.contract.UniversalSpatialFinItem) this.universalMediaItem.isLive else false,
             mediaStreams = mediaSource.mediaStreams,
             mediaAttachments = mediaSource.mediaAttachments,
             // What we asked for, since that is also what the local track selector

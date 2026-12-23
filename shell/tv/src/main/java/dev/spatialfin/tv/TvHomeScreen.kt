@@ -73,7 +73,7 @@ import dev.jdtech.jellyfin.models.SpatialFinEpisode
 import dev.jdtech.jellyfin.models.SpatialFinItem
 import dev.jdtech.jellyfin.models.SpatialFinMovie
 import dev.jdtech.jellyfin.models.SpatialFinShow
-import dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem
+import dev.jdtech.jellyfin.plugins.contract.UniversalSpatialFinItem
 import dev.jdtech.jellyfin.presentation.components.HiddenHomeRowsCard
 import dev.jdtech.jellyfin.presentation.components.HomeRowArrangeSlot
 import dev.jdtech.jellyfin.presentation.components.HomeRowArrangeState

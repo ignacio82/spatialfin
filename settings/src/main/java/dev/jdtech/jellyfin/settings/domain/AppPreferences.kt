@@ -259,6 +259,7 @@ class AppPreferences(
     val subtitleBackgroundColor = Preference("pref_subtitle_background_color", android.graphics.Color.TRANSPARENT)
     val libassSubtitleUsage = Preference("pref_libass_subtitle_usage", "auto")
     val voiceControlEnabled = Preference("pref_voice_control_enabled", true)
+    val voiceGestureEnabled = Preference("pref_voice_gesture_enabled", false)
     val voiceGestureHand = Preference<String?>("pref_voice_gesture_hand", "left")
     val voiceAssistantVerbosity = Preference("pref_voice_assistant_verbosity", "balanced")
     val voiceAssistantSpoilerPolicy = Preference("pref_voice_assistant_spoiler_policy", "cautious")

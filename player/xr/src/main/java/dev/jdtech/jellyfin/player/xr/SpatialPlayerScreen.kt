@@ -270,6 +270,9 @@ fun SpatialPlayerScreen(
     universalItemId: String? = null,
     universalVideoUrl: String? = null,
     universalTitle: String? = null,
+    universalPlaybackSessionId: String? = null,
+    universalIsDrmProtected: Boolean = false,
+    universalIsAudioOnly: Boolean = false,
     mediaUri: Uri? = null,
     mediaTitle: String? = null,
     itemKind: String,
@@ -329,6 +332,7 @@ fun SpatialPlayerScreen(
     val canUseServerFeatures = isAuthenticated && !viewModel.isOfflineLocalPlayback
     fun resolveCastableStreamUrl(): String? {
         if (!canUseServerFeatures) return null
+        if (universalIsDrmProtected || uiState.isUniversalDrmProtected) return null
         val url = player.currentMediaItem?.localConfiguration?.uri?.toString() ?: return null
         return runCatching {
             dev.jdtech.jellyfin.network.SafeUrlPolicy.validateInitialUrl(
@@ -386,6 +390,8 @@ fun SpatialPlayerScreen(
     val xrSubtitleSize = viewModel.appPreferences.getValue(viewModel.appPreferences.xrSubtitleSize).toFloat()
     val libassUsagePref = viewModel.appPreferences.getValue(viewModel.appPreferences.libassSubtitleUsage)
     val voiceControlEnabled = viewModel.appPreferences.getValue(viewModel.appPreferences.voiceControlEnabled)
+    val voiceGestureEnabled = viewModel.appPreferences.getValue(viewModel.appPreferences.voiceGestureEnabled)
+    val voiceGestureActive = voiceControlEnabled && voiceGestureEnabled
     val assistantVerbosity = viewModel.appPreferences.getValue(viewModel.appPreferences.voiceAssistantVerbosity)
     val assistantSpoilerPolicy = viewModel.appPreferences.getValue(viewModel.appPreferences.voiceAssistantSpoilerPolicy)
     val assistantSpokenReplies = viewModel.appPreferences.getValue(viewModel.appPreferences.voiceAssistantSpokenReplies)
@@ -637,25 +643,31 @@ fun SpatialPlayerScreen(
     }
     val passthroughEnabled = XrPassthroughController.isPassthroughActive(effectivePassthroughOpacity)
 
-    val pinchDetector = remember(session, activity, voiceGestureHand) {
-        activity?.let {
-            SecondaryHandPinchDetector(
-                session = session,
-                activity = it,
-                preferredHand = voiceGestureHand,
-                shouldDetectActivation = {
-                    voiceControlEnabled &&
-                        hasHandTrackingPermission &&
-                        hasAudioPermission &&
-                        voiceService.isAvailable() &&
-                        !voice.isVoiceTurnBusy(voiceState, isTtsSpeaking)
-                },
-                shouldDetectInterrupt = {
-                    voiceControlEnabled &&
-                        hasHandTrackingPermission &&
-                        voice.isVoiceTurnBusy(voiceState, isTtsSpeaking)
-                },
-            )
+    val pinchDetector = remember(session, activity, voiceGestureHand, voiceGestureActive) {
+        if (!voiceGestureActive) {
+            null
+        } else {
+            activity?.let {
+                SecondaryHandPinchDetector(
+                    session = session,
+                    activity = it,
+                    preferredHand = voiceGestureHand,
+                    shouldDetectActivation = {
+                        voiceControlEnabled &&
+                            voiceGestureEnabled &&
+                            hasHandTrackingPermission &&
+                            hasAudioPermission &&
+                            voiceService.isAvailable() &&
+                            !voice.isVoiceTurnBusy(voiceState, isTtsSpeaking)
+                    },
+                    shouldDetectInterrupt = {
+                        voiceControlEnabled &&
+                            voiceGestureEnabled &&
+                            hasHandTrackingPermission &&
+                            voice.isVoiceTurnBusy(voiceState, isTtsSpeaking)
+                    },
+                )
+            }
         }
     }
 
@@ -1419,8 +1431,8 @@ fun SpatialPlayerScreen(
         }
     }
 
-    LaunchedEffect(voiceControlEnabled, hasHandTrackingPermission) {
-        if (voiceControlEnabled && !hasHandTrackingPermission) {
+    LaunchedEffect(voiceGestureActive, hasHandTrackingPermission) {
+        if (voiceGestureActive && !hasHandTrackingPermission) {
             dev.jdtech.jellyfin.core.util.XrPlayerSessionClient.setPermissionPromptPending(true)
             handTrackingPermissionLauncher.launch(HAND_TRACKING_PERMISSION)
         }
@@ -1430,8 +1442,8 @@ fun SpatialPlayerScreen(
         ensureHeadTrackingConfigured(session)
     }
 
-    LaunchedEffect(session, hasHandTrackingPermission) {
-        if (!hasHandTrackingPermission) return@LaunchedEffect
+    LaunchedEffect(session, hasHandTrackingPermission, voiceGestureActive) {
+        if (!voiceGestureActive || !hasHandTrackingPermission) return@LaunchedEffect
         runCatching {
             session.configure(
                 androidx.xr.runtime.Config.Builder(session.config)
@@ -1442,9 +1454,9 @@ fun SpatialPlayerScreen(
         }.onFailure { Timber.w(it, "VOICE: Player hand tracking not available") }
     }
 
-    LaunchedEffect(pinchDetector, hasHandTrackingPermission) {
+    LaunchedEffect(pinchDetector, hasHandTrackingPermission, voiceGestureActive) {
         val detector = pinchDetector ?: return@LaunchedEffect
-        if (!hasHandTrackingPermission) return@LaunchedEffect
+        if (!voiceGestureActive || !hasHandTrackingPermission) return@LaunchedEffect
         detector.gestureStates.collect { event ->
             when (event) {
                 is SecondaryHandPinchDetector.GestureState.Arming -> {
@@ -1536,6 +1548,29 @@ fun SpatialPlayerScreen(
                     onBackClick()
                 }
                 is PlayerEvents.IsPlayingChanged -> Unit
+                is PlayerEvents.RelaunchUniversalForDrmChange -> {
+                    val prepared = event.prepared
+                    val relaunchIntent = XrPlayerActivity.createIntentForUniversalMedia(
+                        context = context,
+                        pluginId = prepared.pluginId,
+                        itemId = prepared.playbackSessionId,
+                        videoUrl = prepared.videoUrl,
+                        title = prepared.title,
+                        stereoMode = prepared.stereoMode,
+                        projection = prepared.projection,
+                        playbackSessionId = prepared.playbackSessionId,
+                        isDrmProtected = prepared.isDrmProtected,
+                        isAudioOnly = prepared.isAudioOnly,
+                    )
+                    dev.jdtech.jellyfin.core.util.XrPlayerSessionClient.notifyPendingLaunch(relaunchIntent)
+                    context.startActivity(relaunchIntent)
+                    libass.reset()
+                    onBackClick()
+                }
+                is PlayerEvents.UniversalInteractionRequired -> {
+                    libass.reset()
+                    onBackClick()
+                }
             }
         }
     }
@@ -1841,16 +1876,25 @@ fun SpatialPlayerScreen(
             flatPose to projectOverlayPoseTowardViewer(flatPose, initialHeadPose?.translation, UI_DEPTH_METERS)
         }
         val initialQuad = FloatSize2d(DEFAULT_VIDEO_WIDTH_METERS, DEFAULT_VIDEO_HEIGHT_METERS)
-        val initialShape = runCatching {
-            mapProjectionShape(
-                projection = currentProjection,
-                radiusMeters = VR_SPHERE_RADIUS_METERS,
-                quad = initialQuad,
-                curvedScreenEnabled = effectiveCurvedScreenEnabled,
-                wallPinActive = wallPinActive && !lcrScreenLockActive,
-                curveRadiusMeters = effectiveCurvePreset.radiusMeters,
-            )
-        }.getOrElse { SurfaceEntity.Shape.Quad(initialQuad) }
+        val initialShape = if (universalIsDrmProtected) {
+            SurfaceEntity.Shape.Quad(initialQuad)
+        } else {
+            runCatching {
+                mapProjectionShape(
+                    projection = currentProjection,
+                    radiusMeters = VR_SPHERE_RADIUS_METERS,
+                    quad = initialQuad,
+                    curvedScreenEnabled = effectiveCurvedScreenEnabled,
+                    wallPinActive = wallPinActive && !lcrScreenLockActive,
+                    curveRadiusMeters = effectiveCurvePreset.radiusMeters,
+                )
+            }.getOrElse { SurfaceEntity.Shape.Quad(initialQuad) }
+        }
+        val surfaceProtection = if (universalIsDrmProtected) {
+            SurfaceEntity.SurfaceProtection.PROTECTED
+        } else {
+            SurfaceEntity.SurfaceProtection.NONE
+        }
         try {
             val activitySpace = session.scene.activitySpace
             val videoRoot = Entity.create(session, "PlayerVideoRoot", videoCreatePose, activitySpace)
@@ -1881,7 +1925,7 @@ fun SpatialPlayerScreen(
                     sceneStereoMode,
                     SurfaceEntity.MediaBlendingMode.OPAQUE,
                     SurfaceEntity.SuperSampling.PENTAGON,
-                    SurfaceEntity.SurfaceProtection.NONE,
+                    surfaceProtection,
                     activitySpace,
                 )
             }.getOrElse {
@@ -1892,7 +1936,7 @@ fun SpatialPlayerScreen(
                     sceneStereoMode,
                     SurfaceEntity.MediaBlendingMode.OPAQUE,
                     SurfaceEntity.SuperSampling.PENTAGON,
-                    SurfaceEntity.SurfaceProtection.NONE,
+                    surfaceProtection,
                     activitySpace,
                 )
             }.apply {
@@ -2405,6 +2449,8 @@ fun SpatialPlayerScreen(
                         itemId = universalItemId,
                         videoUrl = universalVideoUrl,
                         title = universalTitle ?: "External Video",
+                        playbackSessionId = universalPlaybackSessionId,
+                        activeLibass = libassRenderer != null,
                     )
                 }
             }

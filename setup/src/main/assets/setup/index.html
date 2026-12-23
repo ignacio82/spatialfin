@@ -60,6 +60,16 @@ input:focus{outline:2px solid var(--accent);outline-offset:1px}
   </section>
 
   <div id="status-msg" class="status" role="status" aria-live="polite"></div>
+
+  <section id="plugin-panel" class="panel">
+    <h2 style="margin:0 0 8px;font-size:1.05rem">Install Third-Party Plugin</h2>
+    <p style="margin:0 0 12px">Send a Grayjay-compatible HTTPS manifest URL to review and install on your device.</p>
+    <form id="plugin-form" novalidate>
+      <label for="plugin-url">Plugin manifest URL</label>
+      <input id="plugin-url" name="plugin-url" type="url" placeholder="https://example.com/plugin/manifest.json" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <button id="plugin-submit-btn" type="submit" class="btn btn-secondary">Send plugin URL to device</button>
+    </form>
+  </section>
 </main>
 <script nonce="__CSP_NONCE__">
 (function(){
@@ -292,6 +302,51 @@ input:focus{outline:2px solid var(--accent);outline-offset:1px}
       resetToForm(true);
     });
   });
+
+  var pluginForm = document.getElementById("plugin-form");
+  var pluginUrlInput = document.getElementById("plugin-url");
+  var pluginSubmitBtn = document.getElementById("plugin-submit-btn");
+  if (pluginForm) {
+    pluginForm.addEventListener("submit", function(ev) {
+      ev.preventDefault();
+      var token = getAuthToken();
+      var mUrl = (pluginUrlInput.value || "").trim();
+      if (!token) {
+        setStatus("Enter the setup code shown on your device.", "err");
+        codeInput.focus();
+        return;
+      }
+      if (!mUrl) {
+        setStatus("Enter an HTTPS plugin manifest URL.", "err");
+        pluginUrlInput.focus();
+        return;
+      }
+      pluginSubmitBtn.disabled = true;
+      setStatus("Sending plugin URL to device…", "");
+      fetch("/api/v1/plugin-install", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Pairing-Token": token
+        },
+        body: JSON.stringify({ manifest_url: mUrl })
+      }).then(function(res) {
+        return res.json().catch(function(){ return {}; }).then(function(data){ return { ok: res.ok, status: res.status, data: data }; });
+      }).then(function(r) {
+        pluginSubmitBtn.disabled = false;
+        var d = r.data || {};
+        if (!r.ok) {
+          setStatus((d.error || "Could not submit plugin URL.") + (d.error_code ? " [" + d.error_code + "]" : ""), "err");
+          return;
+        }
+        pluginUrlInput.value = "";
+        setStatus("Plugin sent! Review and confirm installation on your device.", "ok");
+      }).catch(function() {
+        pluginSubmitBtn.disabled = false;
+        setStatus("Could not reach your SpatialFin device on this network.", "err");
+      });
+    });
+  }
 
   initTokenFromHash();
   try {

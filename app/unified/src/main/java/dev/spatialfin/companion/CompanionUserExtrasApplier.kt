@@ -11,9 +11,8 @@ import dev.jdtech.jellyfin.data.musicassistant.repository.MaSessionRepository
 import dev.jdtech.jellyfin.models.companion.CompanionMusicAssistant
 import dev.jdtech.jellyfin.network.UrlTargetPolicy
 import dev.jdtech.jellyfin.network.newBuilderWithSsrfGuard
-import dev.jdtech.jellyfin.plugins.bridge.HttpBridge
-import dev.jdtech.jellyfin.plugins.repository.PluginContentRepository
-import dev.jdtech.jellyfin.plugins.repository.PluginRepository
+import dev.jdtech.jellyfin.plugins.contract.PluginRepository
+import dev.jdtech.jellyfin.plugins.runtime.PluginRuntimeManager
 import dev.jdtech.jellyfin.sendspin.receiver.SendspinReceiverService
 import dev.jdtech.jellyfin.sendspin.receiver.SendspinReceiverSession
 import dev.jdtech.jellyfin.sendspin.receiver.SendspinUserScope
@@ -46,8 +45,7 @@ constructor(
     private val appLockObserver: AppLockObserver,
     private val serviceClient: ServiceClient,
     private val maSessionRepository: MaSessionRepository,
-    private val httpBridge: HttpBridge,
-    private val pluginContentRepository: PluginContentRepository,
+    private val pluginRuntimeManager: PluginRuntimeManager,
 ) : CompanionUserExtrasApplier {
 
     private val maHttpClient: OkHttpClient by lazy {
@@ -147,13 +145,11 @@ constructor(
     override fun clearUserScope(userId: String) {
         SendspinReceiverService.clearUserScope(context, userId)
         pluginRepository.clearUserScope(userId)
-        httpBridge.clearUserCookies(userId)
         clearPluginRuntimeCaches()
     }
 
     override fun clearPluginRuntimeCaches() {
-        httpBridge.clearAllCookies()
-        pluginContentRepository.clearCache()
+        pluginRuntimeManager.evictAllImmediate("clearPluginRuntimeCaches")
     }
 
     override suspend fun installPlugins(jellyfinUserId: String, manifestUrls: List<String>) {

@@ -1,0 +1,3 @@
+SpatialFin 3.1.0:
+- Added clean-room Grayjay-compatible QuickJS source plugin runtime with RSA/Ed25519 signature pinning, SSRF sandboxing, encrypted auth vault with phone handoff, synthetic DASH/UnMux/JSON3/Widevine Media3 playback, and XR Binder IPC.
+- Turned off the Galaxy XR voice control hand gesture by default; enable it anytime under Settings > Voice controls > Voice hand gesture.

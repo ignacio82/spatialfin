@@ -82,7 +82,7 @@ internal fun openServerItem(
     onOpenJellyfinAudioDetail: ((UUID, String, JellyfinAudioDetailType) -> Unit)? = null,
 ) {
     when (item) {
-        is dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem -> {
+        is dev.jdtech.jellyfin.plugins.contract.UniversalSpatialFinItem -> {
             context.startActivity(
                 BeamPlayerActivity.createIntentForUniversalMedia(
                     context = context,
@@ -408,7 +408,7 @@ internal fun launchServerItem(
     subtitlesDisabled: Boolean = false,
     startPositionMs: Long? = null,
 ) {
-    if (item is dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem) {
+    if (item is dev.jdtech.jellyfin.plugins.contract.UniversalSpatialFinItem) {
         context.startActivity(
             BeamPlayerActivity.createIntentForUniversalMedia(
                 context = context,
@@ -522,7 +522,7 @@ internal fun buildServerItemSubtitle(item: SpatialFinItem): String =
             is SpatialFinBoxSet -> add("Box Set")
             is SpatialFinCollection -> add(item.type.type.replaceFirstChar(Char::titlecase))
             is SpatialFinFolder -> add("Folder")
-            is dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem -> {
+            is dev.jdtech.jellyfin.plugins.contract.UniversalSpatialFinItem -> {
                 item.universalMediaItem.author?.takeIf { it.isNotBlank() }?.let(::add)
             }
             else -> Unit
@@ -547,7 +547,7 @@ internal fun buildPrimaryBadge(item: SpatialFinItem): String =
         is SpatialFinBoxSet -> "Collection"
         is SpatialFinCollection -> item.type.type.replaceFirstChar(Char::titlecase)
         is SpatialFinFolder -> "Folder"
-        is dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem -> item.universalMediaItem.author?.takeIf { it.isNotBlank() } ?: ""
+        is dev.jdtech.jellyfin.plugins.contract.UniversalSpatialFinItem -> item.universalMediaItem.author?.takeIf { it.isNotBlank() } ?: ""
         else -> ""
     }
 
@@ -601,7 +601,7 @@ internal fun buildServerItemMeta(item: SpatialFinItem): List<String> {
             is SpatialFinBoxSet -> "Box Set"
             is SpatialFinCollection -> item.type.type
             is SpatialFinFolder -> "Folder"
-            is dev.jdtech.jellyfin.plugins.model.UniversalSpatialFinItem -> item.universalMediaItem.author
+            is dev.jdtech.jellyfin.plugins.contract.UniversalSpatialFinItem -> item.universalMediaItem.author
             else -> null
         }
     typeLabel?.takeIf { it.isNotBlank() }?.let { lines += it }

@@ -11,8 +11,8 @@ import dev.jdtech.jellyfin.offline.OfflineSyncStatus
 import dev.jdtech.jellyfin.offline.OfflineSyncStatusMonitor
 import dev.jdtech.jellyfin.offline.ServerConnectionMonitor
 import dev.jdtech.jellyfin.offline.ServerConnectionState
-import dev.jdtech.jellyfin.plugins.repository.PluginContentRepository
-import dev.jdtech.jellyfin.plugins.repository.PluginRepository
+import dev.jdtech.jellyfin.plugins.contract.PluginContentRepository
+import dev.jdtech.jellyfin.plugins.contract.PluginRepository
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import dev.jdtech.jellyfin.repository.NetworkMediaRepository
 import dev.jdtech.jellyfin.session.SessionActivationCoordinator
@@ -125,7 +125,7 @@ class HomeViewModelTest {
         val pluginRepo = mockk<PluginRepository>(relaxed = true) {
             every { settingsChanges } returns MutableSharedFlow()
         }
-        coEvery { pluginContentRepository.getHomeByPlugin() } returns emptyList()
+        every { pluginContentRepository.getHomeByPlugin() } returns emptyFlow()
         coEvery { networkMediaRepository.getShares() } returns emptyList()
         return HomeViewModel(
             repository = repository,

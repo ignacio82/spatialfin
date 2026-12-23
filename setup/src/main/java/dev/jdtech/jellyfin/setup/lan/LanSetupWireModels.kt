@@ -42,6 +42,18 @@ data class ServerSubmitRequest(
 )
 
 @Serializable
+data class PluginInstallSubmitRequest(
+    @SerialName("manifest_url") val manifestUrl: String,
+)
+
+@Serializable
+data class PluginInstallSubmitResponse(
+    val ok: Boolean = true,
+    val status: String = "review_pending",
+    @SerialName("manifest_url") val manifestUrl: String,
+)
+
+@Serializable
 data class ServerSubmitResponse(
     val status: String,
     @SerialName("session_id") val sessionId: String,
@@ -96,6 +108,7 @@ data class SetupStatusResponse(
 enum class LanSetupMode {
     BROWSER_URL_ENTRY,
     COMPANION_RECEIVER,
+    PLUGIN_URL_INSTALL,
 }
 
 enum class DrainOutcome {
@@ -197,6 +210,13 @@ interface LanSetupServerCallbacks {
         capturedSecretsEpoch: Long,
         usedManualCode: Boolean,
     ): LanSetupHttpResult<CancelSessionResponse>
+
+    suspend fun onPluginInstallSubmitted(
+        manifestUrl: String,
+        capturedSecretsEpoch: Long,
+        usedManualCode: Boolean,
+    ): LanSetupHttpResult<PluginInstallSubmitResponse> =
+        LanSetupHttpResult.Error(404, "plugin_install_unavailable", "Plugin install handoff is unavailable")
 
     fun onStatusRequested(sessionId: String): SetupStatusResponse?
 
