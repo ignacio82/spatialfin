@@ -806,8 +806,12 @@ internal fun computeDisplayAspectRatio(
     }
     var ratio = (videoWidthPx.toFloat() * safePar) / videoHeightPx.toFloat()
     when (stereoMode) {
-        "sbs" -> if (ratio > 3.0f) ratio /= 2f
-        "top_bottom" -> if (videoHeightPx > videoWidthPx) ratio *= 2f
+        // Align with StereoModeDetector.detectLayout: >= 2.6 catches 4:3 Full-SBS (2880x1080 = 2.67)
+        // while keeping 2.39:1 Half-SBS (2.39) un-halved.
+        "sbs" -> if (ratio >= 2.6f) ratio /= 2f
+        // <= 1.25 catches 2.39:1 Full-OU (1920x1608 = 1.19) and 16:9 Full-OU (0.89) while keeping
+        // 4:3 Half-OU (1.33) and 16:9 Half-OU (1.78) un-doubled.
+        "top_bottom" -> if (videoHeightPx > videoWidthPx || ratio <= 1.25f) ratio *= 2f
     }
     return if (ratio.isFinite() && ratio > 0f) ratio else 16f / 9f
 }
@@ -849,6 +853,7 @@ internal fun resolveSubtitleBufferSize(
     pixelWidthHeightRatio: Float = 1f,
     stereoMode: String = "mono",
     immersiveProjection: Boolean = false,
+    crop: NormalizedCropRect = NormalizedCropRect.NONE,
     minHeightPx: Int = MIN_SUBTITLE_BUFFER_HEIGHT_PX,
     maxWidthPx: Int = MAX_SUBTITLE_BUFFER_WIDTH_PX,
     maxHeightPx: Int = MAX_SUBTITLE_BUFFER_HEIGHT_PX,
@@ -870,8 +875,13 @@ internal fun resolveSubtitleBufferSize(
     var displayW = videoWidthPx.toFloat() * safePar
     var displayH = videoHeightPx.toFloat()
     when (stereoMode) {
-        "sbs" -> if (displayW / displayH > 3.0f) displayW *= 0.5f
-        "top_bottom" -> if (videoHeightPx > videoWidthPx) displayH *= 0.5f
+        "sbs" -> if (displayW / displayH >= 2.6f) displayW *= 0.5f
+        "top_bottom" -> if (videoHeightPx > videoWidthPx || displayW / displayH <= 1.25f) displayH *= 0.5f
+    }
+    val cleanCrop = crop.sanitized()
+    if (cleanCrop.isActive) {
+        displayW *= cleanCrop.activeWidthFraction
+        displayH *= cleanCrop.activeHeightFraction
     }
 
     val storageW = displayW.roundToInt().coerceAtLeast(1)

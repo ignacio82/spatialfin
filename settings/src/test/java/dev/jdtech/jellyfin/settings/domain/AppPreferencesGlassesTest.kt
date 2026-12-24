@@ -64,7 +64,7 @@ class AppPreferencesGlassesTest {
             prefs.glassesPreferredRefreshHz.backendName,
             prefs.glassesVerifiedModesJson.backendName,
         )
-        assertEquals(15, AppPreferences.XR_PLAYER_PREF_KEYS.size)
+        assertEquals(16, AppPreferences.XR_PLAYER_PREF_KEYS.size)
         for (key in keys) {
             assertFalse("$key must not be in XR_PLAYER_PREF_KEYS", key in AppPreferences.XR_PLAYER_PREF_KEYS)
             assertFalse("$key must not be Companion-syncable", isSyncableCompanionPreferenceKey(key))

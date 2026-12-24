@@ -417,6 +417,12 @@ internal fun ProjectionDialogContent(
     onToggleCurvedScreen: () -> Unit = {},
     currentCurvePreset: XrScreenCurvePreset = if (curvedScreenEnabled) XrScreenCurvePreset.CINEMA else XrScreenCurvePreset.FLAT,
     onSelectCurvePreset: ((XrScreenCurvePreset) -> Unit)? = null,
+    matteCropMode: XrMatteCropMode = XrMatteCropMode.AUTO,
+    detectedMatteCrop: NormalizedCropRect = NormalizedCropRect.NONE,
+    isScanningMatteCrop: Boolean = false,
+    rawDisplayAspectRatio: Float = 16f / 9f,
+    isDrmProtected: Boolean = false,
+    onSelectMatteCropMode: ((XrMatteCropMode) -> Unit)? = null,
 ) {
     XrGlassSheet(
         title = "Projection",
@@ -519,6 +525,43 @@ internal fun ProjectionDialogContent(
                     // Stay open so the search/anchor status stays visible.
                     onClick = { onToggleWallPin() },
                 )
+                if (onSelectMatteCropMode != null) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "BLACK-BAR REMOVAL",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color(0xFF4FC3F7),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                    Text(
+                        text = "Trims baked-in letterbox & pillarbox bars without zooming or changing aspect ratio.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                    )
+                    val autoSubtitle = when {
+                        isDrmProtected -> "Unavailable on DRM streams — pick a manual preset below"
+                        isScanningMatteCrop -> "Scanning video for baked-in black bars…"
+                        detectedMatteCrop.isActive -> {
+                            val activeRatio = detectedMatteCrop.effectiveAspectRatio(rawDisplayAspectRatio)
+                            "Active · trimmed to ${formatAspectRatioLabel(activeRatio)}"
+                        }
+                        else -> "No baked-in black bars detected"
+                    }
+                    XrMatteCropMode.entries.forEach { mode ->
+                        val rowSubtitle = if (mode == XrMatteCropMode.AUTO) autoSubtitle else mode.subtitle
+                        XrOptionRow(
+                            title = mode.title,
+                            subtitle = rowSubtitle,
+                            icon = CoreR.drawable.ic_projection_screen,
+                            selected = matteCropMode == mode,
+                            onClick = {
+                                onSelectMatteCropMode(mode)
+                                onDismiss()
+                            },
+                        )
+                    }
+                }
             }
         }
     }

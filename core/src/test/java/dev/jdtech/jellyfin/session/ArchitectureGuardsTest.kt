@@ -78,7 +78,7 @@ class ArchitectureGuardsTest {
     }
 
     @Test
-    fun `xrplayer preference writes stay strictly inside AppPreferences 15-key XR allowlist`() {
+    fun `xrplayer preference writes stay strictly inside AppPreferences 16-key XR allowlist`() {
         val root = findRepoRoot()
         val propMap = loadAppPreferencePropertyMap(root)
         val propRefRegex = Regex("""(?:appPreferences|prefs|preferences)\.(?!isMainProcess\b|isDebuggable\b)([A-Za-z0-9_]+)""")
@@ -278,8 +278,8 @@ class ArchitectureGuardsTest {
         val root = findRepoRoot()
         val propMap = loadAppPreferencePropertyMap(root)
         assertEquals(
-            "AppPreferences.XR_PLAYER_PREF_KEYS must remain the exact 15-key allowlist",
-            15,
+            "AppPreferences.XR_PLAYER_PREF_KEYS must remain the exact 16-key allowlist",
+            16,
             AppPreferences.XR_PLAYER_PREF_KEYS.size,
         )
         val deviceLocalGlassesKeys = propMap.values.filter { key ->

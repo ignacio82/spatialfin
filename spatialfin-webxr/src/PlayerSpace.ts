@@ -25,6 +25,15 @@ import {
 } from './AnimeSubtitleRenderer';
 import { syncPlayCoordinator } from './SyncPlayCoordinator';
 import { offlineMediaRepository } from './OfflineMediaRepository';
+import {
+  NO_CROP,
+  aggregateCropMeasurements,
+  analyzeRgbaFrame,
+  computeCroppedScreenDimensions,
+  computeWebXrDisplayAspectRatio,
+  isCropActive,
+  type NormalizedCropRect,
+} from './matteCrop';
 
 
 const VIDEO_DEPTH_METERS = 6;
@@ -480,6 +489,13 @@ export class PlayerSpace extends xb.Script {
   private theaterMode = false;
   private screenDepth = loadSavedPlayerDepth();
   private screenScale = loadSavedPlayerScale();
+  private screenWidthMeters = VIDEO_WIDTH_METERS;
+  private screenHeightMeters = VIDEO_HEIGHT_METERS;
+  private matteCrop: NormalizedCropRect = NO_CROP;
+  private matteSampleMeasurements: NormalizedCropRect[] = [];
+  private matteSampleTimer: number | null = null;
+  private matteSampleCanvas: HTMLCanvasElement | null = null;
+  private matteCorsBlocked = false;
   private playbackSpeed = 1;
   private status = 'Preparing playback…';
   private controlsHideAt = performance.now() + CONTROLS_AUTO_HIDE_MS;
@@ -592,6 +608,7 @@ export class PlayerSpace extends xb.Script {
       }
       this.mediaSourceId = undefined;
       this.playSessionId = undefined;
+      this.resetMatteCropState();
       this.trackedTextTracks.clear();
       if (this.videoElement) {
         this.videoElement.src = '';
@@ -796,8 +813,14 @@ export class PlayerSpace extends xb.Script {
 
   private readonly handleLoadedMetadata = () => {
     this.setStatus('Ready');
+    this.syncFlatScreenDimensions();
+    this.scheduleMatteCropSampling();
     this.refreshControls();
     if (!this.restorePlaybackState()) void this.tryPlay();
+  };
+
+  private readonly handleVideoResize = () => {
+    this.syncFlatScreenDimensions();
   };
 
   private readonly handleTextTracksChanged = () => {
@@ -821,6 +844,7 @@ export class PlayerSpace extends xb.Script {
     video.addEventListener('seeked', this.handleVideoSeeked);
     video.addEventListener('error', this.handleVideoError);
     video.addEventListener('loadedmetadata', this.handleLoadedMetadata);
+    video.addEventListener('resize', this.handleVideoResize);
     video.textTracks.addEventListener('addtrack', this.handleTextTracksChanged);
     video.textTracks.addEventListener('change', this.handleTextTracksChanged);
   }
@@ -1066,6 +1090,10 @@ export class PlayerSpace extends xb.Script {
     );
     leftScreen.name = 'Left-eye video surface';
     rightScreen.name = 'Right-eye video surface';
+    if (this.mode === 'flat' && isCropActive(this.matteCrop)) {
+      this.applyMatteCropUVs(leftScreen, this.matteCrop);
+      this.applyMatteCropUVs(rightScreen, this.matteCrop);
+    }
     if (this.is3D) this.applySideBySideUVs(leftScreen, rightScreen);
     xb.showOnlyInLeftEye(leftScreen);
     xb.showOnlyInRightEye(rightScreen);
@@ -1097,8 +1125,8 @@ export class PlayerSpace extends xb.Script {
     if (this.mode === 'flat') {
       const affordance = new THREE.Mesh(
         new THREE.PlaneGeometry(
-          VIDEO_WIDTH_METERS + VIDEO_GRAB_MARGIN_METERS * 2,
-          VIDEO_HEIGHT_METERS + VIDEO_GRAB_MARGIN_METERS * 2,
+          this.screenWidthMeters + VIDEO_GRAB_MARGIN_METERS * 2,
+          this.screenHeightMeters + VIDEO_GRAB_MARGIN_METERS * 2,
         ),
         new THREE.MeshBasicMaterial({transparent: true, opacity: 0, depthWrite: false}),
       );
@@ -1125,7 +1153,7 @@ export class PlayerSpace extends xb.Script {
   }
 
   private createProjectionGeometry(): THREE.BufferGeometry {
-    if (this.mode === 'flat') return new THREE.PlaneGeometry(VIDEO_WIDTH_METERS, VIDEO_HEIGHT_METERS);
+    if (this.mode === 'flat') return new THREE.PlaneGeometry(this.screenWidthMeters, this.screenHeightMeters);
     const radius = 50;
     if (this.mode === '180') {
       const geometry = new THREE.SphereGeometry(radius, 96, 64, Math.PI, Math.PI, 0, Math.PI);
@@ -1151,6 +1179,130 @@ export class PlayerSpace extends xb.Script {
     this.screenGroup.userData.projection = this.mode;
     this.screenGroup.userData.movable = this.mode === 'flat';
     this.screenGroup.userData.scale = this.screenScale;
+  }
+
+  private applyMatteCropUVs(mesh: THREE.Mesh, crop: NormalizedCropRect) {
+    const uvs = mesh.geometry.attributes.uv as THREE.BufferAttribute;
+    const uMin = crop.left;
+    const uSpan = Math.max(0.4, 1 - crop.left - crop.right);
+    const vMin = crop.bottom;
+    const vSpan = Math.max(0.4, 1 - crop.top - crop.bottom);
+    for (let index = 0; index < uvs.count; index++) {
+      uvs.setXY(
+        index,
+        uMin + uvs.getX(index) * uSpan,
+        vMin + uvs.getY(index) * vSpan,
+      );
+    }
+    uvs.needsUpdate = true;
+  }
+
+  private syncFlatScreenDimensions() {
+    const video = this.videoElement;
+    if (!video || video.videoWidth <= 0 || video.videoHeight <= 0) return;
+    const rawAspect = computeWebXrDisplayAspectRatio(video.videoWidth, video.videoHeight, this.is3D);
+    const dims = computeCroppedScreenDimensions(rawAspect, this.matteCrop, VIDEO_WIDTH_METERS);
+    const changed =
+      Math.abs(dims.width - this.screenWidthMeters) > 0.01 ||
+      Math.abs(dims.height - this.screenHeightMeters) > 0.01;
+    this.screenWidthMeters = dims.width;
+    this.screenHeightMeters = dims.height;
+    if (this.subtitleCanvas && this.mode === 'flat') {
+      const targetSubHeight = Math.max(512, Math.min(2048, Math.round(2048 * (dims.height / dims.width))));
+      if (Math.abs(this.subtitleCanvas.height - targetSubHeight) > 4) {
+        this.subtitleCanvas.height = targetSubHeight;
+        if (this.subtitleTexture) this.subtitleTexture.needsUpdate = true;
+      }
+    }
+    if (changed && this.mode === 'flat') {
+      this.rebuildScreen();
+    }
+  }
+
+  private resetMatteCropState() {
+    if (this.matteSampleTimer !== null) {
+      window.clearInterval(this.matteSampleTimer);
+      this.matteSampleTimer = null;
+    }
+    this.matteCrop = NO_CROP;
+    this.matteSampleMeasurements = [];
+    this.matteCorsBlocked = false;
+    this.screenWidthMeters = VIDEO_WIDTH_METERS;
+    this.screenHeightMeters = VIDEO_HEIGHT_METERS;
+  }
+
+  private scheduleMatteCropSampling() {
+    if (this.matteSampleTimer !== null) {
+      window.clearInterval(this.matteSampleTimer);
+      this.matteSampleTimer = null;
+    }
+    if (this.mode !== 'flat' || this.matteCorsBlocked) return;
+    this.matteSampleTimer = window.setInterval(() => {
+      if (this.disposed || this.mode !== 'flat' || this.matteCorsBlocked) {
+        if (this.matteSampleTimer !== null) {
+          window.clearInterval(this.matteSampleTimer);
+          this.matteSampleTimer = null;
+        }
+        return;
+      }
+      this.sampleVideoFrameForBlackBars();
+    }, 2_500);
+  }
+
+  private sampleVideoFrameForBlackBars() {
+    const video = this.videoElement;
+    if (!video || video.paused || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+    if (video.videoWidth < 64 || video.videoHeight < 64) return;
+    const sampleW = Math.min(240, video.videoWidth);
+    const sampleH = Math.max(32, Math.round((video.videoHeight / video.videoWidth) * sampleW));
+    const canvas = this.matteSampleCanvas ?? document.createElement('canvas');
+    this.matteSampleCanvas = canvas;
+    if (canvas.width !== sampleW) canvas.width = sampleW;
+    if (canvas.height !== sampleH) canvas.height = sampleH;
+    const ctx = canvas.getContext('2d', {willReadFrequently: true});
+    if (!ctx) return;
+    try {
+      ctx.drawImage(video, 0, 0, sampleW, sampleH);
+      const imageData = ctx.getImageData(0, 0, sampleW, sampleH);
+      const measurement = analyzeRgbaFrame(imageData.data, sampleW, sampleH, this.is3D);
+      if (!measurement) return;
+      // Keep a monotonic running envelope: once a full-frame (e.g. IMAX) scene appears, never
+      // re-crop inward on subsequent scenes.
+      if (this.matteSampleMeasurements.length < 3) {
+        this.matteSampleMeasurements.push(measurement);
+      } else {
+        const env = this.matteSampleMeasurements[0];
+        this.matteSampleMeasurements[0] = {
+          left: Math.min(env.left, measurement.left),
+          top: Math.min(env.top, measurement.top),
+          right: Math.min(env.right, measurement.right),
+          bottom: Math.min(env.bottom, measurement.bottom),
+        };
+        this.matteSampleMeasurements[1] = this.matteSampleMeasurements[0];
+        this.matteSampleMeasurements[2] = this.matteSampleMeasurements[0];
+      }
+      if (this.matteSampleMeasurements.length >= 3) {
+        const nextCrop = aggregateCropMeasurements(this.matteSampleMeasurements, 3);
+        const cropChanged =
+          Math.abs(nextCrop.left - this.matteCrop.left) > 0.008 ||
+          Math.abs(nextCrop.top - this.matteCrop.top) > 0.008 ||
+          Math.abs(nextCrop.right - this.matteCrop.right) > 0.008 ||
+          Math.abs(nextCrop.bottom - this.matteCrop.bottom) > 0.008;
+        if (cropChanged) {
+          this.matteCrop = nextCrop;
+          this.syncFlatScreenDimensions();
+          this.rebuildScreen();
+        }
+        // Stop polling once all four edges are confirmed full-frame (no bars).
+        if (!isCropActive(nextCrop) && this.matteSampleTimer !== null) {
+          window.clearInterval(this.matteSampleTimer);
+          this.matteSampleTimer = null;
+        }
+      }
+    } catch {
+      // Cross-origin tainted canvas: disable auto-sampling cleanly without errors.
+      this.matteCorsBlocked = true;
+    }
   }
 
   private applySideBySideUVs(left: THREE.Mesh, right: THREE.Mesh) {
@@ -1410,6 +1562,9 @@ export class PlayerSpace extends xb.Script {
 
   private toggleStereo() {
     this.is3D = !this.is3D;
+    this.matteSampleMeasurements = [];
+    this.matteCrop = NO_CROP;
+    this.syncFlatScreenDimensions();
     this.rebuildScreen();
     this.showTransientStatus(this.is3D ? 'Video format · 3D side-by-side' : 'Video format · 2D');
     this.refreshControls();
@@ -1953,6 +2108,7 @@ export class PlayerSpace extends xb.Script {
       video.removeEventListener('seeked', this.handleVideoSeeked);
       video.removeEventListener('error', this.handleVideoError);
       video.removeEventListener('loadedmetadata', this.handleLoadedMetadata);
+      video.removeEventListener('resize', this.handleVideoResize);
       video.textTracks.removeEventListener('addtrack', this.handleTextTracksChanged);
       video.textTracks.removeEventListener('change', this.handleTextTracksChanged);
       for (const track of this.trackedTextTracks) {
@@ -1969,6 +2125,8 @@ export class PlayerSpace extends xb.Script {
     this.subtitleContainer?.remove();
     this.subtitleCanvas = null;
     this.subtitleContainer = null;
+    this.resetMatteCropState();
+    this.matteSampleCanvas = null;
     this.clearScreen();
     this.videoTexture?.dispose();
     this.subtitleTexture?.dispose();

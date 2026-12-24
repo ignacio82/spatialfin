@@ -207,7 +207,7 @@ class AppPreferences(
     val remoteControlOtherUsers = Preference("pref_remote_control_other_users", false)
     val remoteControlNotificationEnabled = Preference("pref_remote_control_notification_enabled", true)
 
-    // XR Subtitles & Player panel poses (15 xrPlayer* keys below route to spatialfin_xr_player_prefs)
+    // XR Subtitles & Player panel poses (16 xrPlayer* keys below route to spatialfin_xr_player_prefs)
     val xrSubtitleSize = Preference("pref_xr_subtitle_size", 72)
     val xrPlayerPanelX = Preference("pref_xr_player_panel_x", 0f)
     val xrPlayerPanelY = Preference("pref_xr_player_panel_y", 0f)
@@ -237,10 +237,11 @@ class AppPreferences(
     // Device-local Theater Audio display latency offset in ms (-300..+300), written exclusively from :main.
     val theaterClientDisplayOffsetMs = Preference("pref_theater_client_display_offset_ms", 0)
 
-    // XR Cinema Immersion (graduated passthrough dimming opacity in [0.0f, 1.0f] and curved screen)
+    // XR Cinema Immersion (graduated passthrough dimming opacity in [0.0f, 1.0f], curved screen, and matte black-bar crop)
     val xrPlayerPassthroughOpacity = Preference("pref_xr_player_passthrough_opacity", 0.0f)
     val xrPlayerCurvedScreen = Preference("pref_xr_player_curved_screen", false)
     val xrPlayerScreenCurvePreset = Preference("pref_xr_player_screen_curve_preset", "flat")
+    val xrPlayerAutoCropBlackBars = Preference("pref_xr_player_auto_crop_black_bars", true)
 
     // Automatic Episode Download Hygiene
     val autoDeleteWatchedDownloads = Preference("pref_auto_delete_watched_downloads", false)
@@ -703,7 +704,7 @@ class AppPreferences(
         private const val LEGACY_ONBOARDING_COMPLETED_KEY = "pref_onboarding_completed"
 
         /**
-         * Exact 15 `:xrplayer`-mutable UI preference keys routed to [XR_PLAYER_PREFS_NAME].
+         * Exact 16 `:xrplayer`-mutable UI preference keys routed to [XR_PLAYER_PREFS_NAME].
          * `pref_xr_app_panel_scale` remains in default `sharedPreferences` (main process only).
          */
         val XR_PLAYER_PREF_KEYS: Set<String> = setOf(
@@ -720,6 +721,7 @@ class AppPreferences(
             "pref_xr_player_passthrough_opacity",
             "pref_xr_player_screen_curve_preset",
             "pref_xr_player_curved_screen",
+            "pref_xr_player_auto_crop_black_bars",
             "pref_xr_player_wall_pinned",
             "pref_xr_player_wall_anchor_uuid",
         )

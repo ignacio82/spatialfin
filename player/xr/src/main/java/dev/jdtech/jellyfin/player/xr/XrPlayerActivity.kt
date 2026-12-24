@@ -811,6 +811,7 @@ class XrPlayerActivity : AppCompatActivity() {
                         openSyncPlayDialogOnStart = openSyncPlayDialogOnStart,
                         preferredWatchTogetherMode = preferredWatchTogetherMode,
                         libassRenderer = libassRenderer,
+                        blackBarDataSourceFactory = encryptedDataSourceFactory,
                         onSearchQuery = { query ->
                             if (
                                 !viewModel.isOfflineLocalPlayback &&

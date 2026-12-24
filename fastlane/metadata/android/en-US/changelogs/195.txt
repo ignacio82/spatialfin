@@ -1,0 +1,2 @@
+SpatialFin 3.1.2:
+- Added automatic zero-zoom Black-Bar Removal for Android XR Full Space (flat and curved screens) and WebXR, trimming baked-in letterbox and pillarbox mattes while preserving exact original aspect ratio and keeping IMAX shifting-ratio scenes uncropped, with manual aspect presets in the Projection menu.

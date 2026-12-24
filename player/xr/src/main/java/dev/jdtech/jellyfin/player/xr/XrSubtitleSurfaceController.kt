@@ -67,7 +67,18 @@ internal class XrSubtitleSurfaceController(
         wallPinActive: Boolean,
         curveRadiusMeters: Float,
         normalInsetMeters: Float,
-    ) -> ShapeApplyResult = ::applySurfaceShapeWithFallback,
+    ) -> ShapeApplyResult = { entity, projection, radiusMeters, quad, curvedScreenEnabled, wallPinActive, curveRadiusMeters, normalInsetMeters ->
+        applySurfaceShapeWithFallback(
+            entity = entity,
+            projection = projection,
+            radiusMeters = radiusMeters,
+            quad = quad,
+            curvedScreenEnabled = curvedScreenEnabled,
+            wallPinActive = wallPinActive,
+            curveRadiusMeters = curveRadiusMeters,
+            normalInsetMeters = normalInsetMeters,
+        )
+    },
     private val colorMetadataApplier: (SurfaceEntity) -> Unit = { entity ->
         XrSurfaceColorMetadata.applySdrFullRangeToSurfaceEntity(entity)
     },

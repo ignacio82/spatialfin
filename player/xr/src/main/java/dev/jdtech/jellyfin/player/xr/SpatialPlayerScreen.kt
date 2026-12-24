@@ -285,6 +285,7 @@ fun SpatialPlayerScreen(
     openSyncPlayDialogOnStart: Boolean = false,
     preferredWatchTogetherMode: dev.spatialfin.localsync.service.WatchTogetherPreferredMode = dev.spatialfin.localsync.service.WatchTogetherPreferredMode.AUTO,
     libassRenderer: LibassRenderer?,
+    blackBarDataSourceFactory: androidx.media3.datasource.DataSource.Factory? = null,
     onSearchQuery: suspend (String) -> List<SpatialFinItem>,
     onLaunchSearchResult: (SpatialFinItem) -> Unit,
     telemetryStore: VoiceTelemetryStore,
@@ -579,9 +580,118 @@ fun SpatialPlayerScreen(
         mutableStateOf(XrSurfaceColorMetadata.extractActiveVideoColorInfo(player.currentTracks))
     }
     var firstVideoFrameRendered by remember { mutableStateOf(false) }
+    var activeMediaUri by remember { mutableStateOf(player.currentMediaItem?.localConfiguration?.uri) }
+    var activeMediaId by remember { mutableStateOf(player.currentMediaItem?.mediaId) }
     var videoSurfaceBound by remember { mutableStateOf(false) }
     var videoWidth by remember { mutableFloatStateOf(DEFAULT_VIDEO_WIDTH_METERS) }
     var videoHeight by remember { mutableFloatStateOf(DEFAULT_VIDEO_HEIGHT_METERS) }
+
+    // --- Matte black-bar removal (trims baked-in letterbox/pillarbox bars without zooming) ---
+    var autoCropBlackBarsPref by remember {
+        mutableStateOf(viewModel.appPreferences.getValue(viewModel.appPreferences.xrPlayerAutoCropBlackBars))
+    }
+    var matteCropMode by remember {
+        mutableStateOf(if (autoCropBlackBarsPref) XrMatteCropMode.AUTO else XrMatteCropMode.OFF)
+    }
+    var detectedMatteCrop by remember { mutableStateOf(NormalizedCropRect.NONE) }
+    var isScanningMatteCrop by remember { mutableStateOf(false) }
+    var customMeshCropRejected by remember { mutableStateOf(false) }
+    var activeSubtitleCrop by remember { mutableStateOf(NormalizedCropRect.NONE) }
+    val activeMatteMediaKey = remember(
+        uiState.currentItemId,
+        activeMediaId,
+        activeMediaUri,
+    ) {
+        "${uiState.currentItemId.orEmpty()}|${activeMediaId.orEmpty()}|${activeMediaUri?.toString().orEmpty()}"
+    }
+    LaunchedEffect(activeMatteMediaKey) {
+        // Reset per-item manual preset overrides when switching titles/episodes while honoring
+        // the persisted Auto vs Off global preference.
+        matteCropMode = if (autoCropBlackBarsPref) XrMatteCropMode.AUTO else XrMatteCropMode.OFF
+        detectedMatteCrop = NormalizedCropRect.NONE
+        isScanningMatteCrop = false
+    }
+    fun selectMatteCropMode(mode: XrMatteCropMode) {
+        matteCropMode = mode
+        when (mode) {
+            XrMatteCropMode.AUTO -> {
+                autoCropBlackBarsPref = true
+                viewModel.appPreferences.setValue(viewModel.appPreferences.xrPlayerAutoCropBlackBars, true)
+            }
+            XrMatteCropMode.OFF -> {
+                autoCropBlackBarsPref = false
+                viewModel.appPreferences.setValue(viewModel.appPreferences.xrPlayerAutoCropBlackBars, false)
+            }
+            else -> Unit // Manual aspect presets remain per-item so the next video isn't mis-cropped.
+        }
+    }
+    val activeRawDisplayAspectRatio = remember(reportedVideoSize, currentStereoMode) {
+        computeDisplayAspectRatio(
+            videoWidthPx = reportedVideoSize.width,
+            videoHeightPx = reportedVideoSize.height,
+            pixelWidthHeightRatio = reportedVideoSize.pixelWidthHeightRatio,
+            stereoMode = currentStereoMode,
+        )
+    }
+    val effectiveMatteCrop = remember(
+        immersiveProjection,
+        customMeshCropRejected,
+        matteCropMode,
+        activeRawDisplayAspectRatio,
+        detectedMatteCrop,
+    ) {
+        if (immersiveProjection || customMeshCropRejected) {
+            NormalizedCropRect.NONE
+        } else {
+            matteCropMode.resolveCrop(
+                rawDisplayAspectRatio = activeRawDisplayAspectRatio,
+                detectedCrop = detectedMatteCrop,
+            )
+        }
+    }
+    val currentTrickplayCount = uiState.currentTrickplay?.images?.size ?: 0
+    val isCurrentMediaDrm = universalIsDrmProtected || uiState.isUniversalDrmProtected
+    LaunchedEffect(
+        activeMatteMediaKey,
+        firstVideoFrameRendered,
+        immersiveProjection,
+        isCurrentMediaDrm,
+        matteCropMode,
+        currentStereoMode,
+        currentTrickplayCount,
+    ) {
+        if (
+            !firstVideoFrameRendered ||
+            immersiveProjection ||
+            isCurrentMediaDrm ||
+            matteCropMode != XrMatteCropMode.AUTO ||
+            detectedMatteCrop.isActive
+        ) {
+            isScanningMatteCrop = false
+            return@LaunchedEffect
+        }
+        val activeUri = activeMediaUri ?: player.currentMediaItem?.localConfiguration?.uri
+        val trickplayImages = uiState.currentTrickplay?.images.orEmpty()
+        if (activeUri == null && trickplayImages.size < XrBlackBarDetector.MIN_VALID_FRAMES) {
+            isScanningMatteCrop = false
+            return@LaunchedEffect
+        }
+        isScanningMatteCrop = true
+        try {
+            val detected = XrBlackBarDetector.detectForMedia(
+                context = context,
+                mediaUri = activeUri,
+                durationMs = player.duration.coerceAtLeast(0L),
+                stereoMode = currentStereoMode,
+                isDrmProtected = isCurrentMediaDrm,
+                dataSourceFactory = blackBarDataSourceFactory,
+                trickplayImages = trickplayImages,
+            )
+            detectedMatteCrop = detected
+        } finally {
+            isScanningMatteCrop = false
+        }
+    }
 
     val subtitleSurfaceController = remember { XrSubtitleSurfaceController() }
     val useSurfaceBackend = !XrSubtitleDebugOverrides.forceSpatialPanelFallback &&
@@ -1587,6 +1697,8 @@ fun SpatialPlayerScreen(
         isPlaying = player.isPlaying
         playbackState = player.playbackState
         reportedVideoSize = player.videoSize
+        activeMediaUri = player.currentMediaItem?.localConfiguration?.uri
+        activeMediaId = player.currentMediaItem?.mediaId
         hasVideoTrack = player.currentTracks.hasVideoTrack()
         activeVideoColorInfo = XrSurfaceColorMetadata.extractActiveVideoColorInfo(player.currentTracks)
         val listener = object : Player.Listener {
@@ -1600,6 +1712,8 @@ fun SpatialPlayerScreen(
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 firstVideoFrameRendered = false
                 reportedVideoSize = player.videoSize
+                activeMediaUri = mediaItem?.localConfiguration?.uri
+                activeMediaId = mediaItem?.mediaId
                 hasVideoTrack = player.currentTracks.hasVideoTrack()
                 activeVideoColorInfo = XrSurfaceColorMetadata.extractActiveVideoColorInfo(player.currentTracks)
                 Timber.i(
@@ -1653,6 +1767,8 @@ fun SpatialPlayerScreen(
             }
             override fun onRenderedFirstFrame() {
                 if (!firstVideoFrameRendered) {
+                    activeMediaUri = player.currentMediaItem?.localConfiguration?.uri
+                    activeMediaId = player.currentMediaItem?.mediaId
                     firstVideoFrameRendered = true
                     val videoSize = reportedVideoSize
                     Timber.i(
@@ -2465,6 +2581,7 @@ fun SpatialPlayerScreen(
         currentStereoMode,
         currentProjection,
         effectiveCurvePreset,
+        effectiveMatteCrop,
         wallPinActive,
         lcrScreenLockActive,
         videoEntity.value,
@@ -2521,7 +2638,7 @@ fun SpatialPlayerScreen(
             }
             return@LaunchedEffect
         }
-        // 1. Recalculate SAR/PAR- and stereo-aware video dimensions from the player if available.
+        // 1. Recalculate SAR/PAR-, stereo-, and matte-crop-aware video dimensions.
         val videoSize = reportedVideoSize
         val displayAspectRatio = computeDisplayAspectRatio(
             videoWidthPx = videoSize.width,
@@ -2529,30 +2646,27 @@ fun SpatialPlayerScreen(
             pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
             stereoMode = currentStereoMode,
         )
-        val worldQuad = computeVideoWorldSize(
+        val uncroppedQuad = computeVideoWorldSize(
             displayAspectRatio = displayAspectRatio,
             baseWidthMeters = DEFAULT_VIDEO_WIDTH_METERS,
         )
-        videoWidth = worldQuad.width
-        videoHeight = worldQuad.height
-        val sceneStereoMode = mapStereoMode(currentStereoMode) ?: SurfaceEntity.StereoMode.MONO
-        Timber.i(
-            "XR_VIDEO: video geometry source=%dx%d par=%.3f ratio=%.4f requestedStereo=%s sceneStereo=%s world=%.3fm x %.3fm entityPresent=%b",
-            videoSize.width,
-            videoSize.height,
-            videoSize.pixelWidthHeightRatio,
-            displayAspectRatio,
-            currentStereoMode,
-            sceneStereoMode,
-            videoWidth,
-            videoHeight,
-            videoEntity.value != null,
+        val worldQuad = computeCroppedVideoWorldSize(
+            rawDisplayAspectRatio = displayAspectRatio,
+            crop = effectiveMatteCrop,
+            baseWidthMeters = DEFAULT_VIDEO_WIDTH_METERS,
         )
+        val sceneStereoMode = mapStereoMode(currentStereoMode) ?: SurfaceEntity.StereoMode.MONO
 
         // 2. Apply the correct shape and pose to the entity.
-        val entity = videoEntity.value ?: return@LaunchedEffect
-        // Flat or curved cinema panel with entity-level stereo mode.
-        applySurfaceShapeWithFallback(
+        val entity = videoEntity.value
+        if (entity == null) {
+            videoWidth = worldQuad.width
+            videoHeight = worldQuad.height
+            activeSubtitleCrop = effectiveMatteCrop
+            return@LaunchedEffect
+        }
+        // Flat or curved cinema panel with entity-level stereo mode and optional UV matte crop.
+        val applyResult = applySurfaceShapeWithFallback(
             entity = entity,
             projection = currentProjection,
             radiusMeters = VR_SPHERE_RADIUS_METERS,
@@ -2560,6 +2674,35 @@ fun SpatialPlayerScreen(
             curvedScreenEnabled = effectiveCurvedScreenEnabled,
             wallPinActive = wallPinActive && !lcrScreenLockActive,
             curveRadiusMeters = effectiveCurvePreset.radiusMeters,
+            uvCrop = effectiveMatteCrop,
+            fallbackQuad = uncroppedQuad,
+        )
+        val appliedCrop = if (applyResult == ShapeApplyResult.DEGRADED_TO_FLAT && effectiveMatteCrop.isActive) {
+            // Runtime rejected CustomMesh — keep uncropped dimensions so full UVs are never squished.
+            customMeshCropRejected = true
+            NormalizedCropRect.NONE
+        } else {
+            effectiveMatteCrop
+        }
+        val finalQuad = if (appliedCrop.isActive) worldQuad else uncroppedQuad
+        videoWidth = finalQuad.width
+        videoHeight = finalQuad.height
+        activeSubtitleCrop = appliedCrop
+        Timber.i(
+            "XR_VIDEO: video geometry source=%dx%d par=%.3f ratio=%.4f crop=(%.3f,%.3f,%.3f,%.3f) requestedStereo=%s sceneStereo=%s world=%.3fm x %.3fm result=%s",
+            videoSize.width,
+            videoSize.height,
+            videoSize.pixelWidthHeightRatio,
+            displayAspectRatio,
+            appliedCrop.left,
+            appliedCrop.top,
+            appliedCrop.right,
+            appliedCrop.bottom,
+            currentStereoMode,
+            sceneStereoMode,
+            videoWidth,
+            videoHeight,
+            applyResult,
         )
         entity.stereoMode = sceneStereoMode
         if (!wallPinActive && !(lcrScreenLockActive && theaterAnchorSpace.value != null)) {
@@ -3150,6 +3293,7 @@ fun SpatialPlayerScreen(
         visualSubtitlesEnabled = uiState.visualSubtitlesEnabled,
         xrSubtitleSize = xrSubtitleSize.toInt(),
         captionStyle = captionStyle,
+        crop = activeSubtitleCrop,
         stereoDepthPlacement = activeStereoDepthPlacement,
         previewCueRequestToken = stereoDepthPreviewToken,
         isVr180 = currentProjection == ProjectionModeDetector.PROJECTION_180,
@@ -3792,6 +3936,15 @@ fun SpatialPlayerScreen(
                                 currentCurvePreset = screenCurvePreset,
                                 onSelectCurvePreset = { preset ->
                                     updateScreenCurvePreset(preset)
+                                    resetAutoHide()
+                                },
+                                matteCropMode = matteCropMode,
+                                detectedMatteCrop = detectedMatteCrop,
+                                isScanningMatteCrop = isScanningMatteCrop,
+                                rawDisplayAspectRatio = activeRawDisplayAspectRatio,
+                                isDrmProtected = isCurrentMediaDrm,
+                                onSelectMatteCropMode = { mode ->
+                                    selectMatteCropMode(mode)
                                     resetAutoHide()
                                 },
                             )

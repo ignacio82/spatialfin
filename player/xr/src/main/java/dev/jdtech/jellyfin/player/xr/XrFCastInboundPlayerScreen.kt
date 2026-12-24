@@ -252,6 +252,14 @@ internal fun XrFCastInboundPlayerScreen(
     var videoDepth by remember { mutableFloatStateOf(extractVideoDepth(lastPose, VIDEO_DEPTH_METERS)) }
     var videoWidth by remember { mutableFloatStateOf(DEFAULT_VIDEO_WIDTH_METERS) }
     var videoHeight by remember { mutableFloatStateOf(DEFAULT_VIDEO_HEIGHT_METERS) }
+    val autoCropBlackBarsEnabled = remember(preferences) {
+        preferences.getValue(preferences.xrPlayerAutoCropBlackBars)
+    }
+    var detectedMatteCrop by remember { mutableStateOf(NormalizedCropRect.NONE) }
+    var customMeshCropRejected by remember { mutableStateOf(false) }
+    var activeSubtitleCrop by remember { mutableStateOf(NormalizedCropRect.NONE) }
+    var firstFrameRendered by remember { mutableStateOf(false) }
+    var inboundMediaUri by remember { mutableStateOf(player.currentMediaItem?.localConfiguration?.uri) }
     var playing by remember { mutableStateOf(player.isPlaying) }
     var positionMs by remember { mutableLongStateOf(player.currentPosition) }
     var durationMs by remember { mutableLongStateOf(player.duration.coerceAtLeast(0L)) }
@@ -396,6 +404,15 @@ internal fun XrFCastInboundPlayerScreen(
                 durationMs = player.duration.coerceAtLeast(0L)
             }
             override fun onVideoSizeChanged(size: VideoSize) { videoSize = size }
+            override fun onRenderedFirstFrame() {
+                inboundMediaUri = player.currentMediaItem?.localConfiguration?.uri
+                firstFrameRendered = true
+            }
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                firstFrameRendered = false
+                inboundMediaUri = mediaItem?.localConfiguration?.uri
+                detectedMatteCrop = NormalizedCropRect.NONE
+            }
             override fun onVolumeChanged(value: Float) { volume = value }
             override fun onPlaybackParametersChanged(params: androidx.media3.common.PlaybackParameters) {
                 speed = params.speed
@@ -629,8 +646,26 @@ internal fun XrFCastInboundPlayerScreen(
         }
     }
 
-    // Update video shape on video size or curved toggle change (same PAR-aware logic as native player)
-    LaunchedEffect(videoSize, videoEntity, curvedScreenEnabled) {
+    LaunchedEffect(inboundMediaUri, firstFrameRendered, autoCropBlackBarsEnabled) {
+        val activeUri = inboundMediaUri ?: player.currentMediaItem?.localConfiguration?.uri
+        if (!autoCropBlackBarsEnabled || !firstFrameRendered || activeUri == null) {
+            if (!autoCropBlackBarsEnabled) detectedMatteCrop = NormalizedCropRect.NONE
+            return@LaunchedEffect
+        }
+        detectedMatteCrop = XrBlackBarDetector.detectForMedia(
+            context = context,
+            mediaUri = activeUri,
+            durationMs = player.duration.coerceAtLeast(0L),
+            stereoMode = "mono",
+            isDrmProtected = false,
+            dataSourceFactory = null,
+            trickplayImages = emptyList(),
+        )
+    }
+
+    // Update video shape on video size, matte crop, or curved toggle change (same PAR-aware logic as native player)
+    val effectiveMatteCrop = if (customMeshCropRejected) NormalizedCropRect.NONE else detectedMatteCrop.sanitized()
+    LaunchedEffect(videoSize, videoEntity, curvedScreenEnabled, effectiveMatteCrop) {
         val entity = videoEntity ?: return@LaunchedEffect
         val ratio = computeDisplayAspectRatio(
             videoWidthPx = videoSize.width,
@@ -638,16 +673,27 @@ internal fun XrFCastInboundPlayerScreen(
             pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
             stereoMode = "mono",
         )
-        val quad = computeVideoWorldSize(ratio, DEFAULT_VIDEO_WIDTH_METERS)
-        videoWidth = quad.width
-        videoHeight = quad.height
-        applySurfaceShapeWithFallback(
+        val uncroppedQuad = computeVideoWorldSize(ratio, DEFAULT_VIDEO_WIDTH_METERS)
+        val quad = computeCroppedVideoWorldSize(ratio, effectiveMatteCrop, DEFAULT_VIDEO_WIDTH_METERS)
+        val applyResult = applySurfaceShapeWithFallback(
             entity = entity,
             projection = "flat",
             radiusMeters = 25f,
             quad = quad,
             curvedScreenEnabled = curvedScreenEnabled,
+            uvCrop = effectiveMatteCrop,
+            fallbackQuad = uncroppedQuad,
         )
+        val appliedCrop = if (applyResult == ShapeApplyResult.DEGRADED_TO_FLAT && effectiveMatteCrop.isActive) {
+            customMeshCropRejected = true
+            NormalizedCropRect.NONE
+        } else {
+            effectiveMatteCrop
+        }
+        val finalQuad = if (appliedCrop.isActive) quad else uncroppedQuad
+        videoWidth = finalQuad.width
+        videoHeight = finalQuad.height
+        activeSubtitleCrop = appliedCrop
         movableComponent?.size = inboundVideoMoveAffordanceBounds(videoWidth, videoHeight)
     }
 
@@ -835,6 +881,7 @@ internal fun XrFCastInboundPlayerScreen(
         visualSubtitlesEnabled = true,
         xrSubtitleSize = xrSubtitleSize,
         captionStyle = captionStyle,
+        crop = activeSubtitleCrop,
     )
 
     LaunchedEffect(libass.hasSubtitleContent, useSurfaceBackend, subtitleRoot) {

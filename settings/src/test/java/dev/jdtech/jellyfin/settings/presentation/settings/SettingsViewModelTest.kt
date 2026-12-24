@@ -238,7 +238,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `AppPreferences isolates 15 xrPlayer keys and enforces non-main write guard`() {
+    fun `AppPreferences isolates 16 xrPlayer keys and enforces non-main write guard`() {
         val xrProcessPrefs = AppPreferences(
             sharedPreferences = prefs,
             xrPlayerSharedPreferences = xrPrefs,
@@ -246,12 +246,17 @@ class SettingsViewModelTest {
             isDebuggable = true,
         )
 
-        // Writing a routed xrPlayer key succeeds and lands in xrPrefs (after flush), not main prefs
+        // Writing routed xrPlayer keys succeeds and lands in xrPrefs (after flush), not main prefs
+        assertTrue(xrProcessPrefs.getValue(xrProcessPrefs.xrPlayerAutoCropBlackBars))
         xrProcessPrefs.setValue(xrProcessPrefs.xrPlayerPassthroughOpacity, 0.75f)
+        xrProcessPrefs.setValue(xrProcessPrefs.xrPlayerAutoCropBlackBars, false)
         assertTrue(xrProcessPrefs.flushXrPlayerPrefsSync(1_000L))
         assertEquals(0.75f, xrPrefs.getFloat(xrProcessPrefs.xrPlayerPassthroughOpacity.backendName, 0f), 0.001f)
+        assertFalse(xrPrefs.getBoolean(xrProcessPrefs.xrPlayerAutoCropBlackBars.backendName, true))
         assertFalse(prefs.contains(xrProcessPrefs.xrPlayerPassthroughOpacity.backendName))
+        assertFalse(prefs.contains(xrProcessPrefs.xrPlayerAutoCropBlackBars.backendName))
         assertTrue(xrProcessPrefs.contains(xrProcessPrefs.xrPlayerPassthroughOpacity))
+        assertTrue(xrProcessPrefs.contains(xrProcessPrefs.xrPlayerAutoCropBlackBars))
 
         // Writing a main-process preference in debuggable non-main process throws IllegalStateException
         var threw = false

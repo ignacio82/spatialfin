@@ -72,6 +72,7 @@ internal fun XrSubtitleSurfaceHostEffects(
     visualSubtitlesEnabled: Boolean,
     xrSubtitleSize: Int,
     captionStyle: CaptionStyleCompat,
+    crop: NormalizedCropRect = NormalizedCropRect.NONE,
     stereoDepthPlacement: StereoDepthPlacement? = null,
     previewCueRequestToken: Int = 0,
     isVr180: Boolean = false,
@@ -95,13 +96,14 @@ internal fun XrSubtitleSurfaceHostEffects(
         }
     }
 
-    val bufferSize = remember(videoSize, currentStereoMode, immersiveProjection) {
+    val bufferSize = remember(videoSize, currentStereoMode, immersiveProjection, crop) {
         resolveSubtitleBufferSize(
             videoWidthPx = videoSize.width,
             videoHeightPx = videoSize.height,
             pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
             stereoMode = currentStereoMode,
             immersiveProjection = immersiveProjection,
+            crop = crop,
         )
     }
 

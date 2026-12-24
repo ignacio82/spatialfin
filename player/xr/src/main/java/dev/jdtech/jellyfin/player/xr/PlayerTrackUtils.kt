@@ -43,7 +43,8 @@ internal enum class ShapeApplyResult {
  * Maps the player's `"projection"` string to the SceneCore canvas shape. 180° →
  * front hemisphere, 360° → full sphere (both radius [radiusMeters], head at
  * centre), anything else → curved cylindrical mesh when [curvedScreenEnabled] is
- * true and [wallPinActive] is false, or the flat [quad].
+ * true and [wallPinActive] is false, flat UV-cropped [SurfaceEntity.Shape.CustomMesh]
+ * when [uvCrop] is active, or the native flat [quad].
  */
 internal fun mapProjectionShape(
     projection: String,
@@ -53,28 +54,45 @@ internal fun mapProjectionShape(
     wallPinActive: Boolean = false,
     curveRadiusMeters: Float = CurvedSurfaceMeshBuilder.DEFAULT_CURVE_RADIUS_METERS,
     normalInsetMeters: Float = 0f,
-): SurfaceEntity.Shape = when (projection) {
-    ProjectionModeDetector.PROJECTION_180 -> SurfaceEntity.Shape.Hemisphere(radiusMeters)
-    ProjectionModeDetector.PROJECTION_360 -> SurfaceEntity.Shape.Sphere(radiusMeters)
-    else -> if (curvedScreenEnabled && !wallPinActive && curveRadiusMeters > 0f) {
-        CurvedSurfaceMeshBuilder.buildCylindricalQuad(
-            width = quad.width,
-            height = quad.height,
-            radius = curveRadiusMeters,
-            normalInsetMeters = normalInsetMeters,
-        )
-    } else {
-        SurfaceEntity.Shape.Quad(quad)
+    uvCrop: NormalizedCropRect = NormalizedCropRect.NONE,
+): SurfaceEntity.Shape {
+    val cleanCrop = uvCrop.sanitized()
+    return when (projection) {
+        ProjectionModeDetector.PROJECTION_180 -> SurfaceEntity.Shape.Hemisphere(radiusMeters)
+        ProjectionModeDetector.PROJECTION_360 -> SurfaceEntity.Shape.Sphere(radiusMeters)
+        else -> when {
+            curvedScreenEnabled && !wallPinActive && curveRadiusMeters > 0f -> {
+                CurvedSurfaceMeshBuilder.buildCylindricalQuad(
+                    width = quad.width,
+                    height = quad.height,
+                    radius = curveRadiusMeters,
+                    normalInsetMeters = normalInsetMeters,
+                    uvCrop = cleanCrop,
+                )
+            }
+            cleanCrop.isActive -> {
+                CurvedSurfaceMeshBuilder.buildFlatQuad(
+                    width = quad.width,
+                    height = quad.height,
+                    uvCrop = cleanCrop,
+                )
+            }
+            else -> SurfaceEntity.Shape.Quad(quad)
+        }
     }
 }
 
 /**
  * Applies the target [SurfaceEntity.Shape] to [entity] and falls back to a flat
- * [SurfaceEntity.Shape.Quad] if the runtime firmware rejects [SurfaceEntity.Shape.CustomMesh].
+ * [SurfaceEntity.Shape.Quad] of size [fallbackQuad] if the runtime firmware rejects
+ * [SurfaceEntity.Shape.CustomMesh].
+ *
+ * Callers passing an active [uvCrop] MUST supply the uncropped world quad as [fallbackQuad] so
+ * degrading to a full-UV `Quad` never squishes the uncropped video frame into cropped dimensions.
  *
  * Returns [ShapeApplyResult.APPLIED] if the requested shape succeeded,
  * [ShapeApplyResult.DEGRADED_TO_FLAT] if building or applying the requested shape failed and the
- * flat fallback [quad] succeeded, or [ShapeApplyResult.FAILED] if even the fallback failed.
+ * flat fallback [fallbackQuad] succeeded, or [ShapeApplyResult.FAILED] if even the fallback failed.
  */
 internal fun applySurfaceShapeWithFallback(
     entity: SurfaceEntity,
@@ -85,6 +103,8 @@ internal fun applySurfaceShapeWithFallback(
     wallPinActive: Boolean = false,
     curveRadiusMeters: Float = CurvedSurfaceMeshBuilder.DEFAULT_CURVE_RADIUS_METERS,
     normalInsetMeters: Float = 0f,
+    uvCrop: NormalizedCropRect = NormalizedCropRect.NONE,
+    fallbackQuad: FloatSize2d = quad,
 ): ShapeApplyResult {
     var buildDegraded = false
     val targetShape = runCatching {
@@ -96,11 +116,12 @@ internal fun applySurfaceShapeWithFallback(
             wallPinActive = wallPinActive,
             curveRadiusMeters = curveRadiusMeters,
             normalInsetMeters = normalInsetMeters,
+            uvCrop = uvCrop,
         )
     }.getOrElse { e ->
         Timber.w(e, "Failed to build target surface shape; falling back to flat Quad")
         buildDegraded = true
-        SurfaceEntity.Shape.Quad(quad)
+        SurfaceEntity.Shape.Quad(fallbackQuad)
     }
 
     // SceneCore Shape.CustomMesh is LIBRARY_GROUP-annotated in alpha XR SDK.
@@ -126,7 +147,7 @@ internal fun applySurfaceShapeWithFallback(
         targetShape::class.simpleName,
     )
     val fallbackApplied = runCatching {
-        entity.shape = SurfaceEntity.Shape.Quad(quad)
+        entity.shape = SurfaceEntity.Shape.Quad(fallbackQuad)
     }
     return if (fallbackApplied.isSuccess) ShapeApplyResult.DEGRADED_TO_FLAT else ShapeApplyResult.FAILED
 }
