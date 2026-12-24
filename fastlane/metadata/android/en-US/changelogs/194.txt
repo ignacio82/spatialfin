@@ -1,0 +1,2 @@
+SpatialFin 3.1.1:
+- Updated phone/Beam home movie cards to show each movie's release year below the title instead of the redundant "Movie" label.

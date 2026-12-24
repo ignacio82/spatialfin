@@ -3,7 +3,7 @@
 This document is the canonical context for any AI assistant working on SpatialFin. It captures the architecture, hard-won XR/voice lessons, build conventions, and known pitfalls.
 
 > **SpatialFin** is a multi-module Kotlin/Android project — an XR-first media client for Android XR (Samsung Galaxy XR and similar), phones (`Beam`), Android TV, Wear OS, and WebXR (`/web/`).
-> Current version (always re-read `buildSrc/src/main/kotlin/Versions.kt` if in doubt): **3.1.0 (193)**, `compileSdk 37.1`, `targetSdk 36`, `minSdk 31` (`wear` `minSdk 33`), JDK 25 (Android compileOptions target Java 21). The `tv` flavor uses `APP_CODE + 1_000_000` (`1000193`) and `wear` uses `APP_CODE + 2_000_000` (`2000193`) — see [Play Track Bundles](#play-track-bundles). <!-- updated 2026-12-23: bumped to 3.1.0 (193) for clean-room Grayjay plugin compatibility and XR voice hand gesture opt-in default -->
+> Current version (always re-read `buildSrc/src/main/kotlin/Versions.kt` if in doubt): **3.1.1 (194)**, `compileSdk 37.1`, `targetSdk 36`, `minSdk 31` (`wear` `minSdk 33`), JDK 25 (Android compileOptions target Java 21). The `tv` flavor uses `APP_CODE + 1_000_000` (`1000194`) and `wear` uses `APP_CODE + 2_000_000` (`2000194`) — see [Play Track Bundles](#play-track-bundles). <!-- updated 2026-12-24: bumped to 3.1.1 (194) for Beam home movie card release-year subtitle -->
 
 ---
 

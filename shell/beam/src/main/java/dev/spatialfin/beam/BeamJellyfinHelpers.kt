@@ -509,7 +509,11 @@ internal fun launchServerItem(
 internal fun buildServerItemSubtitle(item: SpatialFinItem): String =
     buildList {
         when (item) {
-            is SpatialFinMovie -> add("Movie")
+            is SpatialFinMovie ->
+                (item.productionYear ?: item.premiereDate?.year)
+                    ?.takeIf { it > 0 }
+                    ?.toString()
+                    ?.let(::add)
             is SpatialFinEpisode -> {
                 add(buildEpisodeLabel(item))
                 item.seasonName?.takeIf { !it.isNullOrBlank() }?.let(::add)

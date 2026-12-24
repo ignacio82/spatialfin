@@ -659,13 +659,16 @@ internal fun BeamHomeEdgeToEdgeHero(
                 isTv = false,
                 isXr = false,
             )
-            Text(
-                text = buildServerItemSubtitle(item),
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.78f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val heroSubtitle = remember(item) { buildServerItemSubtitle(item) }
+            if (heroSubtitle.isNotBlank()) {
+                Text(
+                    text = heroSubtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 actions()
             }
